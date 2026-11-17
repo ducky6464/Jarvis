@@ -1,0 +1,400 @@
+package com.jarvis.assistant
+
+import android.Manifest
+import android.app.role.RoleManager
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.provider.Settings
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import android.speech.tts.TextToSpeech
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Send
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import kotlinx.coroutines.*
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+private data class ChatMessage(val text: String, val fromUser: Boolean)
+private data class JarvisAction(val type: String, val value: String, val needsConfirmation: Boolean)
+private data class JarvisResponse(val reply: String, val action: JarvisAction?)
+
+class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private var tts: TextToSpeech? = null
+    private var recognizer: SpeechRecognizer? = null
+    private var speechCallback: ((String) -> Unit)? = null
+    private var pendingAction by mutableStateOf<JarvisAction?>(null)
+    private var pendingReply: ((String) -> Unit)? = null
+    private var notificationLines by mutableStateOf(emptyList<String>())
+
+    private val microphonePermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) startSpeechRecognition() else {
+            speechCallback?.invoke("Microphone permission was denied.")
+            speechCallback = null
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        tts = TextToSpeech(this, this)
+        if (SpeechRecognizer.isRecognitionAvailable(this)) recognizer = SpeechRecognizer.createSpeechRecognizer(this)
+        refreshNotifications()
+        setContent {
+            JarvisScreen(
+                notifications = notificationLines,
+                pendingAction = pendingAction,
+                backendUrl = getBackendUrl(),
+                onSaveBackend = { saveBackendUrl(it) },
+                onSend = { text, callback -> handleMessage(text, callback) },
+                onMic = { callback ->
+                    speechCallback = callback
+                    if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                        startSpeechRecognition()
+                    } else microphonePermission.launch(Manifest.permission.RECORD_AUDIO)
+                },
+                onConfirm = { runPendingAction() },
+                onCancel = { pendingAction = null; pendingReply = null },
+                onNotifications = { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) },
+                onAssistantRole = { requestAssistantRole() }
+            )
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        refreshNotifications()
+    }
+
+    private fun refreshNotifications() {
+        notificationLines = JarvisNotificationStore.latest(8)
+    }
+
+    private fun getBackendUrl() = getSharedPreferences("jarvis", MODE_PRIVATE).getString("backend_url", "").orEmpty()
+    private fun saveBackendUrl(url: String) {
+        getSharedPreferences("jarvis", MODE_PRIVATE).edit().putString("backend_url", url.trim().trimEnd('/')).apply()
+    }
+
+    override fun onInit(status: Int) {}
+
+    private fun startSpeechRecognition() {
+        val speech = recognizer
+        if (speech == null) {
+            speechCallback?.invoke("Speech recognition is unavailable on this device.")
+            speechCallback = null
+            return
+        }
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault())
+        }
+        speech.setRecognitionListener(object : RecognitionListener {
+            override fun onReadyForSpeech(params: Bundle?) {}
+            override fun onBeginningOfSpeech() {}
+            override fun onRmsChanged(rmsdB: Float) {}
+            override fun onBufferReceived(buffer: ByteArray?) {}
+            override fun onEndOfSpeech() {}
+            override fun onError(error: Int) {
+                speechCallback?.invoke("I couldn't hear that. Please try again.")
+                speechCallback = null
+            }
+            override fun onResults(results: Bundle?) {
+                val phrase = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+                speechCallback?.invoke(phrase)
+                speechCallback = null
+            }
+            override fun onPartialResults(partialResults: Bundle?) {}
+            override fun onEvent(eventType: Int, params: Bundle?) {}
+        })
+        speech.startListening(intent)
+    }
+
+    private fun handleMessage(text: String, callback: (String) -> Unit) {
+        val endpoint = getBackendUrl()
+        if (endpoint.isBlank()) {
+            val local = localResponse(text)
+            if (local.action != null) {
+                pendingAction = local.action
+                pendingReply = callback
+                callback(local.reply + "\n\nReview the action below before it runs.")
+            } else callback(local.reply + "\n\nAdd your HTTPS AI backend URL in Settings to enable AI chat.")
+            speak(local.reply)
+            return
+        }
+        callback("Thinking…")
+        scope.launch {
+            try {
+                val response = withContext(Dispatchers.IO) { requestBackend(endpoint, text) }
+                val action = response.action
+                if (action == null) callback(response.reply)
+                else if (action.needsConfirmation) {
+                    pendingAction = action
+                    pendingReply = callback
+                    callback(response.reply + "\n\nThis action needs your approval below.")
+                } else {
+                    callback(response.reply + "\n" + executeAction(action))
+                }
+                speak(response.reply)
+            } catch (error: Exception) {
+                callback("Couldn't contact the AI backend: ${error.message ?: "network error"}")
+            }
+        }
+    }
+
+    private fun requestBackend(endpoint: String, message: String): JarvisResponse {
+        val connection = (URL(endpoint.trimEnd('/') + "/command").openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = 15000
+            readTimeout = 30000
+            doOutput = true
+            setRequestProperty("Content-Type", "application/json")
+        }
+        try {
+            connection.outputStream.use { it.write(JSONObject().put("message", message).toString().toByteArray(Charsets.UTF_8)) }
+            val status = connection.responseCode
+            val body = (if (status in 200..299) connection.inputStream else connection.errorStream).bufferedReader().use { it.readText() }
+            if (status !in 200..299) error("HTTP $status: $body")
+            val json = JSONObject(body)
+            val raw = json.optJSONObject("action") ?: JSONObject()
+            val type = raw.optString("type", "").lowercase(Locale.ROOT)
+            val allowed = setOf("open_settings", "open_youtube", "web_search", "open_app")
+            val action = if (type in allowed) JarvisAction(
+                type, raw.optString("value", "").take(300), raw.optBoolean("requires_confirmation", true)
+            ) else null
+            return JarvisResponse(json.optString("reply", "I don't have a response."), action)
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    private fun localResponse(text: String): JarvisResponse {
+        val normalized = text.lowercase(Locale.ROOT)
+        return when {
+            normalized.contains("what time") || normalized == "time" ->
+                JarvisResponse("It's ${SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date())}.", null)
+            normalized.contains("open settings") ->
+                JarvisResponse("Opening Android Settings.", JarvisAction("open_settings", "", false))
+            normalized.contains("open youtube") ->
+                JarvisResponse("Opening YouTube.", JarvisAction("open_youtube", "", false))
+            normalized.startsWith("search for ") -> {
+                val query = text.substringAfter("search for ").trim()
+                JarvisResponse("Searching the web for $query.", JarvisAction("web_search", query, false))
+            }
+            normalized.startsWith("send a message") || normalized.startsWith("send a text") ->
+                JarvisResponse("Sending messages is not enabled in this version because it needs a dedicated confirmation flow.", null)
+            else -> JarvisResponse("I can run basic phone commands locally. Connect the AI backend in Settings for natural conversation.", null)
+        }
+    }
+
+    private fun executeAction(action: JarvisAction): String {
+        return try {
+            when (action.type) {
+                "open_settings" -> startActivity(Intent(Settings.ACTION_SETTINGS))
+                "open_youtube" -> {
+                    val launch = packageManager.getLaunchIntentForPackage("com.google.android.youtube")
+                    if (launch != null) startActivity(launch)
+                    else startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com")))
+                }
+                "web_search" -> {
+                    if (action.value.isBlank()) return "No search query was provided."
+                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=" + Uri.encode(action.value))))
+                }
+                "open_app" -> {
+                    if (!action.value.matches(Regex("[A-Za-z0-9_.]+"))) return "Invalid app package name."
+                    val launch = packageManager.getLaunchIntentForPackage(action.value) ?: return "I couldn't find that app."
+                    startActivity(launch)
+                }
+                else -> return "That action is not supported."
+            }
+            "Action completed."
+        } catch (_: Exception) {
+            "Android couldn't complete that action."
+        }
+    }
+
+    private fun runPendingAction() {
+        val action = pendingAction ?: return
+        pendingAction = null
+        pendingReply?.invoke(executeAction(action))
+        pendingReply = null
+    }
+
+    private fun requestAssistantRole() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val manager = getSystemService(RoleManager::class.java)
+            if (manager.isRoleAvailable(RoleManager.ROLE_ASSISTANT)) {
+                startActivity(manager.createRequestRoleIntent(RoleManager.ROLE_ASSISTANT))
+            }
+        }
+    }
+
+    private fun speak(text: String) {
+        tts?.speak(text.take(3000), TextToSpeech.QUEUE_FLUSH, null, "jarvis-reply")
+    }
+
+    override fun onDestroy() {
+        scope.cancel()
+        recognizer?.destroy()
+        tts?.shutdown()
+        super.onDestroy()
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun JarvisScreen(
+    notifications: List<String>,
+    pendingAction: JarvisAction?,
+    backendUrl: String,
+    onSaveBackend: (String) -> Unit,
+    onSend: (String, (String) -> Unit) -> Unit,
+    onMic: ((String) -> Unit) -> Unit,
+    onConfirm: () -> Unit,
+    onCancel: () -> Unit,
+    onNotifications: () -> Unit,
+    onAssistantRole: () -> Unit
+) {
+    var input by remember { mutableStateOf("") }
+    var listening by remember { mutableStateOf(false) }
+    var showSettings by remember { mutableStateOf(false) }
+    var showWakeInfo by remember { mutableStateOf(false) }
+    var url by remember(backendUrl) { mutableStateOf(backendUrl) }
+    val messages = remember { mutableStateListOf(ChatMessage("JARVIS v0.3 online. Text chat and push-to-talk are ready.", false)) }
+
+    MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xFF54D6FF), background = Color(0xFF080D14), surface = Color(0xFF111B27))) {
+        Scaffold(
+            topBar = {
+                TopAppBar(
+                    title = { Text("JARVIS", color = Color(0xFF54D6FF)) },
+                    actions = { TextButton(onClick = { showSettings = true }) { Text("Settings") } },
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = Color(0xFF080D14))
+                )
+            },
+            containerColor = Color(0xFF080D14)
+        ) { padding ->
+            Column(Modifier.fillMaxSize().padding(padding).padding(12.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = onNotifications) { Text("Notification access") }
+                    OutlinedButton(onClick = { showWakeInfo = true }) { Text("Hey JARVIS") }
+                    OutlinedButton(onClick = onAssistantRole) { Text("Default assistant") }
+                }
+                Text("Recent notifications (on-device only)", color = Color(0xFF54D6FF), modifier = Modifier.padding(top = 8.dp))
+                if (notifications.isEmpty()) Text("No notifications captured. Enable access in Android Settings.", color = Color.Gray)
+                else notifications.forEach { Text(it, color = Color.LightGray, style = MaterialTheme.typography.bodySmall) }
+
+                LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(top = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(messages) { message ->
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = if (message.fromUser) Arrangement.End else Arrangement.Start) {
+                            Surface(color = if (message.fromUser) Color(0xFF12364A) else Color(0xFF172331), shape = RoundedCornerShape(16.dp)) {
+                                Text(message.text, Modifier.padding(12.dp), color = Color.White)
+                            }
+                        }
+                    }
+                }
+
+                pendingAction?.let { action ->
+                    Surface(color = Color(0xFF202B39), shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
+                        Column(Modifier.padding(12.dp)) {
+                            Text("Action requires approval", color = Color(0xFF54D6FF))
+                            Text("${action.type}: ${action.value}", color = Color.White, modifier = Modifier.padding(vertical = 6.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(onClick = onConfirm) { Text("Confirm") }
+                                OutlinedButton(onClick = onCancel) { Text("Cancel") }
+                            }
+                        }
+                    }
+                }
+
+                if (listening) Text("Listening…", color = Color(0xFF54D6FF))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(value = input, onValueChange = { input = it }, modifier = Modifier.weight(1f),
+                        placeholder = { Text("Talk to JARVIS") }, maxLines = 4)
+                    IconButton(onClick = {
+                        listening = true
+                        onMic { phrase ->
+                            listening = false
+                            if (phrase.isNotBlank()) {
+                                messages.add(ChatMessage(phrase, true))
+                                onSend(phrase) { messages.add(ChatMessage(it, false)) }
+                            }
+                        }
+                    }) { Icon(Icons.Default.Mic, contentDescription = "Speak", tint = Color(0xFF54D6FF)) }
+                    IconButton(onClick = {
+                        val phrase = input.trim()
+                        if (phrase.isNotEmpty()) {
+                            messages.add(ChatMessage(phrase, true))
+                            input = ""
+                            onSend(phrase) { messages.add(ChatMessage(it, false)) }
+                        }
+                    }) { Icon(Icons.Default.Send, contentDescription = "Send", tint = Color(0xFF54D6FF)) }
+                }
+            }
+        }
+
+        if (showSettings) {
+            AlertDialog(
+                onDismissRequest = { showSettings = false },
+                title = { Text("AI backend URL") },
+                text = {
+                    Column {
+                        Text("Enter your deployed HTTPS backend base URL. Keep the OpenAI API key on the server, never in this app.")
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedTextField(value = url, onValueChange = { url = it }, label = { Text("Backend URL") }, singleLine = true)
+                    }
+                },
+                confirmButton = { TextButton(onClick = { onSaveBackend(url); showSettings = false }) { Text("Save") } },
+                dismissButton = { TextButton(onClick = { showSettings = false }) { Text("Cancel") } }
+            )
+        }
+        if (showWakeInfo) {
+            AlertDialog(
+                onDismissRequest = { showWakeInfo = false },
+                title = { Text("Hey JARVIS") },
+                text = { Text("Always-on wake-word detection is not implemented in v0.3. Android background microphone rules require a user-started foreground service, visible notification, microphone permission, a wake-word engine, and battery testing.") },
+                confirmButton = { TextButton(onClick = { showWakeInfo = false }) { Text("OK") } }
+            )
+        }
+    }
+}
+
+class JarvisNotificationListener : android.service.notification.NotificationListenerService() {
+    override fun onNotificationPosted(sbn: android.service.notification.StatusBarNotification?) {
+        if (sbn == null) return
+        val extras = sbn.notification.extras
+        val title = extras.getCharSequence(android.app.Notification.EXTRA_TITLE)?.toString().orEmpty()
+        val body = extras.getCharSequence(android.app.Notification.EXTRA_TEXT)?.toString().orEmpty()
+        if (title.isBlank() && body.isBlank()) return
+        JarvisNotificationStore.add("${sbn.packageName.substringAfterLast('.')}: ${(title + " " + body).trim()}".take(240))
+    }
+}
+
+object JarvisNotificationStore {
+    private val values = ArrayDeque<String>()
+    @Synchronized fun add(value: String) {
+        values.addFirst(value)
+        while (values.size > 50) values.removeLast()
+    }
+    @Synchronized fun latest(limit: Int): List<String> = values.take(limit)
+}
