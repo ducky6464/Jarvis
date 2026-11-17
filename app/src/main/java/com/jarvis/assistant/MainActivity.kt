@@ -226,8 +226,13 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=" + Uri.encode(action.value))))
                 }
                 "open_app" -> {
-                    if (!action.value.matches(Regex("[A-Za-z0-9_.]+"))) return "Invalid app package name."
-                    val launch = packageManager.getLaunchIntentForPackage(action.value) ?: return "I couldn't find that app."
+                    if (action.value.isBlank()) return "Tell me which app to open."
+                    val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+                    val match = packageManager.queryIntentActivities(launcherIntent, 0).firstOrNull {
+                        it.loadLabel(packageManager).toString().equals(action.value.trim(), ignoreCase = true)
+                    } ?: return "I couldn't find an installed app named ${action.value}."
+                    val launch = packageManager.getLaunchIntentForPackage(match.activityInfo.packageName)
+                        ?: return "Android couldn't launch ${action.value}."
                     startActivity(launch)
                 }
                 else -> return "That action is not supported."
