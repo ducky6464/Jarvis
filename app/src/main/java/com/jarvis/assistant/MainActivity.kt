@@ -164,6 +164,10 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     }
 
     private fun requestBackend(endpoint: String, message: String): JarvisResponse {
+        val backendUri = Uri.parse(endpoint.trim())
+        require(backendUri.scheme.equals("https", ignoreCase = true) && !backendUri.host.isNullOrBlank()) {
+            "For security, the AI backend URL must use HTTPS."
+        }
         val connection = (URL(endpoint.trimEnd('/') + "/command").openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             connectTimeout = 15000
