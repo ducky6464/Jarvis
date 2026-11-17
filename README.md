@@ -8,7 +8,7 @@ Native Android Kotlin + Jetpack Compose assistant starter. GitHub Actions builds
 - Node.js backend using the OpenAI Responses API with strict JSON-schema output, input limits, useful health status, and server-side API-key handling. Keep `OPENAI_API_KEY` in the server environment, never in Android source.
 - JSON command planning with an Android-side action allowlist.
 - Confirm/Cancel UI for actions the backend marks as requiring approval.
-- Supported actions: open Android Settings, open YouTube, web search, and open an installed app by exact package name. Android package visibility is declared for launchable apps.
+- Supported actions: open Android Settings, open YouTube, web search, and open an installed app by its exact displayed app name. Android package visibility is declared for launchable apps.
 - Optional notification access. The app keeps up to 50 notification summaries in process memory and displays the latest 8. Notification contents are not sent to the AI backend.
 - Android default-assistant role request entry point.
 
