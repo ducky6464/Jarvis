@@ -11,7 +11,7 @@ Only create an action when the user clearly requests it.
 For opening Settings, YouTube, web search, or a specified app, requires_confirmation may be false.
 Never claim an action has completed. The Android app executes it and reports the result.
 Do not plan sending messages, deleting files, payments, purchases, security changes, or other sensitive operations. Explain those actions are not enabled.
-For open_app, value must be an exact Android package name supplied by the user. Never guess it.`;
+For open_app, value must be the exact installed app display name the user said. Never guess an app name or package. The Android app matches that name against installed launcher apps.`;
 
 const responseFormat = {
   type: "json_schema",
