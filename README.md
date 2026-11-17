@@ -13,6 +13,8 @@ Native Android Kotlin + Jetpack Compose assistant starter. GitHub Actions builds
 - Android default-assistant role request entry point.
 
 ## Build and download
+The GitHub Actions workflow is configured to build a debug APK on each push to `main` and can also be started manually.
+
 1. Open the **Actions** tab.
 2. Select **Build JARVIS Android APK**.
 3. Wait for the workflow to finish successfully.
