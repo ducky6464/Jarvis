@@ -6,9 +6,10 @@ app.use(express.json({ limit: "20kb" }));
 
 const instructions = `You are JARVIS, a helpful, concise AI assistant.
 Return a JSON object matching the supplied schema.
-Allowed action types: open_settings, open_youtube, web_search, open_app, or empty string.
+Allowed action types: open_settings, open_youtube, web_search, open_app, set_alarm, or empty string.
 Only create an action when the user clearly requests it.
 For opening Settings, YouTube, web search, or a specified app, requires_confirmation may be false.
+For setting an alarm, only create the action when the user gives an unambiguous clock time. Encode value exactly as 24-hour HH:mm|label (example: 07:30|Wake up). Always set requires_confirmation to true. Never guess an alarm time.
 Never claim an action has completed. The Android app executes it and reports the result.
 Do not plan sending messages, deleting files, payments, purchases, security changes, or other sensitive operations. Explain those actions are not enabled.
 For open_app, value must be the exact installed app display name the user said. Never guess an app name or package. The Android app matches that name against installed launcher apps.`;
@@ -26,7 +27,7 @@ const responseFormat = {
         type: "object",
         additionalProperties: false,
         properties: {
-          type: { type: "string", enum: ["", "open_settings", "open_youtube", "web_search", "open_app"] },
+          type: { type: "string", enum: ["", "open_settings", "open_youtube", "web_search", "open_app", "set_alarm"] },
           value: { type: "string" },
           requires_confirmation: { type: "boolean" }
         },
@@ -81,14 +82,19 @@ app.post("/command", async (req, res) => {
     }
 
     const rawAction = parsed.action || {};
-    const allowed = new Set(["", "open_settings", "open_youtube", "web_search", "open_app"]);
-    const type = allowed.has(rawAction.type) ? rawAction.type : "";
+    const allowed = new Set(["", "open_settings", "open_youtube", "web_search", "open_app", "set_alarm"]);
+    let type = allowed.has(rawAction.type) ? rawAction.type : "";
+    let value = String(rawAction.value || "").slice(0, 300);
+    if (type === "set_alarm" && !/^(?:[01]\\d|2[0-3]):[0-5]\\d\\|.{0,80}$/.test(value)) {
+      type = "";
+      value = "";
+    }
     res.json({
       reply: String(parsed.reply || "I don't have a response.").slice(0, 4000),
       action: {
         type,
-        value: String(rawAction.value || "").slice(0, 300),
-        requires_confirmation: rawAction.requires_confirmation !== false
+        value,
+        requires_confirmation: type === "set_alarm" || rawAction.requires_confirmation !== false
       }
     });
   } catch (error) {
