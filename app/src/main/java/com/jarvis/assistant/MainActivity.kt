@@ -8,6 +8,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.provider.AlarmClock
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
@@ -183,7 +184,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             val json = JSONObject(body)
             val raw = json.optJSONObject("action") ?: JSONObject()
             val type = raw.optString("type", "").lowercase(Locale.ROOT)
-            val allowed = setOf("open_settings", "open_youtube", "web_search", "open_app")
+            val allowed = setOf("open_settings", "open_youtube", "web_search", "open_app", "set_alarm")
             val action = if (type in allowed) JarvisAction(
                 type, raw.optString("value", "").take(300), raw.optBoolean("requires_confirmation", true)
             ) else null
@@ -234,6 +235,22 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     val launch = packageManager.getLaunchIntentForPackage(match.activityInfo.packageName)
                         ?: return "Android couldn't launch ${action.value}."
                     startActivity(launch)
+                }
+                "set_alarm" -> {
+                    val parts = action.value.split("|", limit = 2)
+                    if (parts.size != 2) return "The alarm time was not valid."
+                    val time = parts[0].split(":")
+                    if (time.size != 2) return "The alarm time was not valid."
+                    val hour = time[0].toIntOrNull() ?: return "The alarm hour was not valid."
+                    val minute = time[1].toIntOrNull() ?: return "The alarm minute was not valid."
+                    if (hour !in 0..23 || minute !in 0..59) return "The alarm time was not valid."
+                    val alarmIntent = Intent(AlarmClock.ACTION_SET_ALARM)
+                        .putExtra(AlarmClock.EXTRA_HOUR, hour)
+                        .putExtra(AlarmClock.EXTRA_MINUTES, minute)
+                        .putExtra(AlarmClock.EXTRA_MESSAGE, parts[1].take(80))
+                        .putExtra(AlarmClock.EXTRA_SKIP_UI, false)
+                    if (alarmIntent.resolveActivity(packageManager) == null) return "No compatible clock app is installed."
+                    startActivity(alarmIntent)
                 }
                 else -> return "That action is not supported."
             }
@@ -346,7 +363,9 @@ private fun JarvisScreen(
                             listening = false
                             if (phrase.isNotBlank()) {
                                 messages.add(ChatMessage(phrase, true))
-                                onSend(phrase) { messages.add(ChatMessage(it, false)) }
+                                val responseIndex = messages.size
+                                messages.add(ChatMessage("Thinking…", false))
+                                onSend(phrase) { messages[responseIndex] = ChatMessage(it, false) }
                             }
                         }
                     }) { Icon(Icons.Default.Mic, contentDescription = "Speak", tint = Color(0xFF54D6FF)) }
@@ -355,7 +374,9 @@ private fun JarvisScreen(
                         if (phrase.isNotEmpty()) {
                             messages.add(ChatMessage(phrase, true))
                             input = ""
-                            onSend(phrase) { messages.add(ChatMessage(it, false)) }
+                            val responseIndex = messages.size
+                            messages.add(ChatMessage("Thinking…", false))
+                            onSend(phrase) { messages[responseIndex] = ChatMessage(it, false) }
                         }
                     }) { Icon(Icons.Default.Send, contentDescription = "Send", tint = Color(0xFF54D6FF)) }
                 }
