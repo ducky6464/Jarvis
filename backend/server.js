@@ -85,7 +85,7 @@ app.post("/command", async (req, res) => {
     const allowed = new Set(["", "open_settings", "open_youtube", "web_search", "open_app", "set_alarm"]);
     let type = allowed.has(rawAction.type) ? rawAction.type : "";
     let value = String(rawAction.value || "").slice(0, 300);
-    if (type === "set_alarm" && !/^(?:[01]\\d|2[0-3]):[0-5]\\d\\|.{0,80}$/.test(value)) {
+    if (type === "set_alarm" && !/^(?:[01]\d|2[0-3]):[0-5]\\d\|.{0,80}$/.test(value)) {
       type = "";
       value = "";
     }
