@@ -186,7 +186,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             val type = raw.optString("type", "").lowercase(Locale.ROOT)
             val allowed = setOf("open_settings", "open_youtube", "web_search", "open_app", "set_alarm")
             val action = if (type in allowed) JarvisAction(
-                type, raw.optString("value", "").take(300), raw.optBoolean("requires_confirmation", true)
+                type, raw.optString("value", "").take(300), type == "set_alarm" || raw.optBoolean("requires_confirmation", true)
             ) else null
             return JarvisResponse(json.optString("reply", "I don't have a response."), action)
         } finally {
