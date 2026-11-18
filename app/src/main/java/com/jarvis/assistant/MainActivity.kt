@@ -207,6 +207,25 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 val query = text.substringAfter("search for ").trim()
                 JarvisResponse("Searching the web for $query.", JarvisAction("web_search", query, false))
             }
+            normalized.contains("set alarm") -> {
+                val match = Regex("""(?:at|for)\\s+(\\d{1,2}):(\\d{2})\\s*(am|pm)?""").find(normalized)
+                if (match == null) {
+                    JarvisResponse("Tell me the exact alarm time, including AM or PM, for example: set an alarm for 7:30 AM.", null)
+                } else {
+                    var hour = match.groupValues[1].toIntOrNull() ?: -1
+                    val minute = match.groupValues[2].toIntOrNull() ?: -1
+                    val period = match.groupValues[3]
+                    if (minute !in 0..59 || (period.isEmpty() && hour in 1..12) ||
+                        (period.isNotEmpty() && hour !in 1..12) || (period.isEmpty() && hour !in 0..23)) {
+                        JarvisResponse("That time is ambiguous or invalid. Include AM or PM, or use 24-hour time.", null)
+                    } else {
+                        if (period == "pm" && hour != 12) hour += 12
+                        if (period == "am" && hour == 12) hour = 0
+                        val value = String.format(Locale.ROOT, "%02d:%02d|JARVIS alarm", hour, minute)
+                        JarvisResponse("I can prepare that alarm. Review and confirm below.", JarvisAction("set_alarm", value, true))
+                    }
+                }
+            }
             normalized.startsWith("send a message") || normalized.startsWith("send a text") ->
                 JarvisResponse("Sending messages is not enabled in this version because it needs a dedicated confirmation flow.", null)
             else -> JarvisResponse("I can run basic phone commands locally. Connect the AI backend in Settings for natural conversation.", null)
