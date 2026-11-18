@@ -208,7 +208,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 JarvisResponse("Searching the web for $query.", JarvisAction("web_search", query, false))
             }
             normalized.contains("set alarm") -> {
-                val match = Regex("""(?:at|for)\\s+(\\d{1,2}):(\\d{2})\\s*(am|pm)?""").find(normalized)
+                val match = Regex("""(?:at|for)\s+(\d{1,2}):(\d{2})\s*(am|pm)?""").find(normalized)
                 if (match == null) {
                     JarvisResponse("Tell me the exact alarm time, including AM or PM, for example: set an alarm for 7:30 AM.", null)
                 } else {
