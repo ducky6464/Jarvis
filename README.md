@@ -1,14 +1,16 @@
-# JARVIS Android v0.3.1
+# JARVIS Android v0.4.0
 
 Native Android Kotlin + Jetpack Compose assistant starter. GitHub Actions builds a debug APK on every push to `main`.
 
-## v0.3
+## v0.4
+- Replaces the temporary “Thinking…” chat message with the completed response.
+- Adds alarm setup through the Android clock app. Alarm requests require confirmation in JARVIS and then open the system clock UI for final review.
 - Text chat, push-to-talk speech recognition, and spoken replies.
 - Backend URL settings saved locally on the device.
 - Node.js backend using the OpenAI Responses API with strict JSON-schema output, input limits, useful health status, and server-side API-key handling. Keep `OPENAI_API_KEY` in the server environment, never in Android source.
 - JSON command planning with an Android-side action allowlist.
 - Confirm/Cancel UI for actions the backend marks as requiring approval.
-- Supported actions: open Android Settings, open YouTube, web search, and open an installed app by its exact displayed app name. Android package visibility is declared for launchable apps.
+- Supported actions: open Android Settings, open YouTube, web search, and open an installed app by its exact displayed app name, and prepare an alarm using an explicit time. Android package visibility is declared for launchable apps.
 - Optional notification access. The app keeps up to 50 notification summaries in process memory and displays the latest 8. Notification contents are not sent to the AI backend.
 - Android default-assistant role request entry point.
 
@@ -18,7 +20,7 @@ The GitHub Actions workflow is configured to build a debug APK on each push to `
 1. Open the **Actions** tab.
 2. Select **Build JARVIS Android APK**.
 3. Wait for the workflow to finish successfully.
-4. Open the completed workflow run and download the `JARVIS-v0.3-debug-apk` artifact.
+4. Open the completed workflow run and download the `JARVIS-v0.4-debug-apk` artifact.
 
 ## Backend setup
 1. In `backend/`, run `npm install`.
