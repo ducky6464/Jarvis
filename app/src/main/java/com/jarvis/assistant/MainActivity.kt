@@ -198,6 +198,40 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 JarvisResponse("Opening Android Settings.", JarvisAction("open_settings", "", false))
             normalized.contains("open youtube") ->
                 JarvisResponse("Opening YouTube.", JarvisAction("open_youtube", "", false))
+            normalized.startsWith("play ") || normalized.startsWith("search youtube for ") -> {
+                val query = if (normalized.startsWith("play ")) text.substringAfter("play ").trim() else text.substringAfter("search youtube for ").trim()
+                if (query.isBlank()) JarvisResponse("Tell me what to find on YouTube.", null)
+                else JarvisResponse("Searching YouTube for $query.", JarvisAction("youtube_search", query, false))
+            }
+            normalized.startsWith("open ") -> {
+                val appName = text.substringAfter("open ").trim()
+                if (appName.isBlank()) JarvisResponse("Tell me which app to open.", null)
+                else JarvisResponse("Looking for $appName.", JarvisAction("open_app", appName, false))
+            }
+            normalized.startsWith("remind me in ") -> {
+                val match = Regex("""remind me in (\\d{1,4})\\s*(seconds?|secs?|minutes?|mins?|hours?|hrs?)\\s+to\\s+(.+)""", RegexOption.IGNORE_CASE).find(text)
+                if (match == null) JarvisResponse("Try: remind me in 10 minutes to check my homework.", null)
+                else {
+                    val amount = match.groupValues[1].toLongOrNull() ?: 0L
+                    val unit = match.groupValues[2].lowercase(Locale.ROOT)
+                    val seconds = amount * when {
+                        unit.startsWith("hour") || unit.startsWith("hr") -> 3600L
+                        unit.startsWith("min") -> 60L
+                        else -> 1L
+                    }
+                    if (seconds !in 1..31536000) JarvisResponse("Reminder must be within the next year.", null)
+                    else {
+                        val whenMillis = System.currentTimeMillis() + seconds * 1000L
+                        JarvisResponse("I can set that reminder. Please confirm below.", JarvisAction("set_reminder", whenMillis.toString() + "|" + match.groupValues[3].take(180), true))
+                    }
+                }
+            }
+            normalized.contains("what date") || normalized == "date" || normalized.contains("today's date") ->
+                JarvisResponse("Today is ${SimpleDateFormat("EEEE, MMMM d, yyyy", Locale.getDefault()).format(Date())}.", null)
+            normalized in setOf("hi", "hello", "hey", "hey jarvis", "good morning", "good afternoon", "good evening") ->
+                JarvisResponse("Hello. I'm JARVIS, running in offline mode. I can help with supported phone commands. Say help to see what I can do.", null)
+            normalized == "help" || normalized.contains("what can you do") ->
+                JarvisResponse("I can tell the time and date, open installed apps, open Settings or YouTube, search the web or YouTube, set alarms and timers, create reminders, adjust media volume, change brightness with permission, and open your files. Complex questions need an AI model and are not available offline.", null)
             normalized.startsWith("search for ") -> {
                 val query = text.substringAfter("search for ").trim()
                 JarvisResponse("Searching the web for $query.", JarvisAction("web_search", query, false))
@@ -266,6 +300,10 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 "web_search" -> {
                     if (action.value.isBlank()) return "No search query was provided."
                     startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=" + Uri.encode(action.value))))
+                }
+                "youtube_search" -> {
+                    if (action.value.isBlank()) return "No YouTube search was provided."
+                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/results?search_query=" + Uri.encode(action.value))))
                 }
                 "open_app" -> {
                     if (action.value.isBlank()) return "Tell me which app to open."
