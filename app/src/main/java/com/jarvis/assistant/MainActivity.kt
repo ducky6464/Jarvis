@@ -2,6 +2,10 @@ package com.jarvis.assistant
 
 import android.Manifest
 import android.app.role.RoleManager
+import android.app.AlarmManager
+import android.app.PendingIntent
+import android.media.AudioManager
+import android.provider.Settings.System as SystemSettings
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -37,6 +41,7 @@ import java.net.URL
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
 
 private data class ChatMessage(val text: String, val fromUser: Boolean)
 private data class JarvisAction(val type: String, val value: String, val needsConfirmation: Boolean)
@@ -177,16 +182,16 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             setRequestProperty("Content-Type", "application/json")
         }
         try {
-            connection.outputStream.use { it.write(JSONObject().put("message", message).toString().toByteArray(Charsets.UTF_8)) }
+            connection.outputStream.use { it.write(JSONObject().put("message", message).put("device_time", SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.ROOT).format(Date())).put("timezone", TimeZone.getDefault().id).put("epoch_ms", System.currentTimeMillis()).toString().toByteArray(Charsets.UTF_8)) }
             val status = connection.responseCode
             val body = (if (status in 200..299) connection.inputStream else connection.errorStream).bufferedReader().use { it.readText() }
             if (status !in 200..299) error("HTTP $status: $body")
             val json = JSONObject(body)
             val raw = json.optJSONObject("action") ?: JSONObject()
             val type = raw.optString("type", "").lowercase(Locale.ROOT)
-            val allowed = setOf("open_settings", "open_youtube", "web_search", "open_app", "set_alarm")
+            val allowed = setOf("open_settings", "open_youtube", "web_search", "open_app", "set_alarm", "set_timer", "set_reminder", "set_volume", "set_brightness", "send_sms", "open_files")
             val action = if (type in allowed) JarvisAction(
-                type, raw.optString("value", "").take(300), type == "set_alarm" || raw.optBoolean("requires_confirmation", true)
+                type, raw.optString("value", "").take(300), type in setOf("set_alarm", "set_reminder", "send_sms", "set_brightness") || raw.optBoolean("requires_confirmation", true)
             ) else null
             return JarvisResponse(json.optString("reply", "I don't have a response."), action)
         } finally {
@@ -226,8 +231,20 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     }
                 }
             }
+            normalized.startsWith("open files") || normalized.startsWith("show my files") ->
+                JarvisResponse("Opening the Android file picker.", JarvisAction("open_files", "", false))
+            normalized.startsWith("set volume ") -> {
+                val percent = Regex("""(\d{1,3})""").find(normalized)?.groupValues?.get(1)?.toIntOrNull()
+                if (percent == null || percent !in 0..100) JarvisResponse("Tell me a volume percentage from 0 to 100.", null)
+                else JarvisResponse("Setting media volume to $percent percent.", JarvisAction("set_volume", percent.toString(), false))
+            }
+            normalized.startsWith("set brightness ") -> {
+                val percent = Regex("""(\d{1,3})""").find(normalized)?.groupValues?.get(1)?.toIntOrNull()
+                if (percent == null || percent !in 1..100) JarvisResponse("Tell me a brightness percentage from 1 to 100.", null)
+                else JarvisResponse("I can change brightness after you approve the action.", JarvisAction("set_brightness", percent.toString(), true))
+            }
             normalized.startsWith("send a message") || normalized.startsWith("send a text") ->
-                JarvisResponse("Sending messages is not enabled in this version because it needs a dedicated confirmation flow.", null)
+                JarvisResponse("Message sending is available through the AI backend. JARVIS will open your messaging app for review and will never send automatically.", null)
             else -> JarvisResponse("I can run basic phone commands locally. Connect the AI backend in Settings for natural conversation.", null)
         }
     }
@@ -254,6 +271,51 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     val launch = packageManager.getLaunchIntentForPackage(match.activityInfo.packageName)
                         ?: return "Android couldn't launch ${action.value}."
                     startActivity(launch)
+                }
+                "set_timer" -> {
+                    val seconds = action.value.toIntOrNull() ?: return "The timer duration was invalid."
+                    if (seconds !in 1..86400) return "Timer must be between 1 second and 24 hours."
+                    val timerIntent = Intent(AlarmClock.ACTION_SET_TIMER)
+                        .putExtra(AlarmClock.EXTRA_LENGTH, seconds)
+                        .putExtra(AlarmClock.EXTRA_MESSAGE, "JARVIS timer")
+                        .putExtra(AlarmClock.EXTRA_SKIP_UI, false)
+                    if (timerIntent.resolveActivity(packageManager) == null) return "No compatible clock app is installed."
+                    startActivity(timerIntent)
+                }
+                "set_reminder" -> {
+                    val parts = action.value.split("|", limit = 2)
+                    if (parts.size != 2) return "The reminder details were invalid."
+                    val whenMillis = parts[0].toLongOrNull() ?: return "The reminder time was invalid."
+                    if (whenMillis <= System.currentTimeMillis() || whenMillis > System.currentTimeMillis() + 365L*24*60*60*1000) return "Reminder must be within the next year."
+                    val reminderIntent = Intent(this, JarvisReminderReceiver::class.java).putExtra("message", parts[1].take(180))
+                    val pending = PendingIntent.getBroadcast(this, (whenMillis xor (whenMillis ushr 32)).toInt(), reminderIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+                    getSystemService(AlarmManager::class.java).setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, whenMillis, pending)
+                }
+                "set_volume" -> {
+                    val percent = action.value.toIntOrNull() ?: return "The volume level was invalid."
+                    if (percent !in 0..100) return "Volume must be between 0 and 100 percent."
+                    val audio = getSystemService(AUDIO_SERVICE) as AudioManager
+                    val maximum = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+                    audio.setStreamVolume(AudioManager.STREAM_MUSIC, (maximum * percent / 100.0).toInt(), 0)
+                }
+                "set_brightness" -> {
+                    val percent = action.value.toIntOrNull() ?: return "The brightness level was invalid."
+                    if (percent !in 1..100) return "Brightness must be between 1 and 100 percent."
+                    if (!SystemSettings.canWrite(this)) {
+                        startActivity(Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:$packageName")))
+                        return "Allow JARVIS to modify system settings, then repeat the brightness command."
+                    }
+                    SystemSettings.putInt(contentResolver, SystemSettings.SCREEN_BRIGHTNESS, (255 * percent / 100).coerceIn(1,255))
+                }
+                "send_sms" -> {
+                    val parts = action.value.split("|", limit = 2)
+                    if (parts.size != 2 || parts[0].isBlank() || parts[0].length > 40) return "The message details were invalid."
+                    startActivity(Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:${Uri.encode(parts[0])}")).putExtra("sms_body", parts[1].take(1000)))
+                    return "Opened your messaging app with the recipient and message filled in. Review it and press Send yourself."
+                }
+                "open_files" -> {
+                    val picker = Intent(Intent.ACTION_OPEN_DOCUMENT).apply { addCategory(Intent.CATEGORY_OPENABLE); type = "*/*" }
+                    startActivity(picker)
                 }
                 "set_alarm" -> {
                     val parts = action.value.split("|", limit = 2)
@@ -326,7 +388,7 @@ private fun JarvisScreen(
     var showSettings by remember { mutableStateOf(false) }
     var showWakeInfo by remember { mutableStateOf(false) }
     var url by remember(backendUrl) { mutableStateOf(backendUrl) }
-    val messages = remember { mutableStateListOf(ChatMessage("JARVIS v0.3 online. Text chat and push-to-talk are ready.", false)) }
+    val messages = remember { mutableStateListOf(ChatMessage("JARVIS v0.5 online. Text chat, voice input, and phone actions are ready.", false)) }
 
     MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xFF54D6FF), background = Color(0xFF080D14), surface = Color(0xFF111B27))) {
         Scaffold(
