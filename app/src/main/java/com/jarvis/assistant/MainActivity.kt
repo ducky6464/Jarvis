@@ -143,36 +143,20 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         speech.startListening(intent)
     }
 
+    // Offline-first mode: this build never contacts the cloud backend and requires no API key.
     private fun handleMessage(text: String, callback: (String) -> Unit) {
-        val endpoint = getBackendUrl()
-        if (endpoint.isBlank()) {
-            val local = localResponse(text)
-            if (local.action != null) {
-                pendingAction = local.action
-                pendingReply = callback
-                callback(local.reply + "\n\nReview the action below before it runs.")
-            } else callback(local.reply + "\n\nAdd your HTTPS AI backend URL in Settings to enable AI chat.")
-            speak(local.reply)
-            return
+        val response = localResponse(text)
+        val action = response.action
+        if (action == null) {
+            callback(response.reply)
+        } else if (action.needsConfirmation) {
+            pendingAction = action
+            pendingReply = callback
+            callback(response.reply + "\n\nReview the action below before it runs.")
+        } else {
+            callback(response.reply + "\n" + executeAction(action))
         }
-        callback("Thinking…")
-        scope.launch {
-            try {
-                val response = withContext(Dispatchers.IO) { requestBackend(endpoint, text) }
-                val action = response.action
-                if (action == null) callback(response.reply)
-                else if (action.needsConfirmation) {
-                    pendingAction = action
-                    pendingReply = callback
-                    callback(response.reply + "\n\nThis action needs your approval below.")
-                } else {
-                    callback(response.reply + "\n" + executeAction(action))
-                }
-                speak(response.reply)
-            } catch (error: Exception) {
-                callback("Couldn't contact the AI backend: ${error.message ?: "network error"}")
-            }
-        }
+        speak(response.reply)
     }
 
     private fun requestBackend(endpoint: String, message: String): JarvisResponse {
@@ -490,16 +474,13 @@ private fun JarvisScreen(
         if (showSettings) {
             AlertDialog(
                 onDismissRequest = { showSettings = false },
-                title = { Text("AI backend URL") },
+                title = { Text("Offline mode") },
                 text = {
                     Column {
-                        Text("Enter your deployed HTTPS backend base URL. Keep the OpenAI API key on the server, never in this app.")
-                        Spacer(Modifier.height(8.dp))
-                        OutlinedTextField(value = url, onValueChange = { url = it }, label = { Text("Backend URL") }, singleLine = true)
+                        Text("JARVIS is running in offline mode. It does not contact an AI backend and does not need an API key. Basic commands are handled on your phone. Advanced AI conversations require a separate AI service and are not available in this offline build.")
                     }
                 },
-                confirmButton = { TextButton(onClick = { onSaveBackend(url); showSettings = false }) { Text("Save") } },
-                dismissButton = { TextButton(onClick = { showSettings = false }) { Text("Cancel") } }
+                confirmButton = { TextButton(onClick = { showSettings = false }) { Text("OK") } }
             )
         }
         if (showWakeInfo) {
