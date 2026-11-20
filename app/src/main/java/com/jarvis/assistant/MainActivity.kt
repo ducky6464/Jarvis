@@ -56,6 +56,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private var pendingReply: ((String) -> Unit)? = null
     private var notificationLines by mutableStateOf(emptyList<String>())
 
+    private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
     private val microphonePermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) startSpeechRecognition() else {
             speechCallback?.invoke("Microphone permission was denied.")
@@ -84,6 +85,9 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 onConfirm = { runPendingAction() },
                 onCancel = { pendingAction = null; pendingReply = null },
                 onNotifications = { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) },
+                onRequestNotifications = {
+                    if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                },
                 onAssistantRole = { requestAssistantRole() }
             )
         }
@@ -381,6 +385,7 @@ private fun JarvisScreen(
     onConfirm: () -> Unit,
     onCancel: () -> Unit,
     onNotifications: () -> Unit,
+    onRequestNotifications: () -> Unit,
     onAssistantRole: () -> Unit
 ) {
     var input by remember { mutableStateOf("") }
@@ -404,6 +409,7 @@ private fun JarvisScreen(
             Column(Modifier.fillMaxSize().padding(padding).padding(12.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = onNotifications) { Text("Notification access") }
+                    OutlinedButton(onClick = onRequestNotifications) { Text("Allow reminders") }
                     OutlinedButton(onClick = { showWakeInfo = true }) { Text("Hey JARVIS") }
                     OutlinedButton(onClick = onAssistantRole) { Text("Default assistant") }
                 }
@@ -483,7 +489,7 @@ private fun JarvisScreen(
             AlertDialog(
                 onDismissRequest = { showWakeInfo = false },
                 title = { Text("Hey JARVIS") },
-                text = { Text("Always-on wake-word detection is not implemented in v0.3. Android background microphone rules require a user-started foreground service, visible notification, microphone permission, a wake-word engine, and battery testing.") },
+                text = { Text("A real offline Hey JARVIS wake-word engine is not included yet. Android requires a dedicated wake-word model and a foreground microphone service. The regular speech recognizer is not a reliable always-on wake-word detector. Push-to-talk works now; the default assistant can open JARVIS chat.") },
                 confirmButton = { TextButton(onClick = { showWakeInfo = false }) { Text("OK") } }
             )
         }
