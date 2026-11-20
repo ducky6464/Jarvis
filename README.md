@@ -26,15 +26,26 @@ The GitHub Actions workflow builds a debug APK on each push to `main`.
 3. Wait for a successful run.
 4. Download the `JARVIS-v0.5-debug-apk` artifact.
 
-## Backend
+## AI backend deployment
 
-1. In `backend/`, run `npm install`.
-2. Set `OPENAI_API_KEY` as a server environment variable.
-3. Run `npm start`.
-4. Deploy the backend over HTTPS.
-5. Enter its base URL in JARVIS > Settings.
+A Cloudflare Worker has already been deployed for this project:
 
-OpenAI API usage is billed separately from a ChatGPT subscription. Never put the API key in the Android app, GitHub source, or chat.
+https://jarvis-assistant-api.duckbahaduri.workers.dev
+
+JARVIS v0.5 uses this URL by default. Its health endpoint is:
+
+https://jarvis-assistant-api.duckbahaduri.workers.dev/health
+
+One private setup step remains: add the OpenAI key as a Cloudflare Worker secret.
+
+1. Open Cloudflare Dashboard.
+2. Go to Workers & Pages and open jarvis-assistant-api.
+3. Open Settings > Variables and Secrets.
+4. Add a secret named OPENAI_API_KEY and paste your API key into Cloudflare's secret field.
+5. Save. Do not put the key in GitHub, Android source, or this chat.
+6. Open the health URL above. It should report "aiConfigured": true.
+
+The Worker uses gpt-4.1-mini by default. OpenAI API usage is billed separately from a ChatGPT subscription. The Android app already has the deployed Worker URL configured as its default.
 
 ## Not yet implemented / limitations
 
