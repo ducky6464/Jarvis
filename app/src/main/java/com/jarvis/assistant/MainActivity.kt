@@ -242,6 +242,21 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 if (percent == null || percent !in 0..100) JarvisResponse("Tell me a volume percentage from 0 to 100.", null)
                 else JarvisResponse("Setting media volume to $percent percent.", JarvisAction("set_volume", percent.toString(), false))
             }
+            normalized.contains("set timer") || normalized.contains("start timer") -> {
+                val match = Regex("""([0-9]{1,4})\\s*(seconds?|secs?|minutes?|mins?|hours?|hrs?)""").find(normalized)
+                if (match == null) JarvisResponse("Tell me a timer duration, such as 5 minutes.", null)
+                else {
+                    val amount = match.groupValues[1].toIntOrNull() ?: 0
+                    val unit = match.groupValues[2]
+                    val seconds = amount * when {
+                        unit.startsWith("hour") || unit.startsWith("hr") -> 3600
+                        unit.startsWith("min") -> 60
+                        else -> 1
+                    }
+                    if (seconds !in 1..86400) JarvisResponse("Timer must be between 1 second and 24 hours.", null)
+                    else JarvisResponse("I can prepare a $amount $unit timer. Confirm below.", JarvisAction("set_timer", seconds.toString(), true))
+                }
+            }
             normalized.startsWith("set brightness ") -> {
                 val percent = Regex("""(\d{1,3})""").find(normalized)?.groupValues?.get(1)?.toIntOrNull()
                 if (percent == null || percent !in 1..100) JarvisResponse("Tell me a brightness percentage from 1 to 100.", null)
