@@ -8,9 +8,7 @@ import android.service.voice.VoiceInteractionSessionService
 import android.view.View
 import android.widget.TextView
 
-class JarvisVoiceInteractionService : VoiceInteractionService() {
-    override fun onNewSession(args: Bundle?): VoiceInteractionSession = JarvisVoiceSession(this)
-}
+class JarvisVoiceInteractionService : VoiceInteractionService()
 
 class JarvisVoiceSessionService : VoiceInteractionSessionService() {
     override fun onNewSession(args: Bundle?): VoiceInteractionSession = JarvisVoiceSession(this)
