@@ -21,6 +21,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -102,7 +103,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         notificationLines = JarvisNotificationStore.latest(8)
     }
 
-    private fun getBackendUrl() = getSharedPreferences("jarvis", MODE_PRIVATE).getString("backend_url", "").orEmpty()
+    private fun getBackendUrl() = getSharedPreferences("jarvis", MODE_PRIVATE).getString("backend_url", "https://jarvis-assistant-api.duckbahaduri.workers.dev").orEmpty()
     private fun saveBackendUrl(url: String) {
         getSharedPreferences("jarvis", MODE_PRIVATE).edit().putString("backend_url", url.trim().trimEnd('/')).apply()
     }
@@ -195,7 +196,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             val type = raw.optString("type", "").lowercase(Locale.ROOT)
             val allowed = setOf("open_settings", "open_youtube", "web_search", "open_app", "set_alarm", "set_timer", "set_reminder", "set_volume", "set_brightness", "send_sms", "open_files")
             val action = if (type in allowed) JarvisAction(
-                type, raw.optString("value", "").take(300), type in setOf("set_alarm", "set_reminder", "send_sms", "set_brightness") || raw.optBoolean("requires_confirmation", true)
+                type, raw.optString("value", "").take(300), type in setOf("set_alarm", "set_timer", "set_reminder", "send_sms", "set_brightness") || raw.optBoolean("requires_confirmation", true)
             ) else null
             return JarvisResponse(json.optString("reply", "I don't have a response."), action)
         } finally {
@@ -422,7 +423,7 @@ private fun JarvisScreen(
             containerColor = Color(0xFF080D14)
         ) { padding ->
             Column(Modifier.fillMaxSize().padding(padding).padding(12.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = onNotifications) { Text("Notification access") }
                     OutlinedButton(onClick = onRequestNotifications) { Text("Allow reminders") }
                     OutlinedButton(onClick = { showWakeInfo = true }) { Text("Hey JARVIS") }
