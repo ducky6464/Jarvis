@@ -79,13 +79,16 @@ app.post("/command", async (req, res) => {
     const allowed = new Set(["", "open_settings", "open_youtube", "web_search", "open_app", "set_alarm", "set_timer", "set_reminder", "set_volume", "set_brightness", "send_sms", "open_files"]);
     let type = allowed.has(rawAction.type) ? rawAction.type : "";
     let value = String(rawAction.value || "").slice(0, 1200);
+    const alarmParts = value.split("|");
+    const reminderParts = value.split("|");
+    const smsParts = value.split("|");
     const invalid =
-      (type === "set_alarm" && !/^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(value.split("|")[0]) && value.split("|").length === 2 && value.split("|")[1].length <= 80) ||
+      (type === "set_alarm" && !( /^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(alarmParts[0]) && alarmParts.length === 2 && alarmParts[1].length <= 80)) ||
       (type === "set_timer" && (!/^[0-9]{1,5}$/.test(value) || Number(value) < 1 || Number(value) > 86400)) ||
-      (type === "set_reminder" && !/^[0-9]{13}$/.test(value.split("|")[0]) && value.split("|").length === 2 && value.split("|")[1].length >= 1 && value.split("|")[1].length <= 180) ||
+      (type === "set_reminder" && !( /^[0-9]{13}$/.test(reminderParts[0]) && reminderParts.length === 2 && reminderParts[1].length >= 1 && reminderParts[1].length <= 180)) ||
       (type === "set_volume" && (!/^[0-9]{1,3}$/.test(value) || Number(value) > 100)) ||
       (type === "set_brightness" && (!/^[0-9]{1,3}$/.test(value) || Number(value) < 1 || Number(value) > 100)) ||
-      (type === "send_sms" && !/^[+0-9 ()-]{3,40}$/.test(value.split("|")[0]) && value.split("|").length === 2 && value.split("|")[1].length >= 1 && value.split("|")[1].length <= 1000) ||
+      (type === "send_sms" && !( /^[+0-9 ()-]{3,40}$/.test(smsParts[0]) && smsParts.length === 2 && smsParts[1].length >= 1 && smsParts[1].length <= 1000)) ||
       (type === "open_files" && value.length > 0);
     if (invalid) { type = ""; value = ""; }
     res.json({
