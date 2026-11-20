@@ -25,6 +25,10 @@
         <service android:name=".JarvisVoiceSessionService" android:permission="android.permission.BIND_VOICE_INTERACTION" android:exported="true">
             <intent-filter><action android:name="android.service.voice.VoiceInteractionSessionService"/></intent-filter>
         </service>
+        <service android:name=".JarvisRecognitionService" android:label="JARVIS speech recognition" android:permission="android.permission.BIND_SPEECH_RECOGNITION" android:exported="true">
+            <meta-data android:name="android.speech" android:resource="@xml/recognition_service"/>
+            <intent-filter><action android:name="android.speech.RecognitionService"/></intent-filter>
+        </service>
         <receiver android:name=".JarvisReminderReceiver" android:exported="false"/>
         <service android:name=".JarvisNotificationListener"
             android:label="JARVIS notification access"
