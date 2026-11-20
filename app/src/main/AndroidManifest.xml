@@ -20,8 +20,11 @@
         </activity>
         <service android:name=".JarvisVoiceInteractionService" android:label="JARVIS" android:permission="android.permission.BIND_VOICE_INTERACTION" android:exported="true">
             <meta-data android:name="android.voice_interaction" android:resource="@xml/voice_interaction"/>
+            <intent-filter><action android:name="android.service.voice.VoiceInteractionService"/></intent-filter>
         </service>
-        <service android:name=".JarvisVoiceSessionService" android:permission="android.permission.BIND_VOICE_INTERACTION" android:exported="true"/>
+        <service android:name=".JarvisVoiceSessionService" android:permission="android.permission.BIND_VOICE_INTERACTION" android:exported="true">
+            <intent-filter><action android:name="android.service.voice.VoiceInteractionSessionService"/></intent-filter>
+        </service>
         <receiver android:name=".JarvisReminderReceiver" android:exported="false"/>
         <service android:name=".JarvisNotificationListener"
             android:label="JARVIS notification access"
