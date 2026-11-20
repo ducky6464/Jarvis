@@ -203,8 +203,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 if (query.isBlank()) JarvisResponse("Tell me what to find on YouTube.", null)
                 else JarvisResponse("Searching YouTube for $query.", JarvisAction("youtube_search", query, false))
             }
-            normalized.startsWith("open ") -> {
-                val appName = text.substringAfter("open ").trim()
+            normalized.startsWith("open ") || normalized.startsWith("launch ") || normalized.startsWith("start ") -> {
+                val appName = text.substringAfter(" ").trim()
                 if (appName.isBlank()) JarvisResponse("Tell me which app to open.", null)
                 else JarvisResponse("Looking for $appName.", JarvisAction("open_app", appName, false))
             }
