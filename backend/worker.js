@@ -1,0 +1,96 @@
+const instructions = `You are JARVIS, a concise Android assistant. Return JSON matching the supplied schema.
+Only create actions when the user clearly requests them. Allowed: open_settings, open_youtube, web_search, open_app, set_alarm, set_timer, set_reminder, set_volume, set_brightness, send_sms, open_files, or no action.
+For set_alarm, use 24-hour HH:mm|label and require confirmation. Never guess the time.
+For set_timer, value is seconds 1-86400 and require confirmation.
+For set_reminder, use device_time, timezone and epoch_ms to resolve a clear future time; encode epochMilliseconds|message and require confirmation. Ask if ambiguous.
+For set_volume, value is percentage 0-100. For set_brightness, value is percentage 1-100 and requires confirmation.
+For send_sms, value is phoneNumber|message and requires confirmation. Android only opens the composer; never claim it sends.
+For open_files, value is empty. For open_app, use the exact installed app display name supplied by the user.
+Never claim an action has completed. Never plan file deletion, purchases, payments or security changes.`;
+
+const schema = {
+  type: "json_schema",
+  name: "jarvis_command",
+  strict: true,
+  schema: {
+    type: "object",
+    additionalProperties: false,
+    properties: {
+      reply: { type: "string" },
+      action: {
+        type: "object",
+        additionalProperties: false,
+        properties: {
+          type: { type: "string", enum: ["", "open_settings", "open_youtube", "web_search", "open_app", "set_alarm", "set_timer", "set_reminder", "set_volume", "set_brightness", "send_sms", "open_files"] },
+          value: { type: "string" },
+          requires_confirmation: { type: "boolean" }
+        },
+        required: ["type", "value", "requires_confirmation"]
+      }
+    },
+    required: ["reply", "action"]
+  }
+};
+
+function json(data, status = 200) {
+  return new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
+}
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    if (request.method === "GET" && url.pathname === "/health") {
+      return json({ status: "ok", service: "jarvis-backend", version: "0.5.0", aiConfigured: Boolean(env.OPENAI_API_KEY) });
+    }
+    if (request.method !== "POST" || url.pathname !== "/command") return json({ error: "Not found" }, 404);
+    try {
+      if (!env.OPENAI_API_KEY) return json({ error: "OPENAI_API_KEY is not configured on the server." }, 503);
+      const body = await request.json();
+      const message = String(body?.message || "").trim();
+      if (!message || message.length > 4000) return json({ error: "Message is empty or too long." }, 400);
+      const upstream = await fetch("https://api.openai.com/v1/responses", {
+        method: "POST",
+        headers: { authorization: "Bearer " + env.OPENAI_API_KEY, "content-type": "application/json" },
+        body: JSON.stringify({
+          model: env.OPENAI_MODEL || "gpt-4.1-mini",
+          instructions,
+          input: JSON.stringify({
+            message,
+            device_time: String(body?.device_time || ""),
+            timezone: String(body?.timezone || "UTC"),
+            epoch_ms: Number(body?.epoch_ms || 0)
+          }),
+          text: { format: schema }
+        })
+      });
+      const result = await upstream.json();
+      if (!upstream.ok) return json({ error: result?.error?.message || "AI request failed." }, upstream.status);
+      const output = (result.output || []).flatMap(item => item.content || []).filter(part => part.type === "output_text").map(part => part.text).join("");
+      let parsed;
+      try { parsed = JSON.parse(output); } catch { return json({ error: "AI returned an unreadable response." }, 502); }
+      const raw = parsed.action || {};
+      const allowed = new Set(["", "open_settings", "open_youtube", "web_search", "open_app", "set_alarm", "set_timer", "set_reminder", "set_volume", "set_brightness", "send_sms", "open_files"]);
+      let type = allowed.has(raw.type) ? raw.type : "";
+      let value = String(raw.value || "").slice(0, 1200);
+      const parts = value.split("|");
+      const invalid =
+        (type === "set_alarm" && !( /^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(parts[0]) && parts.length === 2 && parts[1].length <= 80)) ||
+        (type === "set_timer" && (!/^[0-9]{1,5}$/.test(value) || Number(value) < 1 || Number(value) > 86400)) ||
+        (type === "set_reminder" && !( /^[0-9]{13}$/.test(parts[0]) && parts.length === 2 && parts[1].length >= 1 && parts[1].length <= 180)) ||
+        (type === "set_volume" && (!/^[0-9]{1,3}$/.test(value) || Number(value) > 100)) ||
+        (type === "set_brightness" && (!/^[0-9]{1,3}$/.test(value) || Number(value) < 1 || Number(value) > 100)) ||
+        (type === "send_sms" && !( /^[+0-9 ()-]{3,40}$/.test(parts[0]) && parts.length === 2 && parts[1].length >= 1 && parts[1].length <= 1000)) ||
+        (type === "open_files" && value.length > 0);
+      if (invalid) { type = ""; value = ""; }
+      return json({
+        reply: String(parsed.reply || "I don't have a response.").slice(0, 4000),
+        action: {
+          type, value,
+          requires_confirmation: ["set_alarm", "set_timer", "set_reminder", "send_sms", "set_brightness"].includes(type) || raw.requires_confirmation !== false
+        }
+      });
+    } catch (error) {
+      return json({ error: "Unable to process the request. Check the Worker logs." }, 500);
+    }
+  }
+};
