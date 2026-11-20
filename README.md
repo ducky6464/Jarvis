@@ -19,12 +19,13 @@ Native Android Kotlin + Jetpack Compose assistant. GitHub Actions builds a debug
 
 ## Build APK
 
-The GitHub Actions workflow builds a debug APK on each push to `main`.
+The GitHub Actions workflow builds a debug APK on each push to `main` and publishes it as a prerelease asset. This avoids the separate GitHub Actions artifact-storage quota.
 
-1. Open the **Actions** tab.
-2. Select **Build JARVIS Android APK**.
-3. Wait for a successful run.
-4. Download the `JARVIS-v0.5-debug-apk` artifact.
+1. Open the repository's **Releases** page.
+2. Open the newest `JARVIS v0.5.0 build` prerelease.
+3. Download `app-debug.apk`.
+
+The repository is private, so you must be signed in with an account that has access to it.
 
 ## AI backend deployment
 
