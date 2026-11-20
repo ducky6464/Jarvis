@@ -70,8 +70,7 @@ app.post("/command", async (req, res) => {
       .json({ error: data?.error?.message || "AI request failed." });
 
     const output = (data.output || []).flatMap(item => item.content || [])
-      .filter(part => part.type === "output_text").map(part => part.text).join("
-");
+      .filter(part => part.type === "output_text").map(part => part.text).join("");
     let parsed;
     try { parsed = JSON.parse(output); }
     catch { return res.status(502).json({ error: "The AI returned an unreadable response. Please retry." }); }
@@ -81,12 +80,12 @@ app.post("/command", async (req, res) => {
     let type = allowed.has(rawAction.type) ? rawAction.type : "";
     let value = String(rawAction.value || "").slice(0, 1200);
     const invalid =
-      (type === "set_alarm" && !/^([01][0-9]|2[0-3]):[0-5][0-9]|.{0,80}$/.test(value)) ||
+      (type === "set_alarm" && !/^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(value.split("|")[0]) && value.split("|").length === 2 && value.split("|")[1].length <= 80) ||
       (type === "set_timer" && (!/^[0-9]{1,5}$/.test(value) || Number(value) < 1 || Number(value) > 86400)) ||
-      (type === "set_reminder" && !/^[0-9]{13}|.{1,180}$/.test(value)) ||
+      (type === "set_reminder" && !/^[0-9]{13}$/.test(value.split("|")[0]) && value.split("|").length === 2 && value.split("|")[1].length >= 1 && value.split("|")[1].length <= 180) ||
       (type === "set_volume" && (!/^[0-9]{1,3}$/.test(value) || Number(value) > 100)) ||
       (type === "set_brightness" && (!/^[0-9]{1,3}$/.test(value) || Number(value) < 1 || Number(value) > 100)) ||
-      (type === "send_sms" && !/^[+0-9 ()-]{3,40}|.{1,1000}$/.test(value)) ||
+      (type === "send_sms" && !/^[+0-9 ()-]{3,40}$/.test(value.split("|")[0]) && value.split("|").length === 2 && value.split("|")[1].length >= 1 && value.split("|")[1].length <= 1000) ||
       (type === "open_files" && value.length > 0);
     if (invalid) { type = ""; value = ""; }
     res.json({
