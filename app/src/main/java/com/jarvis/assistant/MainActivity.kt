@@ -243,7 +243,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 else JarvisResponse("Setting media volume to $percent percent.", JarvisAction("set_volume", percent.toString(), false))
             }
             normalized.contains("set timer") || normalized.contains("start timer") -> {
-                val match = Regex("""([0-9]{1,4})\\s*(seconds?|secs?|minutes?|mins?|hours?|hrs?)""").find(normalized)
+                val match = Regex("""([0-9]{1,4})\s*(seconds?|secs?|minutes?|mins?|hours?|hrs?)""").find(normalized)
                 if (match == null) JarvisResponse("Tell me a timer duration, such as 5 minutes.", null)
                 else {
                     val amount = match.groupValues[1].toIntOrNull() ?: 0
