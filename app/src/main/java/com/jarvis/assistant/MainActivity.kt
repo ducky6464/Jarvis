@@ -194,7 +194,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         return when {
             normalized.contains("what time") || normalized == "time" ->
                 JarvisResponse("It's ${SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date())}.", null)
-            normalized.matches(Regex("""(please\\s+)?(open|launch|go to)\\s+(the\\s+)?settings?""")) || normalized == "settings" ->
+            normalized.matches(Regex("""(please\s+)?(open|launch|go to)\s+(the\s+)?settings?""")) || normalized == "settings" ->
                 JarvisResponse("Opening Android Settings.", JarvisAction("open_settings", "", false))
             normalized.contains("open youtube") ->
                 JarvisResponse("Opening YouTube.", JarvisAction("open_youtube", "", false))
@@ -209,7 +209,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 else JarvisResponse("Looking for $appName.", JarvisAction("open_app", appName, false))
             }
             normalized.startsWith("remind me in ") -> {
-                val match = Regex("""remind me in (\\d{1,4})\\s*(seconds?|secs?|minutes?|mins?|hours?|hrs?)\\s+to\\s+(.+)""", RegexOption.IGNORE_CASE).find(text)
+                val match = Regex("""remind me in (\d{1,4})\s*(seconds?|secs?|minutes?|mins?|hours?|hrs?)\s+to\s+(.+)""", RegexOption.IGNORE_CASE).find(text)
                 if (match == null) JarvisResponse("Try: remind me in 10 minutes to check my homework.", null)
                 else {
                     val amount = match.groupValues[1].toLongOrNull() ?: 0L
