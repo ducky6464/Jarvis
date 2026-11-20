@@ -32,6 +32,8 @@ const schema = {
   }
 };
 
+const requestBuckets = new Map();
+
 function json(data, status = 200) {
   return new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
 }
@@ -43,6 +45,18 @@ export default {
       return json({ status: "ok", service: "jarvis-backend", version: "0.5.0", aiConfigured: Boolean(env.OPENAI_API_KEY) });
     }
     if (request.method !== "POST" || url.pathname !== "/command") return json({ error: "Not found" }, 404);
+    const contentLength = Number(request.headers.get("content-length") || 0);
+    if (contentLength > 6000) return json({ error: "Request is too large." }, 413);
+    const clientIp = request.headers.get("CF-Connecting-IP") || "unknown";
+    const now = Date.now();
+    let bucket = requestBuckets.get(clientIp);
+    if (!bucket || now - bucket.startedAt >= 60000) bucket = { startedAt: now, count: 0 };
+    bucket.count += 1;
+    requestBuckets.set(clientIp, bucket);
+    if (bucket.count > 15) return json({ error: "Too many requests. Wait a minute and try again." }, 429);
+    if (requestBuckets.size > 1000) {
+      for (const [ip, entry] of requestBuckets) if (now - entry.startedAt >= 60000) requestBuckets.delete(ip);
+    }
     try {
       if (!env.OPENAI_API_KEY) return json({ error: "OPENAI_API_KEY is not configured on the server." }, 503);
       const body = await request.json();
