@@ -35,9 +35,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_NUMBER: ${{ github.run_number }}
+          VERSION_NAME: 0.6.0
         run: |
-          TAG="jarvis-v0.5.0-build-${RUN_NUMBER}"
+          TAG="jarvis-v${VERSION_NAME}-build-${RUN_NUMBER}"
           gh release create "$TAG" app/build/outputs/apk/debug/app-debug.apk \
-            --title "JARVIS v0.5.0 build ${RUN_NUMBER}" \
+            --title "JARVIS v${VERSION_NAME} build ${RUN_NUMBER}" \
             --notes "Automated debug APK built from commit ${GITHUB_SHA}. This is a test build, not a production-signed release." \
             --prerelease
