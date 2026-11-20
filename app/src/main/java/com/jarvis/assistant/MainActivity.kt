@@ -194,7 +194,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         return when {
             normalized.contains("what time") || normalized == "time" ->
                 JarvisResponse("It's ${SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date())}.", null)
-            normalized.contains("open settings") ->
+            normalized.matches(Regex("""(please\\s+)?(open|launch|go to)\\s+(the\\s+)?settings?""")) || normalized == "settings" ->
                 JarvisResponse("Opening Android Settings.", JarvisAction("open_settings", "", false))
             normalized.contains("open youtube") ->
                 JarvisResponse("Opening YouTube.", JarvisAction("open_youtube", "", false))
@@ -307,12 +307,25 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 }
                 "open_app" -> {
                     if (action.value.isBlank()) return "Tell me which app to open."
+                    val requested = action.value.trim().lowercase(Locale.ROOT).replace(Regex("""[^a-z0-9]+"""), "")
+                    val aliases = mapOf("snap" to "com.snapchat.android", "snapchat" to "com.snapchat.android", "youtube" to "com.google.android.youtube", "yt" to "com.google.android.youtube")
                     val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-                    val match = packageManager.queryIntentActivities(launcherIntent, 0).firstOrNull {
-                        it.loadLabel(packageManager).toString().equals(action.value.trim(), ignoreCase = true)
-                    } ?: return "I couldn't find an installed app named ${action.value}."
-                    val launch = packageManager.getLaunchIntentForPackage(match.activityInfo.packageName)
-                        ?: return "Android couldn't launch ${action.value}."
+                    val candidates = packageManager.queryIntentActivities(launcherIntent, 0)
+                    val match = candidates.firstOrNull {
+                        it.loadLabel(packageManager).toString().lowercase(Locale.ROOT).replace(Regex("""[^a-z0-9]+"""), "") == requested
+                    } ?: candidates.firstOrNull {
+                        val label = it.loadLabel(packageManager).toString().lowercase(Locale.ROOT).replace(Regex("""[^a-z0-9]+"""), "")
+                        label.contains(requested) || requested.contains(label)
+                    }
+                    val packageName = aliases[requested] ?: match?.activityInfo?.packageName
+                        ?: return "I couldn't find an installed app named ${action.value}. Check that it is installed."
+                    val activityName = match?.takeIf { it.activityInfo.packageName == packageName }?.activityInfo?.name
+                    val launch = if (activityName != null) {
+                        Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setClassName(packageName, activityName)
+                    } else {
+                        packageManager.getLaunchIntentForPackage(packageName)
+                            ?: return "Android couldn't launch ${action.value}. Check that it is installed."
+                    }
                     startActivity(launch)
                 }
                 "set_timer" -> {
@@ -432,7 +445,7 @@ private fun JarvisScreen(
     var showSettings by remember { mutableStateOf(false) }
     var showWakeInfo by remember { mutableStateOf(false) }
     var url by remember(backendUrl) { mutableStateOf(backendUrl) }
-    val messages = remember { mutableStateListOf(ChatMessage("JARVIS v0.5 online. Text chat, voice input, and phone actions are ready.", false)) }
+    val messages = remember { mutableStateListOf(ChatMessage("JARVIS v0.6 offline. Try: open Settings, open Snapchat, or help.", false)) }
 
     MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xFF54D6FF), background = Color(0xFF080D14), surface = Color(0xFF111B27))) {
         Scaffold(
