@@ -551,13 +551,25 @@ private fun JarvisScreen(
         if (showSettings) {
             AlertDialog(
                 onDismissRequest = { showSettings = false },
-                title = { Text("Offline mode") },
+                title = { Text("AI connection") },
                 text = {
-                    Column {
-                        Text("JARVIS is running in offline mode. It does not contact an AI backend and does not need an API key. Basic commands are handled on your phone. Advanced AI conversations require a separate AI service and are not available in this offline build.")
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("JARVIS tries this HTTPS backend for advanced AI. If it is unavailable or has no model configured, JARVIS falls back to its limited on-device command system.")
+                        OutlinedTextField(
+                            value = url,
+                            onValueChange = { url = it },
+                            label = { Text("HTTPS backend URL") },
+                            singleLine = true
+                        )
+                        Text("No API key is stored in this app. The current Worker has no configured AI provider, so advanced AI responses are not active yet.")
                     }
                 },
-                confirmButton = { TextButton(onClick = { showSettings = false }) { Text("OK") } }
+                confirmButton = {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(onClick = { onSaveBackend(url); showSettings = false }) { Text("Save URL") }
+                        TextButton(onClick = { showSettings = false }) { Text("Close") }
+                    }
+                }
             )
         }
         if (showWakeInfo) {
