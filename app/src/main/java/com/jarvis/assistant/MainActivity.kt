@@ -69,6 +69,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         tts = TextToSpeech(this, this)
+        brain = JarvisBrain(applicationContext)
         if (SpeechRecognizer.isRecognitionAvailable(this)) recognizer = SpeechRecognizer.createSpeechRecognizer(this)
         refreshNotifications()
         setContent {
@@ -144,19 +145,44 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     }
 
     // Offline-first mode: this build never contacts the cloud backend and requires no API key.
+    private lateinit var brain: JarvisBrain
+
     private fun handleMessage(text: String, callback: (String) -> Unit) {
-        val response = localResponse(text)
-        val action = response.action
-        if (action == null) {
-            callback(response.reply)
-        } else if (action.needsConfirmation) {
-            pendingAction = action
-            pendingReply = callback
-            callback(response.reply + "\n\nReview the action below before it runs.")
-        } else {
-            callback(response.reply + "\n" + executeAction(action))
+        val memoryResult = brain.process(text)
+        if (memoryResult.handled) {
+            callback(memoryResult.reply)
+            speak(memoryResult.reply)
+            return
         }
-        speak(response.reply)
+        scope.launch {
+            val onlineAttempt = withContext(Dispatchers.IO) {
+                try {
+                    requestBackend(getBackendUrl(), text)
+                } catch (error: Exception) {
+                    null
+                }
+            }
+            val response = onlineAttempt ?: localResponse(text)
+            val onlineUnavailable = onlineAttempt == null
+            val action = response.action
+            val prefix = if (onlineUnavailable && action == null &&
+                response.reply.contains("not available offline", ignoreCase = true)) {
+                response.reply
+            } else if (onlineUnavailable && action == null &&
+                response.reply.contains("basic phone commands", ignoreCase = true)) {
+                response.reply + "\nOnline AI is unavailable because the backend has no working model configuration. This reply came from JARVIS's local command system."
+            } else response.reply
+            if (action == null) {
+                callback(prefix)
+            } else if (action.needsConfirmation) {
+                pendingAction = action
+                pendingReply = callback
+                callback(prefix + "\n\nReview the action below before it runs.")
+            } else {
+                callback(prefix + "\n" + executeAction(action))
+            }
+            speak(response.reply)
+        }
     }
 
     private fun requestBackend(endpoint: String, message: String): JarvisResponse {
