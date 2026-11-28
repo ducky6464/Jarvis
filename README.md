@@ -7,7 +7,7 @@ Native Android assistant built with Kotlin and Jetpack Compose. GitHub Actions b
 - Native chat UI, push-to-talk speech recognition, and spoken replies.
 - Android command handling for Settings, installed apps, YouTube, web search, alarms, timers, reminders, volume, brightness (with Android permission), and file picker.
 - Confirmation before sensitive supported actions. SMS opens the messaging composer for the user to review; it is never sent automatically.
-- On-device persistent memory: save facts with `remember that ...`, list them with `what do you remember`, and remove matching entries with `forget memory ...`.
+- Safe on-device arithmetic: basic expressions with parentheses and operator precedence, without evaluating arbitrary code.\n- On-device persistent memory: save facts with `remember that ...`, list them with `what do you remember`, and remove matching entries with `forget memory ...`.
 - User-taught skill notebook: `teach JARVIS a skill [name]: [steps]`; list entries with `show my skills`. These are saved as **unverified notes**, not executable or independently learned skills.
 - Online chat attempts the configured HTTPS backend on a background thread. If it is unavailable, supported local commands and memory features remain available.
 - HTTPS-only backend URL validation. No API key is embedded in the APK or source code.
