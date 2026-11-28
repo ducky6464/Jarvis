@@ -1,58 +1,53 @@
-# JARVIS Android v0.5.0
+# JARVIS Android v0.7.1
 
-Native Android Kotlin + Jetpack Compose assistant. GitHub Actions builds a debug APK on every push to `main`.
+Native Android assistant built with Kotlin and Jetpack Compose. GitHub Actions builds a debug APK on every push to `main`.
 
-## Implemented in v0.5
+## Current features
 
-- Dark chat UI, text chat, push-to-talk speech recognition, and spoken replies.
-- AI command planning through the OpenAI Responses API, with the API key kept server-side.
-- Open Android Settings, YouTube, installed apps by exact display name, and web searches.
-- Prepare alarms and timers through the Android Clock app, with confirmation.
-- Create scheduled reminders using Android AlarmManager and local notifications. Reminder notifications require the user to grant notification permission.
-- Adjust media volume directly.
-- Adjust screen brightness after the user grants Android's special Modify system settings permission.
-- Send SMS by opening the messaging app with recipient and text filled in. The user must review and press Send; JARVIS never sends automatically.
-- Open Android's system file picker. The user selects the file and grants access.
-- Optional notification listener. Notification summaries remain in app memory and are not sent to the AI backend.
-- Android VoiceInteractionService and session metadata so JARVIS can be offered as the default assistant. The user must select it in Android settings. Device/OEM behavior still needs testing.
-- HTTPS-only backend URL validation.
+- Native chat UI, push-to-talk speech recognition, and spoken replies.
+- Android command handling for Settings, installed apps, YouTube, web search, alarms, timers, reminders, volume, brightness (with Android permission), and file picker.
+- Confirmation before sensitive supported actions. SMS opens the messaging composer for the user to review; it is never sent automatically.
+- On-device persistent memory: save facts with `remember that ...`, list them with `what do you remember`, and remove matching entries with `forget memory ...`.
+- User-taught skill notebook: `teach JARVIS a skill [name]: [steps]`; list entries with `show my skills`. These are saved as **unverified notes**, not executable or independently learned skills.
+- Online chat attempts the configured HTTPS backend on a background thread. If it is unavailable, supported local commands and memory features remain available.
+- HTTPS-only backend URL validation. No API key is embedded in the APK or source code.
 
-## Build APK
+## Important AI limitations
 
-The GitHub Actions workflow builds a debug APK on each push to `main` and publishes it as a prerelease asset. This avoids the separate GitHub Actions artifact-storage quota.
+This release is a foundation, not a ChatGPT-level independent AI. The on-device component is deterministic command handling plus persistent memory and a skill notebook. It is **not** a trained large language model and cannot independently research, reason broadly, train itself, or safely execute arbitrary learned workflows.
+
+The current Cloudflare Worker and Node backend still use an optional OpenAI Responses API adapter. The Worker currently has no provider secret configured, so advanced online language-model responses will not work until a server operator configures an approved provider. API usage may cost money separately from a ChatGPT subscription. A parent or guardian should handle any account or billing setup.
+
+No provider key belongs in Android source, GitHub files, or chat. Never share private keys.
+
+## Install the debug APK
 
 1. Open the repository's **Releases** page.
-2. Open the newest `JARVIS v0.5.0 build` prerelease.
+2. Open the newest JARVIS prerelease.
 3. Download `app-debug.apk`.
 
-The repository is private, so you must be signed in with an account that has access to it.
+The repository is private, so sign in to GitHub with an account that has repository access. This is a debug/test APK, not a production-signed release.
 
-## AI backend deployment
+## Backend
 
-A Cloudflare Worker has already been deployed for this project:
+Default Worker URL:
 
 https://jarvis-assistant-api.duckbahaduri.workers.dev
 
-JARVIS v0.5 uses this URL by default. Its health endpoint is:
+Health endpoint:
 
 https://jarvis-assistant-api.duckbahaduri.workers.dev/health
 
-One private setup step remains: add the OpenAI key as a Cloudflare Worker secret.
+The health endpoint reports whether a provider secret is configured. A healthy Worker does not necessarily mean its language model is configured or that an AI response can be generated.
 
-1. Open Cloudflare Dashboard.
-2. Go to Workers & Pages and open jarvis-assistant-api.
-3. Open Settings > Variables and Secrets.
-4. Add a secret named OPENAI_API_KEY and paste your API key into Cloudflare's secret field.
-5. Save. Do not put the key in GitHub, Android source, or this chat.
-6. Open the health URL above. It should report "aiConfigured": true.
+## Not implemented or not verified
 
-The Worker uses gpt-4.1-mini by default. OpenAI API usage is billed separately from a ChatGPT subscription. The Android app already has the deployed Worker URL configured as its default.
+- No first-party trained foundation model or independent ChatGPT-level reasoning.
+- No built-in web research/search provider in the brain.
+- No autonomous skill execution or self-modifying code.
+- No true always-listening "Hey JARVIS" wake-word engine.
+- Default Android assistant handoff and lock-screen behavior have not been physically tested on the target phone.
+- No physical-device test has been performed. A successful CI build only proves the project compiled in GitHub Actions.
+- Reminder delivery can depend on Android permissions and power management.
 
-## Not yet implemented / limitations
-
-- A genuine offline "Hey JARVIS" wake-word engine is not included. Android does not let a normal app silently keep the microphone open in the background. A dedicated wake-word model, foreground microphone service, visible notification, explicit user start, and battery/device testing are still required. Push-to-talk is available now.
-- The default assistant implementation is present, but the Home-button/lock-screen handoff must be tested on the target phone and may vary by Android version and manufacturer.
-- AI features require a deployed HTTPS backend and an API key configured privately on that server.
-- SMS is never sent automatically. Purchases, payments, deleting files, security changes, and other sensitive operations are not enabled.
-- Reminder delivery depends on Android notification permission and the phone's power-management behavior.
-- No physical-device test has been performed yet. The build workflow must succeed before an installable APK is available.
+JARVIS does not silently collect private phone data. Notification access is optional and requires the user's explicit Android permission. It does not bypass Android security, silently send messages, make purchases, or delete files.
