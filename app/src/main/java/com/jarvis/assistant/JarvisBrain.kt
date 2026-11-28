@@ -68,6 +68,23 @@ class JarvisBrain(context: Context) {
             return Result(true, "Saved skill notes:\n" + lines.joinToString("\n"))
         }
 
+        val calculationText = when {
+            lower.startsWith("calculate ") -> text.substring(10).trim()
+            lower.startsWith("what is ") && text.substring(8).matches(Regex("""[0-9+*/().\\s^-]+""")) -> text.substring(8).trim().removeSuffix("?")
+            lower.startsWith("what's ") && text.substring(7).matches(Regex("""[0-9+*/().\\s^-]+""")) -> text.substring(7).trim().removeSuffix("?")
+            else -> ""
+        }
+        if (calculationText.isNotBlank()) {
+            val answer = try {
+                val value = ArithmeticParser(calculationText).parse()
+                if (!value.isFinite()) return Result(true, "That calculation does not produce a finite result.")
+                value.toLong().takeIf { value == it.toDouble() }?.toString() ?: String.format(Locale.ROOT, "%.8f", value).trimEnd('0').trimEnd('.')
+            } catch (_: Exception) {
+                return Result(true, "I couldn't safely parse that calculation. Try a basic expression such as calculate (12 + 8) * 3.")
+            }
+            return Result(true, "$calculationText = $answer")
+        }
+
         if (lower == "what are you" || lower == "what can you do") {
             return Result(true, "I'm JARVIS. I have an on-device memory and skill notebook, plus Android command handling. My local reasoning is limited; I am not currently a ChatGPT-level trained language model. Online AI requires a configured provider.")
         }
@@ -79,5 +96,76 @@ class JarvisBrain(context: Context) {
         JSONArray(prefs.getString(key, "[]") ?: "[]")
     } catch (_: Exception) {
         JSONArray()
+    }
+}
+
+
+private class ArithmeticParser(private val input: String) {
+    private var position = 0
+
+    fun parse(): Double {
+        val result = expression()
+        skipSpaces()
+        require(position == input.length) { "Unexpected input" }
+        return result
+    }
+
+    private fun expression(): Double {
+        var value = term()
+        while (true) {
+            skipSpaces()
+            value = when {
+                take('+') -> value + term()
+                take('-') -> value - term()
+                else -> return value
+            }
+        }
+    }
+
+    private fun term(): Double {
+        var value = power()
+        while (true) {
+            skipSpaces()
+            value = when {
+                take('*') -> value * power()
+                take('/') -> value / power()
+                else -> return value
+            }
+        }
+    }
+
+    private fun power(): Double {
+        var value = unary()
+        skipSpaces()
+        if (take('^')) value = Math.pow(value, power())
+        return value
+    }
+
+    private fun unary(): Double {
+        skipSpaces()
+        if (take('+')) return unary()
+        if (take('-')) return -unary()
+        if (take('(')) {
+            val value = expression()
+            skipSpaces()
+            require(take(')')) { "Missing closing parenthesis" }
+            return value
+        }
+        val start = position
+        while (position < input.length && (input[position].isDigit() || input[position] == '.')) position++
+        require(position > start) { "Expected a number" }
+        return input.substring(start, position).toDouble()
+    }
+
+    private fun take(char: Char): Boolean {
+        if (position < input.length && input[position] == char) {
+            position++
+            return true
+        }
+        return false
+    }
+
+    private fun skipSpaces() {
+        while (position < input.length && input[position].isWhitespace()) position++
     }
 }
