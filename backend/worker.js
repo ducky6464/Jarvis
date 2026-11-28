@@ -1,5 +1,5 @@
 const instructions = `You are JARVIS, a concise Android assistant. Return JSON matching the supplied schema.
-Only create actions when the user clearly requests them. Allowed: open_settings, open_youtube, web_search, open_app, set_alarm, set_timer, set_reminder, set_volume, set_brightness, send_sms, open_files, or no action.
+Only create actions when the user clearly requests them. Allowed: open_settings, open_youtube, youtube_search, web_search, open_app, set_alarm, set_timer, set_reminder, set_volume, set_brightness, send_sms, open_files, or no action.
 For set_alarm, use 24-hour HH:mm|label and require confirmation. Never guess the time.
 For set_timer, value is seconds 1-86400 and require confirmation.
 For set_reminder, use device_time, timezone and epoch_ms to resolve a clear future time; encode epochMilliseconds|message and require confirmation. Ask if ambiguous.
@@ -21,7 +21,7 @@ const schema = {
         type: "object",
         additionalProperties: false,
         properties: {
-          type: { type: "string", enum: ["", "open_settings", "open_youtube", "web_search", "open_app", "set_alarm", "set_timer", "set_reminder", "set_volume", "set_brightness", "send_sms", "open_files"] },
+          type: { type: "string", enum: ["", "open_settings", "open_youtube", "youtube_search", "web_search", "open_app", "set_alarm", "set_timer", "set_reminder", "set_volume", "set_brightness", "send_sms", "open_files"] },
           value: { type: "string" },
           requires_confirmation: { type: "boolean" }
         },
