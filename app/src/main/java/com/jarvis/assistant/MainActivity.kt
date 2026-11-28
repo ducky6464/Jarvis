@@ -144,7 +144,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         speech.startListening(intent)
     }
 
-    // Offline-first mode: this build never contacts the cloud backend and requires no API key.
+    // Online-first chat with a limited on-device fallback; memory commands stay local.
     private lateinit var brain: JarvisBrain
 
     private fun handleMessage(text: String, callback: (String) -> Unit) {
@@ -205,7 +205,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             val json = JSONObject(body)
             val raw = json.optJSONObject("action") ?: JSONObject()
             val type = raw.optString("type", "").lowercase(Locale.ROOT)
-            val allowed = setOf("open_settings", "open_youtube", "web_search", "open_app", "set_alarm", "set_timer", "set_reminder", "set_volume", "set_brightness", "send_sms", "open_files")
+            val allowed = setOf("open_settings", "open_youtube", "youtube_search", "web_search", "open_app", "set_alarm", "set_timer", "set_reminder", "set_volume", "set_brightness", "send_sms", "open_files")
             val action = if (type in allowed) JarvisAction(
                 type, raw.optString("value", "").take(1200), type in setOf("set_alarm", "set_timer", "set_reminder", "send_sms", "set_brightness") || raw.optBoolean("requires_confirmation", true)
             ) else null
