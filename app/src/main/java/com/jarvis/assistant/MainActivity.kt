@@ -225,13 +225,13 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private fun buildLocalPrompt(message: String, history: List<Pair<String, String>>): String {
         val system = "You are JARVIS, a helpful and honest offline assistant running on an Android phone. Have natural conversations and answer follow-up questions using the supplied recent chat. Be concise and clear. If you do not know something, say so. Do not claim to browse the internet, verify live facts, or perform phone actions. You are a small local model, so do not pretend to be as capable as a large cloud AI."
         val prompt = StringBuilder()
-        prompt.append("<|im_start|>system\\n").append(system).append("<|im_end|>\\n")
-        history.takeLast(2).forEach { (userText, assistantText) ->
-            prompt.append("<|im_start|>user\\n").append(userText.take(420)).append("<|im_end|>\\n")
-            prompt.append("<|im_start|>assistant\\n").append(assistantText.take(500)).append("<|im_end|>\\n")
+        prompt.append("<|im_start|>system\n").append(system).append("<|im_end|>\n")
+        history.takeLast(1).forEach { (userText, assistantText) ->
+            prompt.append("<|im_start|>user\n").append(userText.take(320)).append("<|im_end|>\n")
+            prompt.append("<|im_start|>assistant\n").append(assistantText.take(400)).append("<|im_end|>\n")
         }
-        prompt.append("<|im_start|>user\\n").append(message.take(1000))
-            .append(" /no_think<|im_end|>\\n<|im_start|>assistant\\n")
+        prompt.append("<|im_start|>user\n").append(message.take(900))
+            .append(" /no_think<|im_end|>\n<|im_start|>assistant\n")
         return prompt.toString()
     }
 
