@@ -190,7 +190,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 commandResponse
             } else if (modelFile.isFile && modelFile.length() > 300_000_000L) {
                 val generated = withContext(Dispatchers.IO) {
-                    runCatching { LiteRtLlm.generate(modelFile, cacheDir, commandText) }
+                    runCatching { LiteRtLlm.generate(modelFile, cacheDir, commandText, responseTokenLimit(text)) }
                 }
                 if (generated.isSuccess) JarvisResponse(generated.getOrThrow(), null) else {
                     val reason = generated.exceptionOrNull()?.message ?: "Unknown LiteRT-LM error."
