@@ -9,8 +9,8 @@ internal object LocalLlm {
 
     @Synchronized
     fun load(modelFile: File) {
-        require(modelFile.isFile && modelFile.length() > 380_000_000L) {
-            "The offline model file is missing or incomplete. Download it again in JARVIS settings."
+        require(modelFile.isFile && modelFile.length() > 200_000_000L) {
+            "The offline GGUF model file is missing or incomplete. Download it again in JARVIS settings."
         }
         if (loadedPath != modelFile.absolutePath) {
             val error = nativeLoadModel(modelFile.absolutePath)
@@ -20,9 +20,9 @@ internal object LocalLlm {
     }
 
     @Synchronized
-    fun generate(modelFile: File, prompt: String, maxTokens: Int = 128): String {
+    fun generate(modelFile: File, prompt: String, maxTokens: Int = 96): String {
         load(modelFile)
-        val result = nativeGenerate(prompt, maxTokens.coerceIn(32, 160))
+        val result = nativeGenerate(prompt, maxTokens.coerceIn(32, 128))
         if (result.startsWith("__JARVIS_ERROR__:")) {
             throw IllegalStateException(result.removePrefix("__JARVIS_ERROR__:"))
         }
