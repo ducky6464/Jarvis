@@ -10,10 +10,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 internal object LocalModelManager {
-    const val MODEL_NAME = "qwen3_0.6b_nothink_q4_block32_ekv1280.litertlm"
-    const val MODEL_SIZE_LABEL = "about 329 MiB"
+    const val MODEL_NAME = "SmolLM2-360M-Instruct-Q4_K_M.gguf"
+    const val MODEL_SIZE_LABEL = "about 271 MB"
     private const val MODEL_URL =
-        "https://huggingface.co/litert-community/Qwen3-0.6B-int4/resolve/main/qwen3_0.6b_nothink_q4_block32_ekv1280.litertlm"
+        "https://huggingface.co/bartowski/SmolLM2-360M-Instruct-GGUF/resolve/main/SmolLM2-360M-Instruct-Q4_K_M.gguf"
 
     fun modelFile(context: Context): File =
         File(File(context.filesDir, "models").apply { mkdirs() }, MODEL_NAME)
@@ -21,7 +21,7 @@ internal object LocalModelManager {
     suspend fun download(context: Context, onProgress: (Int) -> Unit): File =
         withContext(Dispatchers.IO) {
             val destination = modelFile(context)
-            if (destination.isFile && destination.length() > 300_000_000L) {
+            if (destination.isFile && destination.length() > 200_000_000L) {
                 onProgress(100)
                 return@withContext destination
             }
@@ -32,7 +32,7 @@ internal object LocalModelManager {
                 connectTimeout = 20_000
                 readTimeout = 120_000
                 instanceFollowRedirects = true
-                setRequestProperty("User-Agent", "JARVIS-Android/0.9.9")
+                setRequestProperty("User-Agent", "JARVIS-Android/0.9.12")
             }
             try {
                 connection.connect()
@@ -60,7 +60,7 @@ internal object LocalModelManager {
                         output.flush()
                     }
                 }
-                check(temporary.length() > 300_000_000L && (total <= 0L || temporary.length() == total)) {
+                check(temporary.length() > 200_000_000L && (total <= 0L || temporary.length() == total)) {
                     "The downloaded model is incomplete (${temporary.length()} bytes). Check your connection and retry."
                 }
                 if (destination.exists()) destination.delete()
