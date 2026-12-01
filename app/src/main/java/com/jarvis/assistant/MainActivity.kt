@@ -157,15 +157,16 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             speak(memoryResult.reply)
             return
         }
+        val commandText = brain.resolveLearnedPhrase(text) ?: text
         scope.launch {
             val onlineAttempt = withContext(Dispatchers.IO) {
                 try {
-                    requestBackend(getBackendUrl(), text, conversationSnapshot())
+                    requestBackend(getBackendUrl(), commandText, conversationSnapshot())
                 } catch (error: Exception) {
                     null
                 }
             }
-            val response = onlineAttempt ?: localResponse(text)
+            val response = onlineAttempt ?: localResponse(commandText)
             val onlineUnavailable = onlineAttempt == null
             addConversationTurn(text, response.reply)
             val action = response.action
