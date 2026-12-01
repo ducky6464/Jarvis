@@ -74,6 +74,7 @@ export default {
       });
 
       let output = "";
+      let parsed;
       if (env.AI) {
         const result = await env.AI.run(env.JARVIS_AI_MODEL || "@cf/meta/llama-3.1-8b-instruct-fast", {
           messages: [
