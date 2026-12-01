@@ -203,7 +203,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             val modelFile = LocalModelManager.modelFile(this@MainActivity)
             val localResult = if (!deterministicCommand && modelFile.isFile && modelFile.length() > 380_000_000L) {
                 withContext(Dispatchers.IO) {
-                    runCatching { LocalLlm.generate(modelFile, buildLocalPrompt(commandText, conversationSnapshot()), 64) }
+                    runCatching { LocalLlm.generate(modelFile, buildLocalPrompt(commandText, conversationSnapshot()), responseTokenLimit(commandText)) }
                 }
             } else null
 
@@ -246,6 +246,15 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             }
             speak(response.reply)
         }
+    }
+
+    private fun responseTokenLimit(message: String): Int {
+        val normalized = message.lowercase(Locale.ROOT)
+        val needsLongerAnswer = listOf(
+            "summarize", "summary", "explain", "compare", "difference between",
+            "pros and cons", "in detail", "step by step", "write an essay"
+        ).any { normalized.contains(it) }
+        return if (needsLongerAnswer) 160 else 64
     }
 
     private fun buildLocalPrompt(message: String, history: List<Pair<String, String>>): String {
