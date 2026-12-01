@@ -27,7 +27,11 @@ Native Android assistant built with Kotlin and Jetpack Compose. GitHub Actions b
 
 ## Optional online AI
 
-The existing Cloudflare Worker remains optional. It is not required for the offline model. It can still be configured as a fallback when no local model has been installed. No provider key is embedded in the APK or source code.
+The optional online backend uses Google's Gemini Developer API with the `gemini-3.1-flash-lite` model. Google's current pricing page lists free input and output for this model on the Free tier. The free tier has rate limits and Google may use submitted prompts to improve its products. Do not send passwords, private identifiers, or sensitive personal information.
+
+The Gemini API key is stored only as the backend secret `GEMINI_API_KEY`. Never put it in the Android app, Git repository, or a public website. Use a Google AI Studio project that has no paid billing account attached if you want to prevent paid API usage. When Gemini's free quota or rate limit is reached, the backend returns an error and does not switch to Cloudflare AI, OpenAI, or any paid provider. If the app has the offline Qwen model installed, it uses that local model instead.
+
+To configure the backend, add `GEMINI_API_KEY` as a Cloudflare Worker secret. Optionally set `JARVIS_GEMINI_MODEL`; the default is `gemini-3.1-flash-lite`. The Worker health endpoint reports whether the Gemini key is configured.
 
 ## Current AI limitations
 
