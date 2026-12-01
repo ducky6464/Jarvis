@@ -15,6 +15,7 @@ std::mutex g_mutex;
 llama_model * g_model = nullptr;
 llama_context * g_context = nullptr;
 const llama_vocab * g_vocab = nullptr;
+bool g_backend_initialized = false;
 
 void unload_locked() {
     if (g_context) { llama_free(g_context); g_context = nullptr; }
@@ -36,7 +37,7 @@ Java_com_jarvis_assistant_LocalLlm_nativeLoadModel(JNIEnv * env, jobject, jstrin
 
     std::lock_guard<std::mutex> lock(g_mutex);
     unload_locked();
-    llama_backend_init();
+    if (!g_backend_initialized) { llama_backend_init(); g_backend_initialized = true; }
 
     llama_model_params model_params = llama_model_default_params();
     model_params.n_gpu_layers = 0;
@@ -69,6 +70,8 @@ Java_com_jarvis_assistant_LocalLlm_nativeGenerate(JNIEnv * env, jobject, jstring
     std::lock_guard<std::mutex> lock(g_mutex);
     if (!g_model || !g_context || !g_vocab)
         return java_string(env, "__JARVIS_ERROR__:The offline model is not loaded.");
+
+    llama_memory_clear(llama_get_memory(g_context), true);
 
     const int token_count = -llama_tokenize(g_vocab, prompt.c_str(),
         static_cast<int32_t>(prompt.size()), nullptr, 0, true, true);
@@ -119,5 +122,5 @@ extern "C" JNIEXPORT void JNICALL
 Java_com_jarvis_assistant_LocalLlm_nativeUnload(JNIEnv *, jobject) {
     std::lock_guard<std::mutex> lock(g_mutex);
     unload_locked();
-    llama_backend_free();
+    if (g_backend_initialized) { llama_backend_free(); g_backend_initialized = false; }
 }
