@@ -37,13 +37,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.*
-import org.json.JSONObject
-import java.net.HttpURLConnection
-import java.net.URL
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import java.util.TimeZone
 
 private data class ChatMessage(val text: String, val fromUser: Boolean)
 private data class JarvisAction(val type: String, val value: String, val needsConfirmation: Boolean)
@@ -57,7 +53,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private var pendingAction by mutableStateOf<JarvisAction?>(null)
     private var pendingReply: ((String) -> Unit)? = null
     private var notificationLines by mutableStateOf(emptyList<String>())
-    private var localModelStatus by mutableStateOf("Offline model not downloaded")
+    private var localModelStatus by mutableStateOf("LiteRT-LM model not downloaded")
     private var modelDownloadProgress by mutableIntStateOf(0)
     private var modelDownloadActive by mutableStateOf(false)
     // Short-lived context only: recent turns stay in memory and are discarded when the process ends.
@@ -82,13 +78,11 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             JarvisScreen(
                 notifications = notificationLines,
                 pendingAction = pendingAction,
-                backendUrl = getBackendUrl(),
                 localModelStatus = localModelStatus,
                 modelDownloadProgress = modelDownloadProgress,
                 modelDownloadActive = modelDownloadActive,
                 onDownloadModel = { downloadLocalModel() },
                 onDeleteModel = { deleteLocalModel() },
-                onSaveBackend = { saveBackendUrl(it) },
                 onSend = { text, callback -> handleMessage(text, callback) },
                 onMic = { callback ->
                     speechCallback = callback
@@ -110,17 +104,12 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
 
     private fun preloadLocalModel() {
         val modelFile = LocalModelManager.modelFile(this)
-        if (!modelFile.isFile || modelFile.length() <= 380_000_000L) return
-        localModelStatus = "Offline model installed. Preparing AI..."
+        if (!modelFile.isFile || modelFile.length() <= 300_000_000L) return
+        localModelStatus = "LiteRT-LM model installed. Preparing on-device AI..."
         scope.launch {
-            val result = withContext(Dispatchers.IO) {
-                runCatching { LocalLlm.load(modelFile) }
-            }
-            localModelStatus = if (result.isSuccess) {
-                "Offline AI ready."
-            } else {
-                "Offline AI load failed: " + (result.exceptionOrNull()?.message ?: "unknown error")
-            }
+            val result = withContext(Dispatchers.IO) { runCatching { LiteRtLlm.load(modelFile, cacheDir) } }
+            localModelStatus = if (result.isSuccess) "LiteRT-LM AI ready (CPU)." else
+                "LiteRT-LM load failed: " + (result.exceptionOrNull()?.message ?: "unknown error")
         }
     }
 
@@ -131,11 +120,6 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
 
     private fun refreshNotifications() {
         notificationLines = JarvisNotificationStore.latest(8)
-    }
-
-    private fun getBackendUrl() = getSharedPreferences("jarvis", MODE_PRIVATE).getString("backend_url", "https://jarvis-assistant-api.duckbahaduri.workers.dev").orEmpty()
-    private fun saveBackendUrl(url: String) {
-        getSharedPreferences("jarvis", MODE_PRIVATE).edit().putString("backend_url", url.trim().trimEnd('/')).apply()
     }
 
     override fun onInit(status: Int) {}
@@ -178,6 +162,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private fun handleMessage(text: String, callback: (String) -> Unit) {
         if (text.trim().lowercase(Locale.ROOT) in setOf("clear conversation context", "forget this conversation context", "clear chat context")) {
             synchronized(recentConversation) { recentConversation.clear() }
+            scope.launch(Dispatchers.IO) { runCatching { LiteRtLlm.resetConversation() } }
             val reply = "Cleared JARVIS's short-term conversation context. Saved facts and skill notes were not changed."
             callback(reply)
             speak(reply)
@@ -200,33 +185,21 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 normalizedCommand.contains("what date") ||
                 normalizedCommand.contains("today's date")
 
-            // Gemini is the primary conversational model. The on-device Qwen model is a free offline fallback.
-            val onlineAttempt = if (!deterministicCommand) {
-                withContext(Dispatchers.IO) {
-                    try { requestBackend(getBackendUrl(), commandText, conversationSnapshot()) }
-                    catch (error: Exception) { null }
-                }
-            } else null
-
             val modelFile = LocalModelManager.modelFile(this@MainActivity)
-            val localResult = if (!deterministicCommand && onlineAttempt == null && modelFile.isFile && modelFile.length() > 380_000_000L) {
-                withContext(Dispatchers.IO) {
-                    runCatching { LocalLlm.generate(modelFile, buildLocalPrompt(commandText, conversationSnapshot()), responseTokenLimit(commandText)) }
+            val response = if (deterministicCommand) {
+                commandResponse
+            } else if (modelFile.isFile && modelFile.length() > 300_000_000L) {
+                val generated = withContext(Dispatchers.IO) {
+                    runCatching { LiteRtLlm.generate(modelFile, cacheDir, commandText) }
                 }
-            } else null
-
-            val response = when {
-                deterministicCommand -> commandResponse
-                onlineAttempt != null -> onlineAttempt
-                localResult?.isSuccess == true -> JarvisResponse("Gemini is unavailable, so I'm using the offline model.\n\n" + localResult.getOrThrow(), null)
-                localResult != null -> {
-                    val reason = localResult.exceptionOrNull()?.message ?: "Unknown local model error."
-                    localModelStatus = "Offline AI error: $reason"
-                    JarvisResponse("Gemini is unavailable, and the offline model failed: $reason", null)
+                if (generated.isSuccess) JarvisResponse(generated.getOrThrow(), null) else {
+                    val reason = generated.exceptionOrNull()?.message ?: "Unknown LiteRT-LM error."
+                    localModelStatus = "LiteRT-LM error: $reason"
+                    JarvisResponse("The on-device AI couldn't generate a reply: $reason", null)
                 }
-                else -> commandResponse
+            } else {
+                JarvisResponse(commandResponse.reply + "\n\nDownload the LiteRT-LM model in Settings to enable offline AI chat.", commandResponse.action)
             }
-            val onlineUnavailable = !deterministicCommand && onlineAttempt == null && localResult == null
             addConversationTurn(text, response.reply)
             val action = response.action
             val prefix = if (onlineUnavailable && action == null &&
@@ -293,7 +266,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
 
     private fun deleteLocalModel() {
         scope.launch {
-            withContext(Dispatchers.IO) { LocalLlm.unload() }
+            withContext(Dispatchers.IO) { LiteRtLlm.unload() }
             val deleted = LocalModelManager.delete(this@MainActivity)
             localModelStatus = if (deleted) "Offline model removed" else "Couldn't remove offline model"
         }
@@ -308,44 +281,6 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
 
     private fun conversationSnapshot(): List<Pair<String, String>> =
         synchronized(recentConversation) { recentConversation.toList() }
-
-    private fun requestBackend(endpoint: String, message: String, history: List<Pair<String, String>>): JarvisResponse {
-        val backendUri = Uri.parse(endpoint.trim())
-        require(backendUri.scheme.equals("https", ignoreCase = true) && !backendUri.host.isNullOrBlank()) {
-            "For security, the AI backend URL must use HTTPS."
-        }
-        val connection = (URL(endpoint.trimEnd('/') + "/command").openConnection() as HttpURLConnection).apply {
-            requestMethod = "POST"
-            connectTimeout = 15000
-            readTimeout = 30000
-            doOutput = true
-            setRequestProperty("Content-Type", "application/json")
-        }
-        try {
-            val historyJson = org.json.JSONArray()
-            history.forEach { (userText, assistantText) ->
-                historyJson.put(JSONObject().put("user", userText).put("assistant", assistantText))
-            }
-            connection.outputStream.use { it.write(JSONObject().put("message", message)
-                .put("history", historyJson)
-                .put("device_time", SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.ROOT).format(Date()))
-                .put("timezone", TimeZone.getDefault().id)
-                .put("epoch_ms", System.currentTimeMillis()).toString().toByteArray(Charsets.UTF_8)) }
-            val status = connection.responseCode
-            val body = (if (status in 200..299) connection.inputStream else connection.errorStream).bufferedReader().use { it.readText() }
-            if (status !in 200..299) error("HTTP $status: $body")
-            val json = JSONObject(body)
-            val raw = json.optJSONObject("action") ?: JSONObject()
-            val type = raw.optString("type", "").lowercase(Locale.ROOT)
-            val allowed = setOf("open_settings", "open_youtube", "youtube_search", "web_search", "open_app", "set_alarm", "set_timer", "set_reminder", "set_volume", "set_brightness", "send_sms", "open_files")
-            val action = if (type in allowed) JarvisAction(
-                type, raw.optString("value", "").take(1200), type in setOf("set_alarm", "set_timer", "set_reminder", "send_sms", "set_brightness") || raw.optBoolean("requires_confirmation", true)
-            ) else null
-            return JarvisResponse(json.optString("reply", "I don't have a response."), action)
-        } finally {
-            connection.disconnect()
-        }
-    }
 
     private fun localResponse(text: String): JarvisResponse {
         val normalized = text.lowercase(Locale.ROOT)
@@ -454,7 +389,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             }
             normalized.startsWith("send a message") || normalized.startsWith("send a text") ->
                 JarvisResponse("Message sending is available through the AI backend. JARVIS will open your messaging app for review and will never send automatically.", null)
-            else -> JarvisResponse("I can run basic phone commands locally. Connect the AI backend in Settings for natural conversation.", null)
+            else -> JarvisResponse("I can run supported phone commands locally. Download the LiteRT-LM model in Settings for natural AI chat.", null)
         }
     }
 
@@ -588,7 +523,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     }
 
     override fun onDestroy() {
-        val unloadJob = scope.launch(Dispatchers.IO) { runCatching { LocalLlm.unload() } }
+        val unloadJob = scope.launch(Dispatchers.IO) { runCatching { LiteRtLlm.unload() } }
         unloadJob.invokeOnCompletion { scope.cancel() }
         recognizer?.destroy()
         tts?.shutdown()
@@ -601,13 +536,11 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
 private fun JarvisScreen(
     notifications: List<String>,
     pendingAction: JarvisAction?,
-    backendUrl: String,
     localModelStatus: String,
     modelDownloadProgress: Int,
     modelDownloadActive: Boolean,
     onDownloadModel: () -> Unit,
     onDeleteModel: () -> Unit,
-    onSaveBackend: (String) -> Unit,
     onSend: (String, (String) -> Unit) -> Unit,
     onMic: ((String) -> Unit) -> Unit,
     onConfirm: () -> Unit,
@@ -620,8 +553,7 @@ private fun JarvisScreen(
     var listening by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     var showWakeInfo by remember { mutableStateOf(false) }
-    var url by remember(backendUrl) { mutableStateOf(backendUrl) }
-    val messages = remember { mutableStateListOf(ChatMessage("JARVIS v0.9.3. Install the offline AI model in Settings to chat without internet.", false)) }
+    val messages = remember { mutableStateListOf(ChatMessage("JARVIS v0.9.9. Download the LiteRT-LM model in Settings for offline AI chat.", false)) }
 
     MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xFF54D6FF), background = Color(0xFF080D14), surface = Color(0xFF111B27))) {
         Scaffold(
@@ -704,26 +636,22 @@ private fun JarvisScreen(
                 title = { Text("AI settings") },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("OFFLINE AI MODEL", color = Color(0xFF54D6FF), style = MaterialTheme.typography.labelLarge)
-                        Text("Qwen3 0.6B, 4-bit GGUF. Download size: ${LocalModelManager.MODEL_SIZE_LABEL}. Runs on this phone using its CPU. The model is not included in the APK.")
+                        Text("GOOGLE LITERT-LM ON-DEVICE AI", color = Color(0xFF54D6FF), style = MaterialTheme.typography.labelLarge)
+                        Text("Qwen3 0.6B, quantized LiteRT-LM model. Download size: about ${LocalModelManager.MODEL_SIZE_LABEL}. Runs locally on this phone using the CPU. The model is downloaded separately and is not included in the APK.")
                         Text(localModelStatus, color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
                         if (modelDownloadActive) {
                             LinearProgressIndicator(progress = { modelDownloadProgress / 100f }, modifier = Modifier.fillMaxWidth())
                             Text("$modelDownloadProgress% downloaded", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(onClick = onDownloadModel, enabled = !modelDownloadActive && !localModelStatus.startsWith("Model installed") && !localModelStatus.startsWith("Offline model installed")) {
-                                Text(if (modelDownloadActive) "Downloading..." else "Download offline AI")
+                            Button(onClick = onDownloadModel, enabled = !modelDownloadActive && !localModelStatus.startsWith("LiteRT-LM model installed") && !localModelStatus.startsWith("LiteRT-LM AI ready")) {
+                                Text(if (modelDownloadActive) "Downloading..." else "Download on-device AI")
                             }
-                            TextButton(onClick = onDeleteModel, enabled = !modelDownloadActive && (localModelStatus.startsWith("Model installed") || localModelStatus.startsWith("Offline model installed") || localModelStatus.startsWith("Offline AI error"))) {
+                            TextButton(onClick = onDeleteModel, enabled = !modelDownloadActive && (localModelStatus.startsWith("LiteRT-LM model installed") || localModelStatus.startsWith("LiteRT-LM AI ready") || localModelStatus.startsWith("LiteRT-LM error"))) {
                                 Text("Remove")
                             }
                         }
-                        Divider()
-                        Text("OPTIONAL CLOUD BACKEND", color = Color(0xFF54D6FF), style = MaterialTheme.typography.labelLarge)
-                        Text("When the offline model is installed, JARVIS uses it first and does not send chat prompts to this backend.")
-                        OutlinedTextField(value = url, onValueChange = { url = it }, label = { Text("HTTPS backend URL") }, singleLine = true)
-                        Text("No API key is stored in the app. Recent conversation context is held temporarily in memory.")
+                        Text("No API key or cloud AI provider is used. Your chat messages stay on this device. Internet is only needed to download the model.")
                     }
                 },
                 confirmButton = {
