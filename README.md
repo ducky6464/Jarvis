@@ -1,4 +1,4 @@
-# JARVIS Android v0.9.1
+# JARVIS Android v0.9.3
 
 Native Android assistant built with Kotlin and Jetpack Compose. GitHub Actions builds a debug APK on every push to `main`.
 
@@ -10,22 +10,23 @@ Native Android assistant built with Kotlin and Jetpack Compose. GitHub Actions b
 - Safe on-device arithmetic with parentheses and operator precedence, without evaluating arbitrary code.
 - Persistent on-device memory: save facts with `remember that ...`, list them with `what do you remember`, search them with `what do you remember about ...`, and remove entries with `forget memory ...`. Explicitly saying `forget all memories` clears the saved fact list.
 - User-taught workflow notebook: `teach JARVIS a skill [name]: [steps]`; list notes with `show my skills`, open one with `show skill [name]`, and remove one with `forget skill [name]`. These are unverified notes, not executable or independently learned skills.\n- Safe phrase shortcuts: `teach JARVIS phrase [trigger]: [command]`; list with `show my shortcuts`; remove with `forget phrase [trigger]`. Only low-risk app-opening, search, YouTube, time and date commands are accepted. This is a bounded shortcut system, not autonomous machine learning.\n- Short-term conversation context: the last eight turns are kept in app-process memory and sent to the hosted model for follow-up understanding. They are not written to disk and can be cleared with `clear conversation context`.
-- Online chat attempts the configured HTTPS backend on a background thread. Supported local commands and memory remain available if the backend is unavailable.
+- Offline-first chat can run a locally downloaded Qwen3 0.6B 4-bit GGUF model through a CPU-only llama.cpp Android/JNI runtime. The model is downloaded separately (about 485 MB) into app-private storage and is not bundled in the APK.
+- When the local model is installed, conversational prompts and recent chat history are processed on-device. The optional HTTPS backend is only used when the local model has not been installed.
 - HTTPS-only backend URL validation. No provider key is embedded in the APK or source code.
 
-## Online AI providers
+## Offline AI model
 
-The Cloudflare Worker now requests schema-constrained JSON from Workers AI and correctly handles both object and text response forms. Automated tests cover both response forms and the missing-provider case. It supports two server-side paths:
-1. **Cloudflare Workers AI binding** named `AI` (preferred when configured). This does not require an OpenAI API key in the app. The account owner must configure the binding in Cloudflare and check applicable usage limits or charges.
-2. Optional OpenAI Responses API fallback using the `OPENAI_API_KEY` Worker secret.
+- Model: Qwen3 0.6B, Q4_K_M GGUF.
+- Runtime: llama.cpp compiled for Android with the NDK and called through JNI.
+- Inference: CPU-only, with a conservative 1,024-token context and two threads for lower-memory devices.
+- The model is downloaded on demand from Hugging Face and stored in the app-private `files/models` directory. It is not inside the APK.
+- In JARVIS, open Settings and choose **Download offline AI**. The download is about 485 MB and requires internet only for the initial download. After it finishes, normal AI chat can run without internet.
+- JARVIS uses the local model first whenever the model file is installed. It does not send those chat prompts to the optional cloud backend.
+- The model is a small language model and is much less capable than ChatGPT. Actual speed and memory use must be measured on the target phone.
 
-To configure Workers AI with Wrangler, use `backend/wrangler.toml` and deploy from the repository root with:
+## Optional online AI
 
-```sh
-npx wrangler deploy --config backend/wrangler.toml
-```
-
-The default model is `@cf/meta/llama-3.1-8b-instruct-fast`; override it with the Worker variable `JARVIS_AI_MODEL`. Confirm model availability and pricing in Cloudflare's current catalog before changing it. The model is hosted inference, not a foundation model trained by this project. Do not place API keys in Android source, GitHub files, or chat. A parent or guardian should handle any account or billing setup.
+The existing Cloudflare Worker remains optional. It is not required for the offline model. It can still be configured as a fallback when no local model has been installed. No provider key is embedded in the APK or source code.
 
 ## Current AI limitations
 
@@ -55,7 +56,7 @@ The health endpoint reports whether a provider is configured. A healthy Worker d
 
 ## Not implemented or not verified
 
-- No first-party trained foundation model or independent ChatGPT-level reasoning.
+- JARVIS uses an existing small open model; this project does not train its own foundation model or provide ChatGPT-level reasoning.
 - No built-in search engine or source-verification pipeline; web search opens the user's browser.
 - No autonomous skill execution or self-modifying code.
 - No true always-listening "Hey JARVIS" wake-word engine.
