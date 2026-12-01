@@ -42,7 +42,7 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (request.method === "GET" && url.pathname === "/health") {
-      return json({ status: "ok", service: "jarvis-backend", version: "0.5.0", aiConfigured: Boolean(env.OPENAI_API_KEY) });
+      return json({ status: "ok", service: "jarvis-backend", version: "0.5.0", aiConfigured: Boolean(env.AI || env.OPENAI_API_KEY), provider: env.AI ? "cloudflare-workers-ai" : (env.OPENAI_API_KEY ? "openai" : "none") });
     }
     if (request.method !== "POST" || url.pathname !== "/command") return json({ error: "Not found" }, 404);
     const contentLength = Number(request.headers.get("content-length") || 0);
