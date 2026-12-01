@@ -130,7 +130,7 @@ export default {
 
       let parsed;
       try {
-        parsed = JSON.parse(output.replace(/^``(?:json)?\s*/i, "").replace(/\s*``$/, ""));
+        parsed = JSON.parse(output);
       } catch {
         return json({ error: "Gemini returned an unreadable response. Try again." }, 502);
       }
