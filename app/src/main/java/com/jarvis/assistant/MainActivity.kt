@@ -74,7 +74,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         brain = JarvisBrain(applicationContext)
         if (SpeechRecognizer.isRecognitionAvailable(this)) recognizer = SpeechRecognizer.createSpeechRecognizer(this)
         refreshNotifications()
-        localModelStatus = if (LocalModelManager.modelFile(this).isFile && LocalModelManager.modelFile(this).length() > 300_000_000L) "GGUF model installed. Preparing on-device AI..." else "On-device model not downloaded"
+        localModelStatus = if (LocalModelManager.modelFile(this).isFile && LocalModelManager.modelFile(this).length() > 200_000_000L) "GGUF model installed. Preparing on-device AI..." else "On-device model not downloaded"
         setContent {
             JarvisScreen(
                 notifications = notificationLines,
@@ -164,7 +164,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private fun handleMessage(text: String, callback: (String) -> Unit) {
         if (text.trim().lowercase(Locale.ROOT) in setOf("clear conversation context", "forget this conversation context", "clear chat context")) {
             synchronized(recentConversation) { recentConversation.clear() }
-            scope.launch(Dispatchers.IO) { runCatching { Unit } }
+            
             val reply = "Cleared JARVIS's short-term conversation context. Saved facts and skill notes were not changed."
             callback(reply)
             return
@@ -250,7 +250,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 }
                 localModelStatus = "GGUF model downloaded. Loading on-device AI..."
                 withContext(Dispatchers.IO) {
-                    LocalLlm.load(LocalModelManager.modelFile(this@MainActivity), cacheDir)
+                    LocalLlm.load(LocalModelManager.modelFile(this@MainActivity))
                 }
                 localModelStatus = "On-device AI ready (llama.cpp CPU)."
             } catch (error: Exception) {
@@ -551,7 +551,7 @@ private fun JarvisScreen(
     var listening by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     var showWakeInfo by remember { mutableStateOf(false) }
-    val messages = remember { mutableStateListOf(ChatMessage("JARVIS v0.9.9. Download the GGUF model in Settings for offline AI chat.", false)) }
+    val messages = remember { mutableStateListOf(ChatMessage("JARVIS v0.9.12. Download the GGUF model in Settings for offline AI chat.", false)) }
 
     MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xFF54D6FF), background = Color(0xFF080D14), surface = Color(0xFF111B27))) {
         Scaffold(
@@ -653,14 +653,14 @@ private fun JarvisScreen(
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("GOOGLE LITERT-LM ON-DEVICE AI", color = Color(0xFF54D6FF), style = MaterialTheme.typography.labelLarge)
-                        Text("Qwen3 0.6B, quantized GGUF model. Download size: about ${LocalModelManager.MODEL_SIZE_LABEL}. Runs locally on this phone using the CPU. The model is downloaded separately and is not included in the APK.")
+                        Text("SmolLM2 360M Instruct, quantized GGUF model. Download size: about ${LocalModelManager.MODEL_SIZE_LABEL}. Runs locally on this phone using the CPU. The model is downloaded separately and is not included in the APK.")
                         Text(localModelStatus, color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
                         if (modelDownloadActive) {
                             LinearProgressIndicator(progress = { modelDownloadProgress / 100f }, modifier = Modifier.fillMaxWidth())
                             Text("$modelDownloadProgress% downloaded", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(onClick = onDownloadModel, enabled = !modelDownloadActive && !localModelStatus.startsWith("GGUF model installed") && !localModelStatus.startsWith("llama.cpp AI ready")) {
+                            Button(onClick = onDownloadModel, enabled = !modelDownloadActive && !localModelStatus.startsWith("GGUF model installed") && !localModelStatus.startsWith("On-device AI ready")) {
                                 Text(if (modelDownloadActive) "Downloading..." else "Download on-device AI")
                             }
                             TextButton(onClick = onDeleteModel, enabled = !modelDownloadActive && (localModelStatus.startsWith("GGUF model installed") || localModelStatus.startsWith("llama.cpp AI ready") || localModelStatus.startsWith("On-device AI error") || localModelStatus.startsWith("On-device model load failed"))) {
