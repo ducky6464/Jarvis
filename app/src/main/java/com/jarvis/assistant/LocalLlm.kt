@@ -9,7 +9,7 @@ internal object LocalLlm {
 
     @Synchronized
     fun generate(modelFile: File, prompt: String, maxTokens: Int = 128): String {
-        require(modelFile.isFile && modelFile.length() > 300_000_000L) {
+        require(modelFile.isFile && modelFile.length() > 450_000_000L) {
             "The offline model file is missing or incomplete. Download it again in JARVIS settings."
         }
         if (loadedPath != modelFile.absolutePath) {
