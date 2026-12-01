@@ -57,6 +57,9 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private var pendingAction by mutableStateOf<JarvisAction?>(null)
     private var pendingReply: ((String) -> Unit)? = null
     private var notificationLines by mutableStateOf(emptyList<String>())
+    private var localModelStatus by mutableStateOf("Offline model not downloaded")
+    private var modelDownloadProgress by mutableIntStateOf(0)
+    private var modelDownloadActive by mutableStateOf(false)
     // Short-lived context only: recent turns stay in memory and are discarded when the process ends.
     private val recentConversation = mutableListOf<Pair<String, String>>()
 
@@ -74,11 +77,17 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         brain = JarvisBrain(applicationContext)
         if (SpeechRecognizer.isRecognitionAvailable(this)) recognizer = SpeechRecognizer.createSpeechRecognizer(this)
         refreshNotifications()
+        localModelStatus = if (LocalModelManager.modelFile(this).isFile && LocalModelManager.modelFile(this).length() > 400_000_000L) "Model installed. Loads on first chat." else "Offline model not downloaded"
         setContent {
             JarvisScreen(
                 notifications = notificationLines,
                 pendingAction = pendingAction,
                 backendUrl = getBackendUrl(),
+                localModelStatus = localModelStatus,
+                modelDownloadProgress = modelDownloadProgress,
+                modelDownloadActive = modelDownloadActive,
+                onDownloadModel = { downloadLocalModel() },
+                onDeleteModel = { deleteLocalModel() },
                 onSaveBackend = { saveBackendUrl(it) },
                 onSend = { text, callback -> handleMessage(text, callback) },
                 onMic = { callback ->
@@ -146,7 +155,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         speech.startListening(intent)
     }
 
-    // Online-first chat with a limited on-device fallback; memory commands stay local.
+    // Offline-first chat. When the local model is installed, prompts stay on this device.
     private lateinit var brain: JarvisBrain
 
     private fun handleMessage(text: String, callback: (String) -> Unit) {
@@ -166,15 +175,31 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         }
         val commandText = brain.resolveLearnedPhrase(text) ?: text
         scope.launch {
-            val onlineAttempt = withContext(Dispatchers.IO) {
-                try {
-                    requestBackend(getBackendUrl(), commandText, conversationSnapshot())
-                } catch (error: Exception) {
-                    null
+            val modelFile = LocalModelManager.modelFile(this@MainActivity)
+            val localResult = if (modelFile.isFile && modelFile.length() > 400_000_000L) {
+                withContext(Dispatchers.IO) {
+                    runCatching { LocalLlm.generate(modelFile, buildLocalPrompt(commandText, conversationSnapshot()), 128) }
                 }
+            } else null
+
+            val onlineAttempt = if (localResult == null) {
+                withContext(Dispatchers.IO) {
+                    try { requestBackend(getBackendUrl(), commandText, conversationSnapshot()) }
+                    catch (error: Exception) { null }
+                }
+            } else null
+
+            val response = when {
+                localResult?.isSuccess == true -> JarvisResponse(localResult.getOrThrow(), null)
+                localResult != null -> {
+                    val reason = localResult.exceptionOrNull()?.message ?: "Unknown local model error."
+                    localModelStatus = "Offline AI error: $reason"
+                    JarvisResponse("I couldn't run the offline model: $reason", null)
+                }
+                onlineAttempt != null -> onlineAttempt
+                else -> localResponse(commandText)
             }
-            val response = onlineAttempt ?: localResponse(commandText)
-            val onlineUnavailable = onlineAttempt == null
+            val onlineUnavailable = onlineAttempt == null && localResult == null
             addConversationTurn(text, response.reply)
             val action = response.action
             val prefix = if (onlineUnavailable && action == null &&
@@ -194,6 +219,48 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 callback(prefix + "\n" + executeAction(action))
             }
             speak(response.reply)
+        }
+    }
+
+    private fun buildLocalPrompt(message: String, history: List<Pair<String, String>>): String {
+        val system = "You are JARVIS, a helpful and honest offline assistant running on an Android phone. Have natural conversations and answer follow-up questions using the supplied recent chat. Be concise and clear. If you do not know something, say so. Do not claim to browse the internet, verify live facts, or perform phone actions. You are a small local model, so do not pretend to be as capable as a large cloud AI."
+        val prompt = StringBuilder()
+        prompt.append("<|im_start|>system\\n").append(system).append("<|im_end|>\\n")
+        history.takeLast(2).forEach { (userText, assistantText) ->
+            prompt.append("<|im_start|>user\\n").append(userText.take(420)).append("<|im_end|>\\n")
+            prompt.append("<|im_start|>assistant\\n").append(assistantText.take(500)).append("<|im_end|>\\n")
+        }
+        prompt.append("<|im_start|>user\\n").append(message.take(1000))
+            .append(" /no_think<|im_end|>\\n<|im_start|>assistant\\n")
+        return prompt.toString()
+    }
+
+    private fun downloadLocalModel() {
+        if (modelDownloadActive) return
+        scope.launch {
+            modelDownloadActive = true
+            modelDownloadProgress = 0
+            localModelStatus = "Downloading offline model (${LocalModelManager.MODEL_SIZE_LABEL})..."
+            try {
+                withContext(Dispatchers.IO) {
+                    LocalModelManager.download(this@MainActivity) { progress ->
+                        scope.launch(Dispatchers.Main) { modelDownloadProgress = progress }
+                    }
+                }
+                localModelStatus = "Offline model installed. It loads when you send your first chat."
+            } catch (error: Exception) {
+                localModelStatus = "Download failed: ${error.message ?: "unknown error"}"
+            } finally {
+                modelDownloadActive = false
+            }
+        }
+    }
+
+    private fun deleteLocalModel() {
+        scope.launch {
+            withContext(Dispatchers.IO) { LocalLlm.unload() }
+            val deleted = LocalModelManager.delete(this@MainActivity)
+            localModelStatus = if (deleted) "Offline model removed" else "Couldn't remove offline model"
         }
     }
 
@@ -477,6 +544,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         scope.cancel()
         recognizer?.destroy()
         tts?.shutdown()
+        scope.launch(Dispatchers.IO) { runCatching { LocalLlm.unload() } }
         super.onDestroy()
     }
 }
@@ -487,6 +555,11 @@ private fun JarvisScreen(
     notifications: List<String>,
     pendingAction: JarvisAction?,
     backendUrl: String,
+    localModelStatus: String,
+    modelDownloadProgress: Int,
+    modelDownloadActive: Boolean,
+    onDownloadModel: () -> Unit,
+    onDeleteModel: () -> Unit,
     onSaveBackend: (String) -> Unit,
     onSend: (String, (String) -> Unit) -> Unit,
     onMic: ((String) -> Unit) -> Unit,
@@ -501,7 +574,7 @@ private fun JarvisScreen(
     var showSettings by remember { mutableStateOf(false) }
     var showWakeInfo by remember { mutableStateOf(false) }
     var url by remember(backendUrl) { mutableStateOf(backendUrl) }
-    val messages = remember { mutableStateListOf(ChatMessage("JARVIS v0.9.1. Try: open Settings, open Snapchat, or help.", false)) }
+    val messages = remember { mutableStateListOf(ChatMessage("JARVIS v0.9.3. Install the offline AI model in Settings to chat without internet.", false)) }
 
     MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xFF54D6FF), background = Color(0xFF080D14), surface = Color(0xFF111B27))) {
         Scaffold(
@@ -581,17 +654,29 @@ private fun JarvisScreen(
         if (showSettings) {
             AlertDialog(
                 onDismissRequest = { showSettings = false },
-                title = { Text("AI connection") },
+                title = { Text("AI settings") },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("JARVIS tries this HTTPS backend for advanced AI. If it is unavailable or has no model configured, JARVIS falls back to its limited on-device command system.")
-                        OutlinedTextField(
-                            value = url,
-                            onValueChange = { url = it },
-                            label = { Text("HTTPS backend URL") },
-                            singleLine = true
-                        )
-                        Text("No API key is stored in this app. Advanced AI needs a configured server-side model and internet access. Recent chat context is kept temporarily in memory and is discarded when the app process ends.")
+                        Text("OFFLINE AI MODEL", color = Color(0xFF54D6FF), style = MaterialTheme.typography.labelLarge)
+                        Text("Qwen3 0.6B, 4-bit GGUF. Download size: ${LocalModelManager.MODEL_SIZE_LABEL}. Runs on this phone using its CPU. The model is not included in the APK.")
+                        Text(localModelStatus, color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
+                        if (modelDownloadActive) {
+                            LinearProgressIndicator(progress = { modelDownloadProgress / 100f }, modifier = Modifier.fillMaxWidth())
+                            Text("$modelDownloadProgress% downloaded", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(onClick = onDownloadModel, enabled = !modelDownloadActive && !localModelStatus.startsWith("Model installed") && !localModelStatus.startsWith("Offline model installed")) {
+                                Text(if (modelDownloadActive) "Downloading..." else "Download offline AI")
+                            }
+                            TextButton(onClick = onDeleteModel, enabled = !modelDownloadActive && (localModelStatus.startsWith("Model installed") || localModelStatus.startsWith("Offline model installed") || localModelStatus.startsWith("Offline AI error"))) {
+                                Text("Remove")
+                            }
+                        }
+                        Divider()
+                        Text("OPTIONAL CLOUD BACKEND", color = Color(0xFF54D6FF), style = MaterialTheme.typography.labelLarge)
+                        Text("When the offline model is installed, JARVIS uses it first and does not send chat prompts to this backend.")
+                        OutlinedTextField(value = url, onValueChange = { url = it }, label = { Text("HTTPS backend URL") }, singleLine = true)
+                        Text("No API key is stored in the app. Recent conversation context is held temporarily in memory.")
                     }
                 },
                 confirmButton = {
