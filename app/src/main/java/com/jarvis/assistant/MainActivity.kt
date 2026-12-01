@@ -160,7 +160,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         scope.launch {
             val onlineAttempt = withContext(Dispatchers.IO) {
                 try {
-                    requestBackend(getBackendUrl(), text)
+                    requestBackend(getBackendUrl(), text, conversationSnapshot())
                 } catch (error: Exception) {
                     null
                 }
