@@ -28,7 +28,7 @@ internal object LocalLlm {
 
     @Synchronized
     fun unload() {
-        nativeUnload()
+        if (loadedPath != null) nativeUnload()
         loadedPath = null
     }
 
