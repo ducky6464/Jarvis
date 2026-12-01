@@ -10,52 +10,54 @@ function commandRequest(message = "hello") {
   });
 }
 
-test("Workers AI structured object response is parsed and returned", async () => {
+test("Gemini structured response is parsed and returned", async () => {
   let received;
   const env = {
-    AI: {
-      async run(model, input) {
-        received = { model, input };
-        return {
-          response: {
-            reply: "Hello from hosted JARVIS.",
-            action: { type: "", value: "", requires_confirmation: false }
-          }
-        };
-      }
-    }
+    GEMINI_API_KEY: "test-key",
+    AI: { async run() { throw new Error("Workers AI must not be used"); } },
+    OPENAI_API_KEY: "must-not-be-used"
+  };
+  globalThis.fetch = async (url, options) => {
+    received = { url: String(url), options, body: JSON.parse(options.body) };
+    return new Response(JSON.stringify({
+      candidates: [{ content: { parts: [{ text: JSON.stringify({
+        reply: "Hello from Gemini-powered JARVIS.",
+        action: { type: "", value: "", requires_confirmation: false }
+      }) }] } }]
+    }), { status: 200, headers: { "content-type": "application/json" } });
   };
   const response = await worker.fetch(commandRequest(), env);
   assert.equal(response.status, 200);
   const data = await response.json();
-  assert.equal(data.reply, "Hello from hosted JARVIS.");
+  assert.equal(data.reply, "Hello from Gemini-powered JARVIS.");
   assert.equal(data.action.type, "");
-  assert.equal(received.model, "@cf/meta/llama-3.1-8b-instruct-fast");
-  assert.equal(received.input.response_format.type, "json_schema");
-  assert.match(received.input.messages[0].content, /ordinary conversation/i);
-  assert.match(received.input.messages[0].content, /follow-up questions/i);
-  assert.equal(received.input.response_format.json_schema.properties.reply.type, "string");
-  assert.equal(received.input.messages.some(turn => turn.content === "Earlier question"), true);
+  assert.match(received.url, /gemini-3\\.1-flash-lite:generateContent/);
+  assert.equal(received.options.headers["x-goog-api-key"], "test-key");
+  assert.equal(received.body.generationConfig.responseMimeType, "application/json");
+  assert.equal(received.body.contents.some(turn => turn.parts?.[0]?.text === "Earlier question"), true);
 });
 
-test("Workers AI JSON string response is also accepted", async () => {
-  const env = {
-    AI: {
-      async run() {
-        return { response: JSON.stringify({
-          reply: "String response works.",
-          action: { type: "", value: "", requires_confirmation: false }
-        }) };
-      }
-    }
+test("Gemini free-tier limit returns 429 and never falls back to another provider", async () => {
+  let called = false;
+  globalThis.fetch = async () => {
+    called = true;
+    return new Response(JSON.stringify({ error: { message: "quota exceeded" } }), { status: 429 });
   };
-  const response = await worker.fetch(commandRequest("test string parsing"), env);
-  assert.equal(response.status, 200);
-  assert.equal((await response.json()).reply, "String response works.");
+  const response = await worker.fetch(commandRequest("quota test"), {
+    GEMINI_API_KEY: "test-key",
+    AI: { async run() { throw new Error("must not run"); } },
+    OPENAI_API_KEY: "must-not-be-used"
+  });
+  assert.equal(called, true);
+  assert.equal(response.status, 429);
+  assert.match((await response.json()).error, /will not switch to a paid provider/i);
 });
 
-test("missing provider reports a clear 503", async () => {
-  const response = await worker.fetch(commandRequest("test missing provider"), {});
+test("missing Gemini key reports unconfigured without using legacy providers", async () => {
+  const response = await worker.fetch(commandRequest("test missing provider"), {
+    AI: { async run() { throw new Error("must not run"); } },
+    OPENAI_API_KEY: "must-not-be-used"
+  });
   assert.equal(response.status, 503);
-  assert.match((await response.json()).error, /No AI provider is configured/);
+  assert.match((await response.json()).error, /No other or paid AI provider will be used/);
 });
