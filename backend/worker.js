@@ -42,7 +42,7 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (request.method === "GET" && url.pathname === "/health") {
-      return json({ status: "ok", service: "jarvis-backend", version: "0.8.0", aiConfigured: Boolean(env.AI || env.OPENAI_API_KEY), provider: env.AI ? "cloudflare-workers-ai" : (env.OPENAI_API_KEY ? "openai" : "none") });
+      return json({ status: "ok", service: "jarvis-backend", version: "0.9.1", aiConfigured: Boolean(env.AI || env.OPENAI_API_KEY), provider: env.AI ? "cloudflare-workers-ai" : (env.OPENAI_API_KEY ? "openai" : "none") });
     }
     if (request.method !== "POST" || url.pathname !== "/command") return json({ error: "Not found" }, 404);
     const contentLength = Number(request.headers.get("content-length") || 0);
@@ -77,17 +77,20 @@ export default {
       if (env.AI) {
         const result = await env.AI.run(env.JARVIS_AI_MODEL || "@cf/meta/llama-3.1-8b-instruct-fast", {
           messages: [
-            { role: "system", content: instructions + "\nReturn ONLY one JSON object with keys reply and action. action must contain type, value, requires_confirmation. Use an empty action type when no action is needed." },
+            { role: "system", content: instructions + "\nReturn one object matching the JSON schema. Do not wrap it in Markdown." },
             ...history.flatMap(turn => [
               { role: "user", content: turn.user },
               { role: "assistant", content: turn.assistant }
             ]),
             { role: "user", content: JSON.stringify({ message, device_time: String(body?.device_time || ""), timezone: String(body?.timezone || "UTC"), epoch_ms: Number(body?.epoch_ms || 0) }) }
           ],
+          response_format: { type: "json_schema", json_schema: schema.schema },
           max_tokens: 900,
           temperature: 0.2
         });
-        output = String(result?.response || result?.choices?.[0]?.message?.content || "");
+        const modelResponse = result?.response ?? result?.choices?.[0]?.message?.content ?? "";
+        if (modelResponse && typeof modelResponse === "object") parsed = modelResponse;
+        else output = String(modelResponse);
       } else if (env.OPENAI_API_KEY) {
         const upstream = await fetch("https://api.openai.com/v1/responses", {
           method: "POST",
@@ -107,8 +110,13 @@ export default {
       }
 
       output = output.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
-      let parsed;
-      try { parsed = JSON.parse(output); } catch { return json({ error: "AI returned an unreadable response. Try again." }, 502); }
+      if (!parsed) {
+        output = output.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
+        try { parsed = JSON.parse(output); } catch { return json({ error: "AI returned an unreadable response. Try again." }, 502); }
+      }
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        return json({ error: "AI returned an invalid response structure. Try again." }, 502);
+      }
       const raw = parsed.action || {};
       const allowed = new Set(["", "open_settings", "open_youtube", "youtube_search", "web_search", "open_app", "set_alarm", "set_timer", "set_reminder", "set_volume", "set_brightness", "send_sms", "open_files"]);
       let type = allowed.has(raw.type) ? raw.type : "";
