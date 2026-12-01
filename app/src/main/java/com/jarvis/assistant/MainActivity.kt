@@ -200,29 +200,30 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 normalizedCommand.contains("what date") ||
                 normalizedCommand.contains("today's date")
 
-            val modelFile = LocalModelManager.modelFile(this@MainActivity)
-            val localResult = if (!deterministicCommand && modelFile.isFile && modelFile.length() > 380_000_000L) {
-                withContext(Dispatchers.IO) {
-                    runCatching { LocalLlm.generate(modelFile, buildLocalPrompt(commandText, conversationSnapshot()), responseTokenLimit(commandText)) }
-                }
-            } else null
-
-            val onlineAttempt = if (!deterministicCommand && localResult == null) {
+            // Gemini is the primary conversational model. The on-device Qwen model is a free offline fallback.
+            val onlineAttempt = if (!deterministicCommand) {
                 withContext(Dispatchers.IO) {
                     try { requestBackend(getBackendUrl(), commandText, conversationSnapshot()) }
                     catch (error: Exception) { null }
                 }
             } else null
 
+            val modelFile = LocalModelManager.modelFile(this@MainActivity)
+            val localResult = if (!deterministicCommand && onlineAttempt == null && modelFile.isFile && modelFile.length() > 380_000_000L) {
+                withContext(Dispatchers.IO) {
+                    runCatching { LocalLlm.generate(modelFile, buildLocalPrompt(commandText, conversationSnapshot()), responseTokenLimit(commandText)) }
+                }
+            } else null
+
             val response = when {
                 deterministicCommand -> commandResponse
-                localResult?.isSuccess == true -> JarvisResponse(localResult.getOrThrow(), null)
+                onlineAttempt != null -> onlineAttempt
+                localResult?.isSuccess == true -> JarvisResponse("Gemini is unavailable, so I'm using the offline model.\n\n" + localResult.getOrThrow(), null)
                 localResult != null -> {
                     val reason = localResult.exceptionOrNull()?.message ?: "Unknown local model error."
                     localModelStatus = "Offline AI error: $reason"
-                    JarvisResponse("I couldn't run the offline model: $reason", null)
+                    JarvisResponse("Gemini is unavailable, and the offline model failed: $reason", null)
                 }
-                onlineAttempt != null -> onlineAttempt
                 else -> commandResponse
             }
             val onlineUnavailable = !deterministicCommand && onlineAttempt == null && localResult == null
