@@ -77,7 +77,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         brain = JarvisBrain(applicationContext)
         if (SpeechRecognizer.isRecognitionAvailable(this)) recognizer = SpeechRecognizer.createSpeechRecognizer(this)
         refreshNotifications()
-        localModelStatus = if (LocalModelManager.modelFile(this).isFile && LocalModelManager.modelFile(this).length() > 400_000_000L) "Model installed. Loads on first chat." else "Offline model not downloaded"
+        localModelStatus = if (LocalModelManager.modelFile(this).isFile && LocalModelManager.modelFile(this).length() > 450_000_000L) "Model installed. Loads on first chat." else "Offline model not downloaded"
         setContent {
             JarvisScreen(
                 notifications = notificationLines,
@@ -184,7 +184,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 normalizedCommand.contains("today's date")
 
             val modelFile = LocalModelManager.modelFile(this@MainActivity)
-            val localResult = if (!deterministicCommand && modelFile.isFile && modelFile.length() > 400_000_000L) {
+            val localResult = if (!deterministicCommand && modelFile.isFile && modelFile.length() > 450_000_000L) {
                 withContext(Dispatchers.IO) {
                     runCatching { LocalLlm.generate(modelFile, buildLocalPrompt(commandText, conversationSnapshot()), 128) }
                 }
