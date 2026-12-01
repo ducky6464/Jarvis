@@ -150,6 +150,13 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private lateinit var brain: JarvisBrain
 
     private fun handleMessage(text: String, callback: (String) -> Unit) {
+        if (text.trim().lowercase(Locale.ROOT) in setOf("clear conversation context", "forget this conversation context", "clear chat context")) {
+            synchronized(recentConversation) { recentConversation.clear() }
+            val reply = "Cleared JARVIS's short-term conversation context. Saved facts and skill notes were not changed."
+            callback(reply)
+            speak(reply)
+            return
+        }
         val memoryResult = brain.process(text)
         if (memoryResult.handled) {
             addConversationTurn(text, memoryResult.reply)
@@ -494,7 +501,7 @@ private fun JarvisScreen(
     var showSettings by remember { mutableStateOf(false) }
     var showWakeInfo by remember { mutableStateOf(false) }
     var url by remember(backendUrl) { mutableStateOf(backendUrl) }
-    val messages = remember { mutableStateListOf(ChatMessage("JARVIS v0.6 offline. Try: open Settings, open Snapchat, or help.", false)) }
+    val messages = remember { mutableStateListOf(ChatMessage("JARVIS v0.8.0. Try: open Settings, open Snapchat, or help.", false)) }
 
     MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xFF54D6FF), background = Color(0xFF080D14), surface = Color(0xFF111B27))) {
         Scaffold(
@@ -584,7 +591,7 @@ private fun JarvisScreen(
                             label = { Text("HTTPS backend URL") },
                             singleLine = true
                         )
-                        Text("No API key is stored in this app. The current Worker has no configured AI provider, so advanced AI responses are not active yet.")
+                        Text("No API key is stored in this app. Advanced AI needs a configured server-side model and internet access. Recent chat context is kept temporarily in memory and is discarded when the app process ends.")
                     }
                 },
                 confirmButton = {
