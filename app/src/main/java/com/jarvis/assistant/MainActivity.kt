@@ -73,7 +73,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         brain = JarvisBrain(applicationContext)
         if (SpeechRecognizer.isRecognitionAvailable(this)) recognizer = SpeechRecognizer.createSpeechRecognizer(this)
         refreshNotifications()
-        localModelStatus = if (LocalModelManager.modelFile(this).isFile && LocalModelManager.modelFile(this).length() > 380_000_000L) "Model installed. Loads on first chat." else "Offline model not downloaded"
+        localModelStatus = if (LocalModelManager.modelFile(this).isFile && LocalModelManager.modelFile(this).length() > 300_000_000L) "LiteRT-LM model installed. Preparing on-device AI..." else "LiteRT-LM model not downloaded"
         setContent {
             JarvisScreen(
                 notifications = notificationLines,
@@ -248,14 +248,18 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         scope.launch {
             modelDownloadActive = true
             modelDownloadProgress = 0
-            localModelStatus = "Downloading offline model (${LocalModelManager.MODEL_SIZE_LABEL})..."
+            localModelStatus = "Downloading LiteRT-LM model (${LocalModelManager.MODEL_SIZE_LABEL})..."
             try {
                 withContext(Dispatchers.IO) {
                     LocalModelManager.download(this@MainActivity) { progress ->
                         scope.launch(Dispatchers.Main) { modelDownloadProgress = progress }
                     }
                 }
-                localModelStatus = "Offline model installed. It loads when you send your first chat."
+                localModelStatus = "LiteRT-LM model downloaded. Loading on-device AI..."
+                withContext(Dispatchers.IO) {
+                    LiteRtLlm.load(LocalModelManager.modelFile(this@MainActivity), cacheDir)
+                }
+                localModelStatus = "LiteRT-LM AI ready (CPU)."
             } catch (error: Exception) {
                 localModelStatus = "Download failed: ${error.message ?: "unknown error"}"
             } finally {
@@ -523,8 +527,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     }
 
     override fun onDestroy() {
-        val unloadJob = scope.launch(Dispatchers.IO) { runCatching { LiteRtLlm.unload() } }
-        unloadJob.invokeOnCompletion { scope.cancel() }
+        LiteRtLlm.shutdown()
+        scope.cancel()
         recognizer?.destroy()
         tts?.shutdown()
         super.onDestroy()
@@ -655,10 +659,7 @@ private fun JarvisScreen(
                     }
                 },
                 confirmButton = {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TextButton(onClick = { onSaveBackend(url); showSettings = false }) { Text("Save URL") }
-                        TextButton(onClick = { showSettings = false }) { Text("Close") }
-                    }
+                    TextButton(onClick = { showSettings = false }) { Text("Close") }
                 }
             )
         }
