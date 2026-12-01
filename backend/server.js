@@ -106,7 +106,7 @@ app.post("/command", async (req, res) => {
 });
 
 app.get("/health", (_req, res) => res.json({
-  status: "ok", service: "jarvis-backend", version: "0.5.0",
+  status: "ok", service: "jarvis-backend", version: "0.8.0",
   aiConfigured: Boolean(process.env.OPENAI_API_KEY)
 }));
 
