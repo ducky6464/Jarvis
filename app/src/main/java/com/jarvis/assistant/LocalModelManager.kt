@@ -10,8 +10,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 internal object LocalModelManager {
-    const val MODEL_NAME = "Qwen3-0.6B_dynamic_wi4b32_afp32.litertlm"
-    const val MODEL_SIZE_LABEL = "about 328 MB"
+    const val MODEL_NAME = "qwen3_0.6b_nothink_q4_block32_ekv1280.litertlm"
+    const val MODEL_SIZE_LABEL = "about 329 MiB"
     private const val MODEL_URL =
         "https://huggingface.co/litert-community/Qwen3-0.6B/resolve/main/Qwen3-0.6B_dynamic_wi4b32_afp32.litertlm"
 
