@@ -10,7 +10,7 @@
             <category android:name="android.intent.category.LAUNCHER"/>
         </intent>
     </queries>
-    <application android:allowBackup="false" android:label="JARVIS"
+    <application android:allowBackup="false" android:icon="@drawable/ic_jarvis" android:label="JARVIS"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
         <activity android:name=".JarvisLabActivity" android:exported="true">
             <intent-filter>
