@@ -175,14 +175,22 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         }
         val commandText = brain.resolveLearnedPhrase(text) ?: text
         scope.launch {
+            val commandResponse = localResponse(commandText)
+            val normalizedCommand = commandText.trim().lowercase(Locale.ROOT)
+            val deterministicCommand = commandResponse.action != null ||
+                normalizedCommand in setOf("time", "date", "help") ||
+                normalizedCommand.contains("what time") ||
+                normalizedCommand.contains("what date") ||
+                normalizedCommand.contains("today's date")
+
             val modelFile = LocalModelManager.modelFile(this@MainActivity)
-            val localResult = if (modelFile.isFile && modelFile.length() > 400_000_000L) {
+            val localResult = if (!deterministicCommand && modelFile.isFile && modelFile.length() > 400_000_000L) {
                 withContext(Dispatchers.IO) {
                     runCatching { LocalLlm.generate(modelFile, buildLocalPrompt(commandText, conversationSnapshot()), 128) }
                 }
             } else null
 
-            val onlineAttempt = if (localResult == null) {
+            val onlineAttempt = if (!deterministicCommand && localResult == null) {
                 withContext(Dispatchers.IO) {
                     try { requestBackend(getBackendUrl(), commandText, conversationSnapshot()) }
                     catch (error: Exception) { null }
@@ -190,6 +198,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             } else null
 
             val response = when {
+                deterministicCommand -> commandResponse
                 localResult?.isSuccess == true -> JarvisResponse(localResult.getOrThrow(), null)
                 localResult != null -> {
                     val reason = localResult.exceptionOrNull()?.message ?: "Unknown local model error."
@@ -197,9 +206,9 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     JarvisResponse("I couldn't run the offline model: $reason", null)
                 }
                 onlineAttempt != null -> onlineAttempt
-                else -> localResponse(commandText)
+                else -> commandResponse
             }
-            val onlineUnavailable = onlineAttempt == null && localResult == null
+            val onlineUnavailable = !deterministicCommand && onlineAttempt == null && localResult == null
             addConversationTurn(text, response.reply)
             val action = response.action
             val prefix = if (onlineUnavailable && action == null &&
