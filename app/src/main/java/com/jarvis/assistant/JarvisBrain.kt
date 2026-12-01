@@ -142,11 +142,79 @@ class JarvisBrain(context: Context) {
             return Result(true, "$calculationText = $answer")
         }
 
+        if (lower.startsWith("teach jarvis phrase ")) {
+            val body = text.substringAfter("teach jarvis phrase ").trim()
+            val split = body.split(":", limit = 2)
+            if (split.size != 2 || split[0].isBlank() || split[1].isBlank()) {
+                return Result(true, "Use: teach JARVIS phrase [trigger]: [safe command].")
+            }
+            val trigger = split[0].trim().take(80)
+            val command = split[1].trim().take(200)
+            if (!isSafeShortcutCommand(command)) {
+                return Result(true, "I can only learn harmless shortcuts for opening apps, opening Settings or YouTube, searching, or checking the time and date. Sensitive actions cannot be stored as automatic shortcuts.")
+            }
+            val shortcuts = readArray("shortcuts")
+            val updated = JSONArray()
+            for (i in 0 until shortcuts.length()) {
+                val item = shortcuts.optJSONObject(i) ?: continue
+                if (!item.optString("trigger").equals(trigger, ignoreCase = true)) updated.put(item)
+            }
+            updated.put(JSONObject().put("trigger", trigger).put("command", command).put("savedAt", System.currentTimeMillis()))
+            while (updated.length() > 50) updated.remove(0)
+            writeArray("shortcuts", updated)
+            return Result(true, "Saved shortcut '$trigger'. It only maps to: $command")
+        }
+
+        if (lower in setOf("show my shortcuts", "list shortcuts", "what phrases have you learned")) {
+            val shortcuts = readArray("shortcuts")
+            if (shortcuts.length() == 0) return Result(true, "No custom phrase shortcuts are saved.")
+            val lines = (0 until shortcuts.length()).mapNotNull { i ->
+                shortcuts.optJSONObject(i)?.let { "${it.optString("trigger")} -> ${it.optString("command")}" }
+            }
+            return Result(true, "Saved phrase shortcuts:\\n" + lines.joinToString("\\n"))
+        }
+
+        if (lower.startsWith("forget phrase ") || lower.startsWith("delete shortcut ")) {
+            val trigger = text.substringAfter(if (lower.startsWith("forget phrase ")) "forget phrase " else "delete shortcut ").trim()
+            if (trigger.isBlank()) return Result(true, "Tell me which phrase shortcut to remove.")
+            val shortcuts = readArray("shortcuts")
+            val kept = JSONArray()
+            for (i in 0 until shortcuts.length()) {
+                val item = shortcuts.optJSONObject(i) ?: continue
+                if (!item.optString("trigger").equals(trigger, ignoreCase = true)) kept.put(item)
+            }
+            writeArray("shortcuts", kept)
+            return Result(true, if (kept.length() < shortcuts.length()) "Removed shortcut '$trigger'." else "I couldn't find that shortcut.")
+        }
+
         if (lower in setOf("what are you", "what can you do", "help jarvis")) {
-            return Result(true, "I'm JARVIS. Offline, I can handle supported Android commands, remember and search saved facts, keep user-taught workflow notes, and calculate basic expressions. I do not currently contain a trained large language model, independent web research, or autonomous skill execution. Online AI needs a configured backend model.")
+            return Result(true, "I'm JARVIS. Offline, I can handle supported Android commands, remember and search saved facts, keep user-taught workflow notes, learn safe phrase shortcuts, and calculate basic expressions. I do not currently contain a trained large language model, independent web research, or autonomous skill execution. Online AI needs a configured backend model.")
         }
 
         return Result(false, "")
+    }
+
+    fun resolveLearnedPhrase(message: String): String? {
+        val normalized = message.trim()
+        val shortcuts = readArray("shortcuts")
+        for (i in shortcuts.length() - 1 downTo 0) {
+            val item = shortcuts.optJSONObject(i) ?: continue
+            if (item.optString("trigger").equals(normalized, ignoreCase = true)) {
+                val command = item.optString("command")
+                if (isSafeShortcutCommand(command)) return command
+            }
+        }
+        return null
+    }
+
+    private fun isSafeShortcutCommand(command: String): Boolean {
+        val value = command.trim()
+        val lower = value.lowercase(Locale.ROOT)
+        return lower in setOf("open settings", "open youtube", "what time is it", "what is the date", "what's the date") ||
+            lower.matches(Regex("""(open|launch) [a-z0-9][a-z0-9 ._-]{0,50}""")) ||
+            lower.startsWith("search for ") && value.length <= 160 ||
+            lower.startsWith("search youtube for ") && value.length <= 160 ||
+            lower.startsWith("play ") && value.length <= 160
     }
 
     private fun findSkill(name: String): JSONObject? {
