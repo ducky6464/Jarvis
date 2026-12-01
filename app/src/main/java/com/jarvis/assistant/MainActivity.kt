@@ -323,7 +323,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private fun localResponse(text: String): JarvisResponse {
         val normalized = text.lowercase(Locale.ROOT)
         return when {
-            normalized.matches(Regex("""^(what'?s|what is|tell me)\\s+(your|ur)\\s+name\\??$""")) ||
+            normalized.matches(Regex("""^(what'?s|what is|tell me)\s+(your|ur)\s+name\??$""")) ||
                 normalized in setOf("who are you", "introduce yourself", "what is your name") ->
                 JarvisResponse("I'm JARVIS, your Android assistant.", null)
             normalized.contains("what time") || normalized == "time" ->
