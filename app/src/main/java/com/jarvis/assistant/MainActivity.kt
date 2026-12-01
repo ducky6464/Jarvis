@@ -57,6 +57,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private var pendingAction by mutableStateOf<JarvisAction?>(null)
     private var pendingReply: ((String) -> Unit)? = null
     private var notificationLines by mutableStateOf(emptyList<String>())
+    // Short-lived context only: recent turns stay in memory and are discarded when the process ends.
+    private val recentConversation = mutableListOf<Pair<String, String>>()
 
     private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
     private val microphonePermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -150,6 +152,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private fun handleMessage(text: String, callback: (String) -> Unit) {
         val memoryResult = brain.process(text)
         if (memoryResult.handled) {
+            addConversationTurn(text, memoryResult.reply)
             callback(memoryResult.reply)
             speak(memoryResult.reply)
             return
@@ -164,6 +167,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             }
             val response = onlineAttempt ?: localResponse(text)
             val onlineUnavailable = onlineAttempt == null
+            addConversationTurn(text, response.reply)
             val action = response.action
             val prefix = if (onlineUnavailable && action == null &&
                 response.reply.contains("not available offline", ignoreCase = true)) {
@@ -185,7 +189,17 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         }
     }
 
-    private fun requestBackend(endpoint: String, message: String): JarvisResponse {
+    private fun addConversationTurn(user: String, assistant: String) {
+        synchronized(recentConversation) {
+            recentConversation.add(user.take(1200) to assistant.take(1600))
+            while (recentConversation.size > 8) recentConversation.removeAt(0)
+        }
+    }
+
+    private fun conversationSnapshot(): List<Pair<String, String>> =
+        synchronized(recentConversation) { recentConversation.toList() }
+
+    private fun requestBackend(endpoint: String, message: String, history: List<Pair<String, String>>): JarvisResponse {
         val backendUri = Uri.parse(endpoint.trim())
         require(backendUri.scheme.equals("https", ignoreCase = true) && !backendUri.host.isNullOrBlank()) {
             "For security, the AI backend URL must use HTTPS."
@@ -198,7 +212,15 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             setRequestProperty("Content-Type", "application/json")
         }
         try {
-            connection.outputStream.use { it.write(JSONObject().put("message", message).put("device_time", SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.ROOT).format(Date())).put("timezone", TimeZone.getDefault().id).put("epoch_ms", System.currentTimeMillis()).toString().toByteArray(Charsets.UTF_8)) }
+            val historyJson = org.json.JSONArray()
+            history.forEach { (userText, assistantText) ->
+                historyJson.put(JSONObject().put("user", userText).put("assistant", assistantText))
+            }
+            connection.outputStream.use { it.write(JSONObject().put("message", message)
+                .put("history", historyJson)
+                .put("device_time", SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.ROOT).format(Date()))
+                .put("timezone", TimeZone.getDefault().id)
+                .put("epoch_ms", System.currentTimeMillis()).toString().toByteArray(Charsets.UTF_8)) }
             val status = connection.responseCode
             val body = (if (status in 200..299) connection.inputStream else connection.errorStream).bufferedReader().use { it.readText() }
             if (status !in 200..299) error("HTTP $status: $body")
