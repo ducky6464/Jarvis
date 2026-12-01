@@ -29,6 +29,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Send
+import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -84,6 +85,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 onDownloadModel = { downloadLocalModel() },
                 onDeleteModel = { deleteLocalModel() },
                 onSend = { text, callback -> handleMessage(text, callback) },
+                onSpeak = { text -> speak(text) },
                 onMic = { callback ->
                     speechCallback = callback
                     if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
@@ -165,14 +167,12 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             scope.launch(Dispatchers.IO) { runCatching { LiteRtLlm.resetConversation() } }
             val reply = "Cleared JARVIS's short-term conversation context. Saved facts and skill notes were not changed."
             callback(reply)
-            speak(reply)
             return
         }
         val memoryResult = brain.process(text)
         if (memoryResult.handled) {
             addConversationTurn(text, memoryResult.reply)
             callback(memoryResult.reply)
-            speak(memoryResult.reply)
             return
         }
         val commandText = brain.resolveLearnedPhrase(text) ?: text
@@ -212,7 +212,6 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             } else {
                 callback(prefix + "\n" + executeAction(action))
             }
-            speak(response.reply)
         }
     }
 
@@ -540,6 +539,7 @@ private fun JarvisScreen(
     onDownloadModel: () -> Unit,
     onDeleteModel: () -> Unit,
     onSend: (String, (String) -> Unit) -> Unit,
+    onSpeak: (String) -> Unit,
     onMic: ((String) -> Unit) -> Unit,
     onConfirm: () -> Unit,
     onCancel: () -> Unit,
@@ -577,9 +577,27 @@ private fun JarvisScreen(
 
                 LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(top = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(messages) { message ->
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = if (message.fromUser) Arrangement.End else Arrangement.Start) {
-                            Surface(color = if (message.fromUser) Color(0xFF12364A) else Color(0xFF172331), shape = RoundedCornerShape(16.dp)) {
-                                Text(message.text, Modifier.padding(12.dp), color = Color.White)
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.Bottom,
+                            horizontalArrangement = if (message.fromUser) Arrangement.End else Arrangement.Start
+                        ) {
+                            Surface(
+                                color = if (message.fromUser) Color(0xFF123B50) else Color(0xFF202A3A),
+                                shape = RoundedCornerShape(
+                                    topStart = 18.dp, topEnd = 18.dp,
+                                    bottomEnd = if (message.fromUser) 5.dp else 18.dp,
+                                    bottomStart = if (message.fromUser) 18.dp else 5.dp
+                                ),
+                                tonalElevation = 2.dp,
+                                modifier = Modifier.widthIn(max = 300.dp)
+                            ) {
+                                Text(message.text, Modifier.padding(horizontal = 15.dp, vertical = 12.dp), color = Color(0xFFEAF4FF))
+                            }
+                            if (!message.fromUser && message.text != "Thinking…") {
+                                IconButton(onClick = { onSpeak(message.text) }) {
+                                    Icon(Icons.Default.VolumeUp, contentDescription = "Read reply aloud", tint = Color(0xFF63D9FF))
+                                }
                             }
                         }
                     }
