@@ -12,12 +12,13 @@
     </queries>
     <application android:allowBackup="false" android:label="JARVIS"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
-        <activity android:name=".MainActivity" android:exported="true">
+        <activity android:name=".JarvisLabActivity" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
+        <activity android:name=".MainActivity" android:exported="true"/>
         <service android:name=".JarvisVoiceInteractionService" android:label="JARVIS" android:permission="android.permission.BIND_VOICE_INTERACTION" android:exported="true">
             <meta-data android:name="android.voice_interaction" android:resource="@xml/voice_interaction"/>
             <intent-filter><action android:name="android.service.voice.VoiceInteractionService"/></intent-filter>
