@@ -92,10 +92,16 @@ Java_com_jarvis_assistant_LocalLlm_nativeGenerate(JNIEnv * env, jobject, jstring
     llama_sampler_chain_add(sampler, llama_sampler_init_temp(0.70f));
     llama_sampler_chain_add(sampler, llama_sampler_init_dist(LLAMA_DEFAULT_SEED));
 
-    llama_batch batch = llama_batch_get_one(prompt_tokens.data(), actual_tokens);
-    if (llama_decode(g_context, batch) != 0) {
-        llama_sampler_free(sampler);
-        return java_string(env, "__JARVIS_ERROR__:The phone ran out of memory while processing the prompt.");
+    llama_batch batch{};
+    int prompt_offset = 0;
+    while (prompt_offset < actual_tokens) {
+        const int chunk_size = std::min(256, actual_tokens - prompt_offset);
+        batch = llama_batch_get_one(prompt_tokens.data() + prompt_offset, chunk_size);
+        if (llama_decode(g_context, batch) != 0) {
+            llama_sampler_free(sampler);
+            return java_string(env, "__JARVIS_ERROR__:The phone ran out of memory while processing the prompt.");
+        }
+        prompt_offset += chunk_size;
     }
 
     std::string output;
