@@ -527,8 +527,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     }
 
     override fun onDestroy() {
-        LiteRtLlm.shutdown()
-        scope.cancel()
+        val unloadJob = scope.launch(Dispatchers.IO) { runCatching { LiteRtLlm.unload() } }
+        unloadJob.invokeOnCompletion { scope.cancel() }
         recognizer?.destroy()
         tts?.shutdown()
         super.onDestroy()
