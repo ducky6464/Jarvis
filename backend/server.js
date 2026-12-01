@@ -57,6 +57,10 @@ app.post("/command", async (req, res) => {
         instructions,
         input: JSON.stringify({
           message,
+          recent_conversation: Array.isArray(req.body?.history) ? req.body.history.slice(-8).map(turn => ({
+            user: String(turn?.user || "").slice(0, 1200),
+            assistant: String(turn?.assistant || "").slice(0, 1600)
+          })).filter(turn => turn.user && turn.assistant) : [],
           device_time: String(req.body?.device_time || ""),
           timezone: String(req.body?.timezone || "UTC"),
           epoch_ms: Number(req.body?.epoch_ms || 0)
@@ -106,7 +110,7 @@ app.post("/command", async (req, res) => {
 });
 
 app.get("/health", (_req, res) => res.json({
-  status: "ok", service: "jarvis-backend", version: "0.8.0",
+  status: "ok", service: "jarvis-backend", version: "0.9.1",
   aiConfigured: Boolean(process.env.OPENAI_API_KEY)
 }));
 
