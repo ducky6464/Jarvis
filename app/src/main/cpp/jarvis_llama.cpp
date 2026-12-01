@@ -75,7 +75,7 @@ Java_com_jarvis_assistant_LocalLlm_nativeGenerate(JNIEnv * env, jobject, jstring
 
     const int token_count = -llama_tokenize(g_vocab, prompt.c_str(),
         static_cast<int32_t>(prompt.size()), nullptr, 0, true, true);
-    if (token_count <= 0 || token_count > 900)
+    if (token_count <= 0 || token_count > 850)
         return java_string(env, "__JARVIS_ERROR__:This conversation is too long for the phone's offline model. Start a new chat or shorten the message.");
 
     std::vector<llama_token> prompt_tokens(static_cast<size_t>(token_count));
