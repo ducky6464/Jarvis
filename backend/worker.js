@@ -58,32 +58,50 @@ export default {
       for (const [ip, entry] of requestBuckets) if (now - entry.startedAt >= 60000) requestBuckets.delete(ip);
     }
     try {
-      if (!env.OPENAI_API_KEY) return json({ error: "OPENAI_API_KEY is not configured on the server." }, 503);
       const body = await request.json();
       const message = String(body?.message || "").trim();
       if (!message || message.length > 4000) return json({ error: "Message is empty or too long." }, 400);
-      const upstream = await fetch("https://api.openai.com/v1/responses", {
-        method: "POST",
-        headers: { authorization: "Bearer " + env.OPENAI_API_KEY, "content-type": "application/json" },
-        body: JSON.stringify({
-          model: env.OPENAI_MODEL || "gpt-4.1-mini",
-          instructions,
-          input: JSON.stringify({
-            message,
-            device_time: String(body?.device_time || ""),
-            timezone: String(body?.timezone || "UTC"),
-            epoch_ms: Number(body?.epoch_ms || 0)
-          }),
-          text: { format: schema }
-        })
+      const context = JSON.stringify({
+        message,
+        device_time: String(body?.device_time || ""),
+        timezone: String(body?.timezone || "UTC"),
+        epoch_ms: Number(body?.epoch_ms || 0)
       });
-      const result = await upstream.json();
-      if (!upstream.ok) return json({ error: result?.error?.message || "AI request failed." }, upstream.status);
-      const output = (result.output || []).flatMap(item => item.content || []).filter(part => part.type === "output_text").map(part => part.text).join("");
+
+      let output = "";
+      if (env.AI) {
+        const result = await env.AI.run(env.JARVIS_AI_MODEL || "@cf/meta/llama-3.1-8b-instruct", {
+          messages: [
+            { role: "system", content: instructions + "\nReturn ONLY one JSON object with keys reply and action. action must contain type, value, requires_confirmation. Use an empty action type when no action is needed." },
+            { role: "user", content: context }
+          ],
+          max_tokens: 900,
+          temperature: 0.2
+        });
+        output = String(result?.response || result?.choices?.[0]?.message?.content || "");
+      } else if (env.OPENAI_API_KEY) {
+        const upstream = await fetch("https://api.openai.com/v1/responses", {
+          method: "POST",
+          headers: { authorization: "Bearer " + env.OPENAI_API_KEY, "content-type": "application/json" },
+          body: JSON.stringify({
+            model: env.OPENAI_MODEL || "gpt-4.1-mini",
+            instructions,
+            input: context,
+            text: { format: schema }
+          })
+        });
+        const result = await upstream.json();
+        if (!upstream.ok) return json({ error: result?.error?.message || "AI request failed." }, upstream.status);
+        output = (result.output || []).flatMap(item => item.content || []).filter(part => part.type === "output_text").map(part => part.text).join("");
+      } else {
+        return json({ error: "No AI provider is configured. Add a Cloudflare Workers AI binding named AI, or configure a server-side provider key." }, 503);
+      }
+
+      output = output.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
       let parsed;
-      try { parsed = JSON.parse(output); } catch { return json({ error: "AI returned an unreadable response." }, 502); }
+      try { parsed = JSON.parse(output); } catch { return json({ error: "AI returned an unreadable response. Try again." }, 502); }
       const raw = parsed.action || {};
-      const allowed = new Set(["", "open_settings", "open_youtube", "web_search", "open_app", "set_alarm", "set_timer", "set_reminder", "set_volume", "set_brightness", "send_sms", "open_files"]);
+      const allowed = new Set(["", "open_settings", "open_youtube", "youtube_search", "web_search", "open_app", "set_alarm", "set_timer", "set_reminder", "set_volume", "set_brightness", "send_sms", "open_files"]);
       let type = allowed.has(raw.type) ? raw.type : "";
       let value = String(raw.value || "").slice(0, 1200);
       const parts = value.split("|");
