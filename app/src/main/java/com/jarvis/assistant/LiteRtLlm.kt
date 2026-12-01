@@ -71,7 +71,7 @@ internal object LiteRtLlm {
         }
     }
 
-    fun generate(modelFile: File, cacheDir: File, prompt: String): String {
+    fun generate(modelFile: File, cacheDir: File, prompt: String, maxOutputTokens: Int): String {
         load(modelFile, cacheDir)
         return onEngineThread {
             val activeConversation = checkNotNull(conversation) {
@@ -79,7 +79,7 @@ internal object LiteRtLlm {
             }
             val output = StringBuilder()
             runBlocking {
-                activeConversation.sendMessageAsync(prompt).collect { chunk ->
+                activeConversation.sendMessageAsync(prompt, maxOutputToken = maxOutputTokens).collect { chunk ->
                     output.append(chunk.toString())
                 }
             }
