@@ -266,7 +266,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         scope.launch {
             withContext(Dispatchers.IO) { LiteRtLlm.unload() }
             val deleted = LocalModelManager.delete(this@MainActivity)
-            localModelStatus = if (deleted) "Offline model removed" else "Couldn't remove offline model"
+            localModelStatus = if (deleted) "LiteRT-LM model removed" else "Couldn't remove LiteRT-LM model"
         }
     }
 
