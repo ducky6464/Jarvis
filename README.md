@@ -25,7 +25,7 @@ To configure Workers AI with Wrangler, use `backend/wrangler.toml` and deploy fr
 npx wrangler deploy --config backend/wrangler.toml
 ```
 
-The default model can be overridden with the Worker variable `JARVIS_AI_MODEL`. The model is hosted inference, not a foundation model trained by this project. Do not place API keys in Android source, GitHub files, or chat. A parent or guardian should handle any account or billing setup.
+The default model is `@cf/meta/llama-3.1-8b-instruct-fast`; override it with the Worker variable `JARVIS_AI_MODEL`. Confirm model availability and pricing in Cloudflare's current catalog before changing it. The model is hosted inference, not a foundation model trained by this project. Do not place API keys in Android source, GitHub files, or chat. A parent or guardian should handle any account or billing setup.
 
 ## Current AI limitations
 
