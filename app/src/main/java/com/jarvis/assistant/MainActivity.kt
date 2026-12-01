@@ -541,10 +541,10 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     }
 
     override fun onDestroy() {
-        scope.cancel()
+        val unloadJob = scope.launch(Dispatchers.IO) { runCatching { LocalLlm.unload() } }
+        unloadJob.invokeOnCompletion { scope.cancel() }
         recognizer?.destroy()
         tts?.shutdown()
-        scope.launch(Dispatchers.IO) { runCatching { LocalLlm.unload() } }
         super.onDestroy()
     }
 }
