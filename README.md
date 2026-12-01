@@ -9,7 +9,8 @@ Native Android assistant built with Kotlin and Jetpack Compose. GitHub Actions b
 - Confirmation before sensitive supported actions. SMS opens the messaging composer for the user to review; it is never sent automatically.
 - Safe on-device arithmetic with parentheses and operator precedence, without evaluating arbitrary code.
 - Persistent on-device memory: save facts with `remember that ...`, list them with `what do you remember`, search them with `what do you remember about ...`, and remove entries with `forget memory ...`. Explicitly saying `forget all memories` clears the saved fact list.
-- User-taught workflow notebook: `teach JARVIS a skill [name]: [steps]`; list notes with `show my skills`, open one with `show skill [name]`, and remove one with `forget skill [name]`. These are unverified notes, not executable or independently learned skills.\n- Safe phrase shortcuts: `teach JARVIS phrase [trigger]: [command]`; list with `show my shortcuts`; remove with `forget phrase [trigger]`. Only low-risk app-opening, search, YouTube, time and date commands are accepted. This is a bounded shortcut system, not autonomous machine learning.\n- Short-term conversation context: the last eight turns are kept in app-process memory and sent to the hosted model for follow-up understanding. They are not written to disk and can be cleared with `clear conversation context`.
+- User-taught workflow notebook: `teach JARVIS a skill [name]: [steps]`; list notes with `show my skills`, open one with `show skill [name]`, and remove one with `forget skill [name]`. These are unverified notes, not executable or independently learned skills.
+- Safe phrase shortcuts: `teach JARVIS phrase [trigger]: [command]`; list with `show my shortcuts`; remove with `forget phrase [trigger]`. Only low-risk app-opening, search, YouTube, time and date commands are accepted. This is a bounded shortcut system, not autonomous machine learning.\n- Short-term conversation context: the last eight turns are kept in app-process memory and sent to the on-device model when installed, or to the optional hosted model when no local model is installed. They are not written to disk and can be cleared with `clear conversation context`.
 - Offline-first chat can run a locally downloaded Qwen3 0.6B 4-bit GGUF model through a CPU-only llama.cpp Android/JNI runtime. The model is downloaded separately (about 485 MB) into app-private storage and is not bundled in the APK.
 - When the local model is installed, conversational prompts and recent chat history are processed on-device. The optional HTTPS backend is only used when the local model has not been installed.
 - HTTPS-only backend URL validation. No provider key is embedded in the APK or source code.
@@ -30,9 +31,7 @@ The existing Cloudflare Worker remains optional. It is not required for the offl
 
 ## Current AI limitations
 
-This is a functional assistant foundation, not a ChatGPT-level independent AI. The local brain is deterministic command handling, persistent memory, a workflow notebook, and arithmetic. It is not a trained large language model and cannot independently train itself, conduct autonomous web research, or safely execute arbitrary learned workflows.
-
-Workers AI adds an optional hosted language model, but it does not make the model owned or trained by this project. Advanced model answers depend on a correctly configured provider, internet access, account availability, and provider limits.
+JARVIS uses a small existing open model for offline chat, not a foundation model trained by this project. Its answers may be less accurate than larger assistants and generation may be slow on older phones. It does not independently train itself, conduct autonomous web research, or execute arbitrary learned workflows. The optional Cloudflare Worker is separate from the offline model and requires its own provider configuration.
 
 ## Install the debug APK
 
