@@ -328,8 +328,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 JarvisResponse("It's ${SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date())}.", null)
             normalized.matches(Regex("""(please\s+)?(open|launch|go to)\s+(the\s+)?settings?""")) || normalized == "settings" ->
                 JarvisResponse("Opening Android Settings.", JarvisAction("open_settings", "", false))
-            Regex("""^(?:please\\s+)?(?:open|launch|go to)\\s+(?:the\\s+)?youtube\\s+(?:and\\s+)?(?:search(?:\\s+for)?|find)\\s+(.+)$""", RegexOption.IGNORE_CASE).matches(text.trim()) -> {
-                val query = Regex("""^(?:please\\s+)?(?:open|launch|go to)\\s+(?:the\\s+)?youtube\\s+(?:and\\s+)?(?:search(?:\\s+for)?|find)\\s+(.+)$""", RegexOption.IGNORE_CASE)
+            Regex("""^(?:please\s+)?(?:open|launch|go to)\s+(?:the\s+)?youtube\s+(?:and\s+)?(?:search(?:\s+for)?|find)\s+(.+)$""", RegexOption.IGNORE_CASE).matches(text.trim()) -> {
+                val query = Regex("""^(?:please\s+)?(?:open|launch|go to)\s+(?:the\s+)?youtube\s+(?:and\s+)?(?:search(?:\s+for)?|find)\s+(.+)$""", RegexOption.IGNORE_CASE)
                     .find(text.trim())?.groupValues?.get(1)?.trim().orEmpty()
                 JarvisResponse("Searching YouTube for $query.", JarvisAction("youtube_search", query, false))
             }
