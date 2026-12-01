@@ -6,8 +6,8 @@ import org.json.JSONObject
 import java.util.Locale
 
 /**
- * JARVIS's on-device memory and user-taught skill notebook.
- * This is persistent storage and workflow recall, not a trained language model.
+ * JARVIS's local memory, workflow notebook, and bounded arithmetic engine.
+ * This is a deterministic on-device assistant subsystem, not a trained LLM.
  */
 class JarvisBrain(context: Context) {
     private val prefs = context.getSharedPreferences("jarvis_brain", Context.MODE_PRIVATE)
@@ -18,6 +18,7 @@ class JarvisBrain(context: Context) {
     fun process(message: String): Result {
         val text = message.trim()
         val lower = text.lowercase(Locale.ROOT)
+        if (text.isBlank()) return Result(false, "")
 
         if (lower.startsWith("remember that ") || lower.startsWith("remember:")) {
             val fact = text.substringAfter(if (lower.startsWith("remember that ")) "remember that " else "remember:", "").trim()
@@ -25,26 +26,47 @@ class JarvisBrain(context: Context) {
             val facts = readArray("facts")
             facts.put(JSONObject().put("text", fact.take(500)).put("savedAt", System.currentTimeMillis()))
             while (facts.length() > 100) facts.remove(0)
-            prefs.edit().putString("facts", facts.toString()).apply()
-            return Result(true, "Saved to JARVIS memory: $fact")
+            writeArray("facts", facts)
+            return Result(true, "Saved to JARVIS memory: ${fact.take(500)}")
         }
 
-        if (lower == "what do you remember" || lower == "show my memories" || lower == "list memories") {
+        if (lower in setOf("forget all memories", "delete all memories", "clear all memories")) {
+            writeArray("facts", JSONArray())
+            return Result(true, "All saved memory entries on this device have been cleared.")
+        }
+
+        if (lower in setOf("what do you remember", "show my memories", "list memories")) {
             val facts = readArray("facts")
             if (facts.length() == 0) return Result(true, "I don't have any saved memories yet.")
-            val lines = (0 until facts.length()).mapNotNull { i -> facts.optJSONObject(i)?.optString("text")?.takeIf { it.isNotBlank() } }
-            return Result(true, "Here are the memories stored on this device:\n" + lines.mapIndexed { i, s -> "${i + 1}. $s" }.joinToString("\n"))
+            val lines = (0 until facts.length()).mapNotNull { i ->
+                facts.optJSONObject(i)?.optString("text")?.takeIf { it.isNotBlank() }
+            }
+            return Result(true, "Here are the memories stored on this device:\n" +
+                lines.mapIndexed { i, fact -> "${i + 1}. $fact" }.joinToString("\n"))
+        }
+
+        val memoryQuery = when {
+            lower.startsWith("what do you remember about ") -> text.substringAfter("about ").trim()
+            lower.startsWith("what did i tell you about ") -> text.substringAfter("about ").trim()
+            lower.startsWith("find memory ") -> text.substringAfter("find memory ").trim()
+            else -> ""
+        }
+        if (memoryQuery.isNotBlank()) {
+            val matches = findMatches(readArray("facts"), memoryQuery, "text")
+            return Result(true, if (matches.isEmpty()) "I couldn't find a saved memory matching '$memoryQuery'."
+                else "Saved memories matching '$memoryQuery':\n" + matches.mapIndexed { i, value -> "${i + 1}. $value" }.joinToString("\n"))
         }
 
         if (lower.startsWith("forget memory ") || lower.startsWith("forget that ")) {
             val target = text.substringAfter("memory ", text.substringAfter("that ")).trim()
+            if (target.isBlank()) return Result(true, "Tell me which memory to remove.")
             val facts = readArray("facts")
             val kept = JSONArray()
             for (i in 0 until facts.length()) {
                 val item = facts.optJSONObject(i) ?: continue
                 if (!item.optString("text").contains(target, ignoreCase = true)) kept.put(item)
             }
-            prefs.edit().putString("facts", kept.toString()).apply()
+            writeArray("facts", kept)
             return Result(true, if (kept.length() < facts.length()) "Removed matching memories." else "I couldn't find a matching memory.")
         }
 
@@ -54,42 +76,101 @@ class JarvisBrain(context: Context) {
             if (split.size != 2 || split[0].isBlank() || split[1].isBlank()) {
                 return Result(true, "Use: teach JARVIS a skill [name]: [steps]. I'll save the instructions for review, not execute them automatically.")
             }
+            val name = split[0].trim().take(80)
             val skills = readArray("skills")
-            skills.put(JSONObject().put("name", split[0].take(80)).put("steps", split[1].take(2000)).put("savedAt", System.currentTimeMillis()).put("status", "user_taught_unverified"))
-            while (skills.length() > 50) skills.remove(0)
-            prefs.edit().putString("skills", skills.toString()).apply()
-            return Result(true, "Saved skill '${split[0].take(80)}' as an unverified workflow. I haven't tested or learned to execute it yet.")
+            val updated = JSONArray()
+            for (i in 0 until skills.length()) {
+                val item = skills.optJSONObject(i) ?: continue
+                if (!item.optString("name").equals(name, ignoreCase = true)) updated.put(item)
+            }
+            updated.put(JSONObject().put("name", name).put("steps", split[1].trim().take(2000))
+                .put("savedAt", System.currentTimeMillis()).put("status", "user_taught_unverified"))
+            while (updated.length() > 50) updated.remove(0)
+            writeArray("skills", updated)
+            return Result(true, "Saved skill '$name' as an unverified workflow. I haven't tested or learned to execute it yet.")
         }
 
-        if (lower == "show my skills" || lower == "list skills" || lower == "what skills have you learned") {
+        if (lower in setOf("show my skills", "list skills", "what skills have you learned")) {
             val skills = readArray("skills")
             if (skills.length() == 0) return Result(true, "No user-taught skills are saved yet.")
-            val lines = (0 until skills.length()).mapNotNull { i -> skills.optJSONObject(i)?.let { "${i + 1}. ${it.optString("name")} [${it.optString("status")}]" } }
-            return Result(true, "Saved skill notes:\n" + lines.joinToString("\n"))
+            val lines = (0 until skills.length()).mapNotNull { i ->
+                skills.optJSONObject(i)?.let { "${i + 1}. ${it.optString("name")} [${it.optString("status")}]" }
+            }
+            return Result(true, "Saved skill notes (not verified or executable):\n" + lines.joinToString("\n"))
+        }
+
+        if (lower.startsWith("show skill ") || lower.startsWith("open skill ")) {
+            val name = text.substringAfter("skill ").trim()
+            val skill = findSkill(name)
+            return Result(true, skill?.let {
+                "Skill note: ${it.optString("name")}\nStatus: ${it.optString("status")}\nSteps:\n${it.optString("steps")}"
+            } ?: "I couldn't find a saved skill named '$name'.")
+        }
+
+        if (lower.startsWith("forget skill ") || lower.startsWith("delete skill ")) {
+            val name = text.substringAfter("skill ").trim()
+            if (name.isBlank()) return Result(true, "Tell me which saved skill to remove.")
+            val skills = readArray("skills")
+            val kept = JSONArray()
+            for (i in 0 until skills.length()) {
+                val item = skills.optJSONObject(i) ?: continue
+                if (!item.optString("name").equals(name, ignoreCase = true)) kept.put(item)
+            }
+            writeArray("skills", kept)
+            return Result(true, if (kept.length() < skills.length()) "Removed the saved skill note '$name'."
+                else "I couldn't find a saved skill named '$name'.")
         }
 
         val calculationText = when {
             lower.startsWith("calculate ") -> text.substring(10).trim()
-            lower.startsWith("what is ") && text.substring(8).matches(Regex("""[0-9+*/().\\s^-]+""")) -> text.substring(8).trim().removeSuffix("?")
-            lower.startsWith("what's ") && text.substring(7).matches(Regex("""[0-9+*/().\\s^-]+""")) -> text.substring(7).trim().removeSuffix("?")
+            lower.startsWith("what is ") && text.substring(8).trim().removeSuffix("?").matches(Regex("""[0-9+*/().\s^-]+""")) ->
+                text.substring(8).trim().removeSuffix("?")
+            lower.startsWith("what's ") && text.substring(7).trim().removeSuffix("?").matches(Regex("""[0-9+*/().\s^-]+""")) ->
+                text.substring(7).trim().removeSuffix("?")
             else -> ""
         }
         if (calculationText.isNotBlank()) {
+            if (calculationText.length > 160) return Result(true, "That expression is too long for the local calculator.")
             val answer = try {
                 val value = ArithmeticParser(calculationText).parse()
                 if (!value.isFinite()) return Result(true, "That calculation does not produce a finite result.")
-                value.toLong().takeIf { value == it.toDouble() }?.toString() ?: String.format(Locale.ROOT, "%.8f", value).trimEnd('0').trimEnd('.')
+                value.toLong().takeIf { value == it.toDouble() }?.toString()
+                    ?: String.format(Locale.ROOT, "%.8f", value).trimEnd('0').trimEnd('.')
             } catch (_: Exception) {
                 return Result(true, "I couldn't safely parse that calculation. Try a basic expression such as calculate (12 + 8) * 3.")
             }
             return Result(true, "$calculationText = $answer")
         }
 
-        if (lower == "what are you" || lower == "what can you do") {
-            return Result(true, "I'm JARVIS. I have an on-device memory and skill notebook, plus Android command handling. My local reasoning is limited; I am not currently a ChatGPT-level trained language model. Online AI requires a configured provider.")
+        if (lower in setOf("what are you", "what can you do", "help jarvis")) {
+            return Result(true, "I'm JARVIS. Offline, I can handle supported Android commands, remember and search saved facts, keep user-taught workflow notes, and calculate basic expressions. I do not currently contain a trained large language model, independent web research, or autonomous skill execution. Online AI needs a configured backend model.")
         }
 
         return Result(false, "")
+    }
+
+    private fun findSkill(name: String): JSONObject? {
+        val skills = readArray("skills")
+        for (i in skills.length() - 1 downTo 0) {
+            val item = skills.optJSONObject(i) ?: continue
+            if (item.optString("name").equals(name, ignoreCase = true)) return item
+        }
+        return null
+    }
+
+    private fun findMatches(array: JSONArray, query: String, field: String): List<String> {
+        val terms = query.lowercase(Locale.ROOT).split(Regex("""[^\p{L}\p{N}]+"""))
+            .filter { it.length >= 2 }.toSet()
+        if (terms.isEmpty()) return emptyList()
+        val scored = mutableListOf<Pair<Int, String>>()
+        for (i in 0 until array.length()) {
+            val value = array.optJSONObject(i)?.optString(field).orEmpty()
+            if (value.isBlank()) continue
+            val haystack = value.lowercase(Locale.ROOT)
+            val score = terms.count { haystack.contains(it) }
+            if (score > 0) scored.add(score to value)
+        }
+        return scored.sortedByDescending { it.first }.take(10).map { it.second }
     }
 
     private fun readArray(key: String): JSONArray = try {
@@ -97,8 +178,11 @@ class JarvisBrain(context: Context) {
     } catch (_: Exception) {
         JSONArray()
     }
-}
 
+    private fun writeArray(key: String, value: JSONArray) {
+        prefs.edit().putString(key, value.toString()).apply()
+    }
+}
 
 private class ArithmeticParser(private val input: String) {
     private var position = 0
