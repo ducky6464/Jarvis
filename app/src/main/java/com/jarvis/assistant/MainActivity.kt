@@ -202,13 +202,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             }
             addConversationTurn(text, response.reply)
             val action = response.action
-            val prefix = if (onlineUnavailable && action == null &&
-                response.reply.contains("not available offline", ignoreCase = true)) {
-                response.reply
-            } else if (onlineUnavailable && action == null &&
-                response.reply.contains("basic phone commands", ignoreCase = true)) {
-                response.reply + "\nOnline AI is unavailable because the backend has no working model configuration. This reply came from JARVIS's local command system."
-            } else response.reply
+            val prefix = response.reply
             if (action == null) {
                 callback(prefix)
             } else if (action.needsConfirmation) {
