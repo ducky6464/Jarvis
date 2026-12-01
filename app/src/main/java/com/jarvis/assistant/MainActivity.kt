@@ -77,7 +77,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         brain = JarvisBrain(applicationContext)
         if (SpeechRecognizer.isRecognitionAvailable(this)) recognizer = SpeechRecognizer.createSpeechRecognizer(this)
         refreshNotifications()
-        localModelStatus = if (LocalModelManager.modelFile(this).isFile && LocalModelManager.modelFile(this).length() > 450_000_000L) "Model installed. Loads on first chat." else "Offline model not downloaded"
+        localModelStatus = if (LocalModelManager.modelFile(this).isFile && LocalModelManager.modelFile(this).length() > 380_000_000L) "Model installed. Loads on first chat." else "Offline model not downloaded"
         setContent {
             JarvisScreen(
                 notifications = notificationLines,
@@ -184,7 +184,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 normalizedCommand.contains("today's date")
 
             val modelFile = LocalModelManager.modelFile(this@MainActivity)
-            val localResult = if (!deterministicCommand && modelFile.isFile && modelFile.length() > 450_000_000L) {
+            val localResult = if (!deterministicCommand && modelFile.isFile && modelFile.length() > 380_000_000L) {
                 withContext(Dispatchers.IO) {
                     runCatching { LocalLlm.generate(modelFile, buildLocalPrompt(commandText, conversationSnapshot()), 128) }
                 }
@@ -328,13 +328,22 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 JarvisResponse("It's ${SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date())}.", null)
             normalized.matches(Regex("""(please\s+)?(open|launch|go to)\s+(the\s+)?settings?""")) || normalized == "settings" ->
                 JarvisResponse("Opening Android Settings.", JarvisAction("open_settings", "", false))
-            normalized.contains("open youtube") ->
-                JarvisResponse("Opening YouTube.", JarvisAction("open_youtube", "", false))
-            normalized.startsWith("play ") || normalized.startsWith("search youtube for ") -> {
-                val query = if (normalized.startsWith("play ")) text.substringAfter("play ").trim() else text.substringAfter("search youtube for ").trim()
+            Regex("""^(?:please\\s+)?(?:open|launch|go to)\\s+(?:the\\s+)?youtube\\s+(?:and\\s+)?(?:search(?:\\s+for)?|find)\\s+(.+)$""", RegexOption.IGNORE_CASE).matches(text.trim()) -> {
+                val query = Regex("""^(?:please\\s+)?(?:open|launch|go to)\\s+(?:the\\s+)?youtube\\s+(?:and\\s+)?(?:search(?:\\s+for)?|find)\\s+(.+)$""", RegexOption.IGNORE_CASE)
+                    .find(text.trim())?.groupValues?.get(1)?.trim().orEmpty()
+                JarvisResponse("Searching YouTube for $query.", JarvisAction("youtube_search", query, false))
+            }
+            normalized.startsWith("youtube search for ") || normalized.startsWith("search youtube for ") || normalized.startsWith("play ") -> {
+                val query = when {
+                    normalized.startsWith("youtube search for ") -> text.substringAfter("youtube search for ").trim()
+                    normalized.startsWith("search youtube for ") -> text.substringAfter("search youtube for ").trim()
+                    else -> text.substringAfter("play ").trim()
+                }
                 if (query.isBlank()) JarvisResponse("Tell me what to find on YouTube.", null)
                 else JarvisResponse("Searching YouTube for $query.", JarvisAction("youtube_search", query, false))
             }
+            normalized.contains("open youtube") ->
+                JarvisResponse("Opening YouTube.", JarvisAction("open_youtube", "", false))
             normalized.startsWith("open ") || normalized.startsWith("launch ") || normalized.startsWith("start ") -> {
                 val appName = text.substringAfter(" ").trim()
                 if (appName.isBlank()) JarvisResponse("Tell me which app to open.", null)
