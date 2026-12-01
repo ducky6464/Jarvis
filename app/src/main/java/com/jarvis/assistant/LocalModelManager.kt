@@ -21,7 +21,7 @@ internal object LocalModelManager {
     suspend fun download(context: Context, onProgress: (Int) -> Unit): File =
         withContext(Dispatchers.IO) {
             val destination = modelFile(context)
-            if (destination.isFile && destination.length() > 450_000_000L) {
+            if (destination.isFile && destination.length() > 380_000_000L) {
                 onProgress(100)
                 return@withContext destination
             }
@@ -32,7 +32,7 @@ internal object LocalModelManager {
                 connectTimeout = 20_000
                 readTimeout = 45_000
                 instanceFollowRedirects = true
-                setRequestProperty("User-Agent", "JARVIS-Android/0.9.3")
+                setRequestProperty("User-Agent", "JARVIS-Android/0.9.5")
             }
             try {
                 connection.connect()
@@ -60,7 +60,7 @@ internal object LocalModelManager {
                         output.flush()
                     }
                 }
-                check(temporary.length() > 450_000_000L) {
+                check(temporary.length() > 380_000_000L) {
                     "The downloaded model is incomplete (${temporary.length()} bytes). Check your connection and retry."
                 }
                 if (destination.exists()) destination.delete()
