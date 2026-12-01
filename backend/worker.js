@@ -42,7 +42,7 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (request.method === "GET" && url.pathname === "/health") {
-      return json({ status: "ok", service: "jarvis-backend", version: "0.5.0", aiConfigured: Boolean(env.AI || env.OPENAI_API_KEY), provider: env.AI ? "cloudflare-workers-ai" : (env.OPENAI_API_KEY ? "openai" : "none") });
+      return json({ status: "ok", service: "jarvis-backend", version: "0.8.0", aiConfigured: Boolean(env.AI || env.OPENAI_API_KEY), provider: env.AI ? "cloudflare-workers-ai" : (env.OPENAI_API_KEY ? "openai" : "none") });
     }
     if (request.method !== "POST" || url.pathname !== "/command") return json({ error: "Not found" }, 404);
     const contentLength = Number(request.headers.get("content-length") || 0);
@@ -70,7 +70,7 @@ export default {
 
       let output = "";
       if (env.AI) {
-        const result = await env.AI.run(env.JARVIS_AI_MODEL || "@cf/meta/llama-3.1-8b-instruct", {
+        const result = await env.AI.run(env.JARVIS_AI_MODEL || "@cf/meta/llama-3.1-8b-instruct-fast", {
           messages: [
             { role: "system", content: instructions + "\nReturn ONLY one JSON object with keys reply and action. action must contain type, value, requires_confirmation. Use an empty action type when no action is needed." },
             { role: "user", content: context }
