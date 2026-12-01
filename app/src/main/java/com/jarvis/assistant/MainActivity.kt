@@ -501,7 +501,7 @@ private fun JarvisScreen(
     var showSettings by remember { mutableStateOf(false) }
     var showWakeInfo by remember { mutableStateOf(false) }
     var url by remember(backendUrl) { mutableStateOf(backendUrl) }
-    val messages = remember { mutableStateListOf(ChatMessage("JARVIS v0.8.0. Try: open Settings, open Snapchat, or help.", false)) }
+    val messages = remember { mutableStateListOf(ChatMessage("JARVIS v0.9.1. Try: open Settings, open Snapchat, or help.", false)) }
 
     MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xFF54D6FF), background = Color(0xFF080D14), surface = Color(0xFF111B27))) {
         Scaffold(
