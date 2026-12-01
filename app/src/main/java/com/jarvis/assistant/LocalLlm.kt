@@ -8,7 +8,7 @@ internal object LocalLlm {
     init { System.loadLibrary("jarvis_llama") }
 
     @Synchronized
-    fun generate(modelFile: File, prompt: String, maxTokens: Int = 128): String {
+    fun load(modelFile: File) {
         require(modelFile.isFile && modelFile.length() > 380_000_000L) {
             "The offline model file is missing or incomplete. Download it again in JARVIS settings."
         }
@@ -17,6 +17,11 @@ internal object LocalLlm {
             if (!error.isNullOrBlank()) throw IllegalStateException(error)
             loadedPath = modelFile.absolutePath
         }
+    }
+
+    @Synchronized
+    fun generate(modelFile: File, prompt: String, maxTokens: Int = 128): String {
+        load(modelFile)
         val result = nativeGenerate(prompt, maxTokens.coerceIn(32, 160))
         if (result.startsWith("__JARVIS_ERROR__:")) {
             throw IllegalStateException(result.removePrefix("__JARVIS_ERROR__:"))

@@ -105,6 +105,23 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 onAssistantRole = { requestAssistantRole() }
             )
         }
+        preloadLocalModel()
+    }
+
+    private fun preloadLocalModel() {
+        val modelFile = LocalModelManager.modelFile(this)
+        if (!modelFile.isFile || modelFile.length() <= 380_000_000L) return
+        localModelStatus = "Offline model installed. Preparing AI..."
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching { LocalLlm.load(modelFile) }
+            }
+            localModelStatus = if (result.isSuccess) {
+                "Offline AI ready."
+            } else {
+                "Offline AI load failed: " + (result.exceptionOrNull()?.message ?: "unknown error")
+            }
+        }
     }
 
     override fun onResume() {

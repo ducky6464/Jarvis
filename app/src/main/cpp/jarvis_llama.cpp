@@ -48,8 +48,8 @@ Java_com_jarvis_assistant_LocalLlm_nativeLoadModel(JNIEnv * env, jobject, jstrin
     context_params.n_ctx = 1024;
     context_params.n_batch = 256;
     context_params.n_ubatch = 128;
-    context_params.n_threads = 2;
-    context_params.n_threads_batch = 2;
+    context_params.n_threads = 4;
+    context_params.n_threads_batch = 4;
     context_params.no_perf = true;
     g_context = llama_init_from_model(g_model, context_params);
     if (!g_context) {
