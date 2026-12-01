@@ -32,6 +32,8 @@ test("Workers AI structured object response is parsed and returned", async () =>
   assert.equal(data.action.type, "");
   assert.equal(received.model, "@cf/meta/llama-3.1-8b-instruct-fast");
   assert.equal(received.input.response_format.type, "json_schema");
+  assert.match(received.input.messages[0].content, /ordinary conversation/i);
+  assert.match(received.input.messages[0].content, /follow-up questions/i);
   assert.equal(received.input.response_format.json_schema.properties.reply.type, "string");
   assert.equal(received.input.messages.some(turn => turn.content === "Earlier question"), true);
 });
