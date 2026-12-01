@@ -186,7 +186,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             val modelFile = LocalModelManager.modelFile(this@MainActivity)
             val localResult = if (!deterministicCommand && modelFile.isFile && modelFile.length() > 380_000_000L) {
                 withContext(Dispatchers.IO) {
-                    runCatching { LocalLlm.generate(modelFile, buildLocalPrompt(commandText, conversationSnapshot()), 128) }
+                    runCatching { LocalLlm.generate(modelFile, buildLocalPrompt(commandText, conversationSnapshot()), 64) }
                 }
             } else null
 
