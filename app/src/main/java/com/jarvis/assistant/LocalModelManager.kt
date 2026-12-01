@@ -10,10 +10,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 internal object LocalModelManager {
-    const val MODEL_NAME = "Qwen3-0.6B-Q3_K_M.gguf"
-    const val MODEL_SIZE_LABEL = "about 414 MB"
+    const val MODEL_NAME = "Qwen3-0.6B_dynamic_wi4b32_afp32.litertlm"
+    const val MODEL_SIZE_LABEL = "about 328 MB"
     private const val MODEL_URL =
-        "https://huggingface.co/tensorblock/Qwen_Qwen3-0.6B-GGUF/resolve/main/Qwen3-0.6B-Q3_K_M.gguf?download=true"
+        "https://huggingface.co/litert-community/Qwen3-0.6B/resolve/main/Qwen3-0.6B_dynamic_wi4b32_afp32.litertlm"
 
     fun modelFile(context: Context): File =
         File(File(context.filesDir, "models").apply { mkdirs() }, MODEL_NAME)
@@ -21,7 +21,7 @@ internal object LocalModelManager {
     suspend fun download(context: Context, onProgress: (Int) -> Unit): File =
         withContext(Dispatchers.IO) {
             val destination = modelFile(context)
-            if (destination.isFile && destination.length() > 380_000_000L) {
+            if (destination.isFile && destination.length() > 300_000_000L) {
                 onProgress(100)
                 return@withContext destination
             }
@@ -32,7 +32,7 @@ internal object LocalModelManager {
                 connectTimeout = 20_000
                 readTimeout = 45_000
                 instanceFollowRedirects = true
-                setRequestProperty("User-Agent", "JARVIS-Android/0.9.5")
+                setRequestProperty("User-Agent", "JARVIS-Android/0.9.9")
             }
             try {
                 connection.connect()
@@ -60,7 +60,7 @@ internal object LocalModelManager {
                         output.flush()
                     }
                 }
-                check(temporary.length() > 380_000_000L) {
+                check(temporary.length() > 300_000_000L && (total <= 0L || temporary.length() == total)) {
                     "The downloaded model is incomplete (${temporary.length()} bytes). Check your connection and retry."
                 }
                 if (destination.exists()) destination.delete()
