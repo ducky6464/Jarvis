@@ -1,4 +1,4 @@
-# JARVIS Android v0.8.0
+# JARVIS Android v0.9.0
 
 Native Android assistant built with Kotlin and Jetpack Compose. GitHub Actions builds a debug APK on every push to `main`.
 
