@@ -645,7 +645,7 @@ private fun JarvisScreen(
                             Button(onClick = onDownloadModel, enabled = !modelDownloadActive && !localModelStatus.startsWith("LiteRT-LM model installed") && !localModelStatus.startsWith("LiteRT-LM AI ready")) {
                                 Text(if (modelDownloadActive) "Downloading..." else "Download on-device AI")
                             }
-                            TextButton(onClick = onDeleteModel, enabled = !modelDownloadActive && (localModelStatus.startsWith("LiteRT-LM model installed") || localModelStatus.startsWith("LiteRT-LM AI ready") || localModelStatus.startsWith("LiteRT-LM error"))) {
+                            TextButton(onClick = onDeleteModel, enabled = !modelDownloadActive && (localModelStatus.startsWith("LiteRT-LM model installed") || localModelStatus.startsWith("LiteRT-LM AI ready") || localModelStatus.startsWith("LiteRT-LM error") || localModelStatus.startsWith("LiteRT-LM load failed"))) {
                                 Text("Remove")
                             }
                         }
