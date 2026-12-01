@@ -110,7 +110,6 @@ export default {
         return json({ error: "No AI provider is configured. Add a Cloudflare Workers AI binding named AI, or configure a server-side provider key." }, 503);
       }
 
-      output = output.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
       if (!parsed) {
         output = output.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
         try { parsed = JSON.parse(output); } catch { return json({ error: "AI returned an unreadable response. Try again." }, 502); }
