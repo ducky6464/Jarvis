@@ -239,8 +239,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             prompt.append("<|im_start|>user\n").append(userText.take(320)).append("<|im_end|>\n")
             prompt.append("<|im_start|>assistant\n").append(assistantText.take(400)).append("<|im_end|>\n")
         }
-        prompt.append("<|im_start|>user\n").append(message.take(900))
-            .append(" /no_think<|im_end|>\n<|im_start|>assistant\n")
+        prompt.append("<|im_start|>user\n").append(message.take(900)).append("<|im_end|>\n<|im_start|>assistant\n/no_think\n")
         return prompt.toString()
     }
 
@@ -324,6 +323,9 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private fun localResponse(text: String): JarvisResponse {
         val normalized = text.lowercase(Locale.ROOT)
         return when {
+            normalized.matches(Regex("""^(what'?s|what is|tell me)\\s+(your|ur)\\s+name\\??$""")) ||
+                normalized in setOf("who are you", "introduce yourself", "what is your name") ->
+                JarvisResponse("I'm JARVIS, your Android assistant.", null)
             normalized.contains("what time") || normalized == "time" ->
                 JarvisResponse("It's ${SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date())}.", null)
             normalized.matches(Regex("""(please\s+)?(open|launch|go to)\s+(the\s+)?settings?""")) || normalized == "settings" ->
