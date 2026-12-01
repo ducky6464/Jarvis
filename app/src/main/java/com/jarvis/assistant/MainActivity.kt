@@ -54,7 +54,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private var pendingAction by mutableStateOf<JarvisAction?>(null)
     private var pendingReply: ((String) -> Unit)? = null
     private var notificationLines by mutableStateOf(emptyList<String>())
-    private var localModelStatus by mutableStateOf("LiteRT-LM model not downloaded")
+    private var localModelStatus by mutableStateOf("On-device model not downloaded")
     private var modelDownloadProgress by mutableIntStateOf(0)
     private var modelDownloadActive by mutableStateOf(false)
     // Short-lived context only: recent turns stay in memory and are discarded when the process ends.
@@ -74,7 +74,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         brain = JarvisBrain(applicationContext)
         if (SpeechRecognizer.isRecognitionAvailable(this)) recognizer = SpeechRecognizer.createSpeechRecognizer(this)
         refreshNotifications()
-        localModelStatus = if (LocalModelManager.modelFile(this).isFile && LocalModelManager.modelFile(this).length() > 300_000_000L) "LiteRT-LM model installed. Preparing on-device AI..." else "LiteRT-LM model not downloaded"
+        localModelStatus = if (LocalModelManager.modelFile(this).isFile && LocalModelManager.modelFile(this).length() > 300_000_000L) "GGUF model installed. Preparing on-device AI..." else "On-device model not downloaded"
         setContent {
             JarvisScreen(
                 notifications = notificationLines,
@@ -106,12 +106,12 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
 
     private fun preloadLocalModel() {
         val modelFile = LocalModelManager.modelFile(this)
-        if (!modelFile.isFile || modelFile.length() <= 300_000_000L) return
-        localModelStatus = "LiteRT-LM model installed. Preparing on-device AI..."
+        if (!modelFile.isFile || modelFile.length() <= 200_000_000L) return
+        localModelStatus = "GGUF model installed. Preparing on-device AI..."
         scope.launch {
-            val result = withContext(Dispatchers.IO) { runCatching { LiteRtLlm.load(modelFile, cacheDir) } }
-            localModelStatus = if (result.isSuccess) "LiteRT-LM AI ready (CPU)." else
-                "LiteRT-LM load failed: " + (result.exceptionOrNull()?.message ?: "unknown error")
+            val result = withContext(Dispatchers.IO) { runCatching { LocalLlm.load(modelFile) } }
+            localModelStatus = if (result.isSuccess) "On-device AI ready (llama.cpp CPU)." else
+                "On-device model load failed: " + (result.exceptionOrNull()?.message ?: "unknown error")
         }
     }
 
@@ -164,7 +164,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private fun handleMessage(text: String, callback: (String) -> Unit) {
         if (text.trim().lowercase(Locale.ROOT) in setOf("clear conversation context", "forget this conversation context", "clear chat context")) {
             synchronized(recentConversation) { recentConversation.clear() }
-            scope.launch(Dispatchers.IO) { runCatching { LiteRtLlm.resetConversation() } }
+            scope.launch(Dispatchers.IO) { runCatching { Unit } }
             val reply = "Cleared JARVIS's short-term conversation context. Saved facts and skill notes were not changed."
             callback(reply)
             return
@@ -188,17 +188,17 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             val modelFile = LocalModelManager.modelFile(this@MainActivity)
             val response = if (deterministicCommand) {
                 commandResponse
-            } else if (modelFile.isFile && modelFile.length() > 300_000_000L) {
+            } else if (modelFile.isFile && modelFile.length() > 200_000_000L) {
                 val generated = withContext(Dispatchers.IO) {
-                    runCatching { LiteRtLlm.generate(modelFile, cacheDir, commandText, responseTokenLimit(text)) }
+                    runCatching { LocalLlm.generate(modelFile, buildLocalPrompt(commandText, conversationSnapshot()), responseTokenLimit(text)) }
                 }
                 if (generated.isSuccess) JarvisResponse(generated.getOrThrow(), null) else {
-                    val reason = generated.exceptionOrNull()?.message ?: "Unknown LiteRT-LM error."
-                    localModelStatus = "LiteRT-LM error: $reason"
+                    val reason = generated.exceptionOrNull()?.message ?: "Unknown on-device AI error."
+                    localModelStatus = "On-device AI error: $reason"
                     JarvisResponse("The on-device AI couldn't generate a reply: $reason", null)
                 }
             } else {
-                JarvisResponse(commandResponse.reply + "\n\nDownload the LiteRT-LM model in Settings to enable offline AI chat.", commandResponse.action)
+                JarvisResponse(commandResponse.reply + "\n\nDownload the GGUF model in Settings to enable offline AI chat.", commandResponse.action)
             }
             addConversationTurn(text, response.reply)
             val action = response.action
@@ -232,7 +232,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             prompt.append("<|im_start|>user\n").append(userText.take(320)).append("<|im_end|>\n")
             prompt.append("<|im_start|>assistant\n").append(assistantText.take(400)).append("<|im_end|>\n")
         }
-        prompt.append("<|im_start|>user\n").append(message.take(900)).append("<|im_end|>\n<|im_start|>assistant\n/no_think\n")
+        prompt.append("<|im_start|>user\n").append(message.take(900)).append("<|im_end|>\n<|im_start|>assistant\n")
         return prompt.toString()
     }
 
@@ -241,18 +241,18 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         scope.launch {
             modelDownloadActive = true
             modelDownloadProgress = 0
-            localModelStatus = "Downloading LiteRT-LM model (${LocalModelManager.MODEL_SIZE_LABEL})..."
+            localModelStatus = "Downloading GGUF model (${LocalModelManager.MODEL_SIZE_LABEL})..."
             try {
                 withContext(Dispatchers.IO) {
                     LocalModelManager.download(this@MainActivity) { progress ->
                         scope.launch(Dispatchers.Main) { modelDownloadProgress = progress }
                     }
                 }
-                localModelStatus = "LiteRT-LM model downloaded. Loading on-device AI..."
+                localModelStatus = "GGUF model downloaded. Loading on-device AI..."
                 withContext(Dispatchers.IO) {
-                    LiteRtLlm.load(LocalModelManager.modelFile(this@MainActivity), cacheDir)
+                    LocalLlm.load(LocalModelManager.modelFile(this@MainActivity), cacheDir)
                 }
-                localModelStatus = "LiteRT-LM AI ready (CPU)."
+                localModelStatus = "On-device AI ready (llama.cpp CPU)."
             } catch (error: Exception) {
                 localModelStatus = "Download failed: ${error.message ?: "unknown error"}"
             } finally {
@@ -263,9 +263,9 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
 
     private fun deleteLocalModel() {
         scope.launch {
-            withContext(Dispatchers.IO) { LiteRtLlm.unload() }
+            withContext(Dispatchers.IO) { LocalLlm.unload() }
             val deleted = LocalModelManager.delete(this@MainActivity)
-            localModelStatus = if (deleted) "LiteRT-LM model removed" else "Couldn't remove LiteRT-LM model"
+            localModelStatus = if (deleted) "On-device model removed" else "Couldn't remove GGUF model"
         }
     }
 
@@ -386,7 +386,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             }
             normalized.startsWith("send a message") || normalized.startsWith("send a text") ->
                 JarvisResponse("Message sending is available through the AI backend. JARVIS will open your messaging app for review and will never send automatically.", null)
-            else -> JarvisResponse("I can run supported phone commands locally. Download the LiteRT-LM model in Settings for natural AI chat.", null)
+            else -> JarvisResponse("I can run supported phone commands locally. Download the GGUF model in Settings for natural AI chat.", null)
         }
     }
 
@@ -520,7 +520,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     }
 
     override fun onDestroy() {
-        val unloadJob = scope.launch(Dispatchers.IO) { runCatching { LiteRtLlm.unload() } }
+        val unloadJob = scope.launch(Dispatchers.IO) { runCatching { LocalLlm.unload() } }
         unloadJob.invokeOnCompletion { scope.cancel() }
         recognizer?.destroy()
         tts?.shutdown()
@@ -551,7 +551,7 @@ private fun JarvisScreen(
     var listening by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     var showWakeInfo by remember { mutableStateOf(false) }
-    val messages = remember { mutableStateListOf(ChatMessage("JARVIS v0.9.9. Download the LiteRT-LM model in Settings for offline AI chat.", false)) }
+    val messages = remember { mutableStateListOf(ChatMessage("JARVIS v0.9.9. Download the GGUF model in Settings for offline AI chat.", false)) }
 
     MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xFF54D6FF), background = Color(0xFF080D14), surface = Color(0xFF111B27))) {
         Scaffold(
@@ -653,17 +653,17 @@ private fun JarvisScreen(
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("GOOGLE LITERT-LM ON-DEVICE AI", color = Color(0xFF54D6FF), style = MaterialTheme.typography.labelLarge)
-                        Text("Qwen3 0.6B, quantized LiteRT-LM model. Download size: about ${LocalModelManager.MODEL_SIZE_LABEL}. Runs locally on this phone using the CPU. The model is downloaded separately and is not included in the APK.")
+                        Text("Qwen3 0.6B, quantized GGUF model. Download size: about ${LocalModelManager.MODEL_SIZE_LABEL}. Runs locally on this phone using the CPU. The model is downloaded separately and is not included in the APK.")
                         Text(localModelStatus, color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
                         if (modelDownloadActive) {
                             LinearProgressIndicator(progress = { modelDownloadProgress / 100f }, modifier = Modifier.fillMaxWidth())
                             Text("$modelDownloadProgress% downloaded", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(onClick = onDownloadModel, enabled = !modelDownloadActive && !localModelStatus.startsWith("LiteRT-LM model installed") && !localModelStatus.startsWith("LiteRT-LM AI ready")) {
+                            Button(onClick = onDownloadModel, enabled = !modelDownloadActive && !localModelStatus.startsWith("GGUF model installed") && !localModelStatus.startsWith("llama.cpp AI ready")) {
                                 Text(if (modelDownloadActive) "Downloading..." else "Download on-device AI")
                             }
-                            TextButton(onClick = onDeleteModel, enabled = !modelDownloadActive && (localModelStatus.startsWith("LiteRT-LM model installed") || localModelStatus.startsWith("LiteRT-LM AI ready") || localModelStatus.startsWith("LiteRT-LM error") || localModelStatus.startsWith("LiteRT-LM load failed"))) {
+                            TextButton(onClick = onDeleteModel, enabled = !modelDownloadActive && (localModelStatus.startsWith("GGUF model installed") || localModelStatus.startsWith("llama.cpp AI ready") || localModelStatus.startsWith("On-device AI error") || localModelStatus.startsWith("On-device model load failed"))) {
                                 Text("Remove")
                             }
                         }
