@@ -61,8 +61,13 @@ export default {
       const body = await request.json();
       const message = String(body?.message || "").trim();
       if (!message || message.length > 4000) return json({ error: "Message is empty or too long." }, 400);
+      const history = Array.isArray(body?.history) ? body.history.slice(-8).map(turn => ({
+        user: String(turn?.user || "").slice(0, 1200),
+        assistant: String(turn?.assistant || "").slice(0, 1600)
+      })).filter(turn => turn.user && turn.assistant) : [];
       const context = JSON.stringify({
         message,
+        recent_conversation: history,
         device_time: String(body?.device_time || ""),
         timezone: String(body?.timezone || "UTC"),
         epoch_ms: Number(body?.epoch_ms || 0)
@@ -73,7 +78,11 @@ export default {
         const result = await env.AI.run(env.JARVIS_AI_MODEL || "@cf/meta/llama-3.1-8b-instruct-fast", {
           messages: [
             { role: "system", content: instructions + "\nReturn ONLY one JSON object with keys reply and action. action must contain type, value, requires_confirmation. Use an empty action type when no action is needed." },
-            { role: "user", content: context }
+            ...history.flatMap(turn => [
+              { role: "user", content: turn.user },
+              { role: "assistant", content: turn.assistant }
+            ]),
+            { role: "user", content: JSON.stringify({ message, device_time: String(body?.device_time || ""), timezone: String(body?.timezone || "UTC"), epoch_ms: Number(body?.epoch_ms || 0) }) }
           ],
           max_tokens: 900,
           temperature: 0.2
