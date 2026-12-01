@@ -1,4 +1,4 @@
-# JARVIS Android v0.9.0
+# JARVIS Android v0.9.1
 
 Native Android assistant built with Kotlin and Jetpack Compose. GitHub Actions builds a debug APK on every push to `main`.
 
@@ -15,7 +15,7 @@ Native Android assistant built with Kotlin and Jetpack Compose. GitHub Actions b
 
 ## Online AI providers
 
-The Cloudflare Worker supports two server-side paths:
+The Cloudflare Worker now requests schema-constrained JSON from Workers AI and correctly handles both object and text response forms. Automated tests cover both response forms and the missing-provider case. It supports two server-side paths:
 1. **Cloudflare Workers AI binding** named `AI` (preferred when configured). This does not require an OpenAI API key in the app. The account owner must configure the binding in Cloudflare and check applicable usage limits or charges.
 2. Optional OpenAI Responses API fallback using the `OPENAI_API_KEY` Worker secret.
 
