@@ -10,10 +10,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 internal object LocalModelManager {
-    const val MODEL_NAME = "Qwen3-0.6B-Q4_K_M.gguf"
-    const val MODEL_SIZE_LABEL = "about 485 MB"
+    const val MODEL_NAME = "Qwen3-0.6B-Q3_K_M.gguf"
+    const val MODEL_SIZE_LABEL = "about 414 MB"
     private const val MODEL_URL =
-        "https://huggingface.co/tensorblock/Qwen_Qwen3-0.6B-GGUF/resolve/main/Qwen3-0.6B-Q4_K_M.gguf?download=true"
+        "https://huggingface.co/tensorblock/Qwen_Qwen3-0.6B-GGUF/resolve/main/Qwen3-0.6B-Q3_K_M.gguf?download=true"
 
     fun modelFile(context: Context): File =
         File(File(context.filesDir, "models").apply { mkdirs() }, MODEL_NAME)
