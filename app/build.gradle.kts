@@ -7,11 +7,12 @@ android {
     namespace = "com.jarvis.assistant"
     compileSdk = 35
     defaultConfig {
+        ndk { abiFilters += listOf("arm64-v8a") }
         applicationId = "com.jarvis.assistant"
-        minSdk = 26
+        minSdk = 30
         targetSdk = 35
-        versionCode = 20
-        versionName = "0.9.10"
+        versionCode = 21
+        versionName = "0.9.11"
     }
     buildFeatures { compose = true }
     compileOptions {
