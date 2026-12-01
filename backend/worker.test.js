@@ -31,7 +31,7 @@ test("Gemini structured response is parsed and returned", async () => {
   const data = await response.json();
   assert.equal(data.reply, "Hello from Gemini-powered JARVIS.");
   assert.equal(data.action.type, "");
-  assert.match(received.url, /gemini-3\\.1-flash-lite:generateContent/);
+  assert.match(received.url, /gemini-3\.1-flash-lite:generateContent/);
   assert.equal(received.options.headers["x-goog-api-key"], "test-key");
   assert.equal(received.body.generationConfig.responseMimeType, "application/json");
   assert.equal(received.body.contents.some(turn => turn.parts?.[0]?.text === "Earlier question"), true);
