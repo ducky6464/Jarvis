@@ -76,7 +76,7 @@ app.post("/command", async (req, res) => {
     catch { return res.status(502).json({ error: "The AI returned an unreadable response. Please retry." }); }
 
     const rawAction = parsed.action || {};
-    const allowed = new Set(["", "open_settings", "open_youtube", "web_search", "open_app", "set_alarm", "set_timer", "set_reminder", "set_volume", "set_brightness", "send_sms", "open_files"]);
+    const allowed = new Set(["", "open_settings", "open_youtube", "youtube_search", "web_search", "open_app", "set_alarm", "set_timer", "set_reminder", "set_volume", "set_brightness", "send_sms", "open_files"]);
     let type = allowed.has(rawAction.type) ? rawAction.type : "";
     let value = String(rawAction.value || "").slice(0, 1200);
     const alarmParts = value.split("|");
