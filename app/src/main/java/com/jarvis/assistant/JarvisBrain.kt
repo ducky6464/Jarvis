@@ -143,7 +143,7 @@ class JarvisBrain(context: Context) {
         }
 
         if (lower.startsWith("teach jarvis phrase ")) {
-            val body = text.replaceFirst(Regex("""(?i)^teach jarvis phrase\\s+"""), "").trim()
+            val body = text.replaceFirst(Regex("""(?i)^teach jarvis phrase\s+"""), "").trim()
             val split = body.split(":", limit = 2)
             if (split.size != 2 || split[0].isBlank() || split[1].isBlank()) {
                 return Result(true, "Use: teach JARVIS phrase [trigger]: [safe command].")
@@ -175,7 +175,7 @@ class JarvisBrain(context: Context) {
         }
 
         if (lower.startsWith("forget phrase ") || lower.startsWith("delete shortcut ")) {
-            val trigger = text.replaceFirst(Regex("""(?i)^(forget phrase|delete shortcut)\\s+"""), "").trim()
+            val trigger = text.replaceFirst(Regex("""(?i)^(forget phrase|delete shortcut)\s+"""), "").trim()
             if (trigger.isBlank()) return Result(true, "Tell me which phrase shortcut to remove.")
             val shortcuts = readArray("shortcuts")
             val kept = JSONArray()
