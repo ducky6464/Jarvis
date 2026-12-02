@@ -224,8 +224,10 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             }
             normalized.contains("open youtube") ->
                 JarvisResponse("Opening YouTube.", JarvisAction("open_youtube", "", false))
-            Regex("""^(?:open|show) (?:the )?snapchat profile (?:of )?@?([a-zA-Z0-9._-]{3,40})$""", RegexOption.IGNORE_CASE).matchEntire(text.trim())?.let { match ->
-                return JarvisResponse("Opening the Snapchat profile for @${match.groupValues[1]}.", JarvisAction("snapchat_profile", match.groupValues[1], false))
+            Regex("""^(?:open|show) (?:(?:the )?snapchat profile (?:of )?@?([a-zA-Z0-9._-]{3,40})|@?([a-zA-Z0-9._-]{3,40})'s snapchat profile|(?:the )?profile @?([a-zA-Z0-9._-]{3,40}) on snapchat)$""", RegexOption.IGNORE_CASE).matches(text.trim()) -> {
+                val match = Regex("""^(?:open|show) (?:(?:the )?snapchat profile (?:of )?@?([a-zA-Z0-9._-]{3,40})|@?([a-zA-Z0-9._-]{3,40})'s snapchat profile|(?:the )?profile @?([a-zA-Z0-9._-]{3,40}) on snapchat)$""", RegexOption.IGNORE_CASE).matchEntire(text.trim())!!
+                val username = (1..3).map { match.groupValues[it] }.first { it.isNotBlank() }
+                JarvisResponse("Opening the Snapchat profile for @$username.", JarvisAction("snapchat_profile", username, false))
             }
             normalized in setOf("go back", "back", "press back") ->
                 JarvisResponse("Going back.", JarvisAction("screen_control", "back", false))
@@ -354,7 +356,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         return "Enable JARVIS screen control in Accessibility settings, then repeat your command."
                     }
                     val parts = action.value.split("|", limit = 2)
-                    JarvisAccessibilityService.execute(parts[0], parts.getOrElse(1) { "" })
+                    return JarvisAccessibilityService.execute(parts[0], parts.getOrElse(1) { "" })
                 }
                 "open_youtube" -> {
                     val launch = packageManager.getLaunchIntentForPackage("com.google.android.youtube")
