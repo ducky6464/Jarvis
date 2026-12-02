@@ -54,7 +54,7 @@ private fun JarvisLabScreen(onOpenChat: () -> Unit) {
     ) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Text("J.A.R.V.I.S", color = Cyan, fontSize = 22.sp, fontWeight = FontWeight.Bold, letterSpacing = 3.sp)
-            Text("SYSTEM ONLINE*", color = Color(0xFF8DEFC2), fontSize = 10.sp, letterSpacing = 1.5.sp)
+            Text("CLOUD AI READY", color = Color(0xFF8DEFC2), fontSize = 10.sp, letterSpacing = 1.5.sp)
         }
         Text("ADVANCED RESEARCH INTERFACE", color = Color(0xFF7896AC), fontSize = 10.sp, letterSpacing = 2.sp, modifier = Modifier.align(Alignment.Start).padding(top = 5.dp))
         Spacer(Modifier.height(24.dp))
@@ -85,25 +85,25 @@ private fun JarvisLabScreen(onOpenChat: () -> Unit) {
                 drawCircle(Cyan.copy(alpha = 0.8f), radius = 2.5.dp.toPx(), center = Offset(c.x-radius*0.6f, c.y-radius*0.55f))
             }
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("ELEMENT", color = Color(0xFF8BCDE0), fontSize = 10.sp, letterSpacing = 3.sp)
-                Text("126", color = Color.White, fontSize = 42.sp, fontWeight = FontWeight.Light)
-                Text("SYNTHESIS CORE", color = Cyan, fontSize = 9.sp, letterSpacing = 2.sp)
+                Text("JARVIS", color = Color(0xFF8BCDE0), fontSize = 10.sp, letterSpacing = 3.sp)
+                Text("AI", color = Color.White, fontSize = 42.sp, fontWeight = FontWeight.Light)
+                Text("GRANITE 4.0", color = Cyan, fontSize = 9.sp, letterSpacing = 2.sp)
             }
         }
-        Text("ELEMENT SYNTHESIS", color = Cyan, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 2.sp)
-        Text("REACTOR STABILIZED  •  SIMULATION", color = Color(0xFF7896AC), fontSize = 9.sp, letterSpacing = 1.2.sp, modifier = Modifier.padding(top = 7.dp))
+        Text("JARVIS ASSISTANT", color = Cyan, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 2.sp)
+        Text("CLOUD AI  •  CONNECTED", color = Color(0xFF7896AC), fontSize = 9.sp, letterSpacing = 1.2.sp, modifier = Modifier.padding(top = 7.dp))
         Spacer(Modifier.height(20.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            LabReadout("CORE TEMP", "3,420 K", Modifier.weight(1f))
-            LabReadout("ENERGY", "98.7%", Modifier.weight(1f))
-            LabReadout("FIELD", "STABLE", Modifier.weight(1f))
+            LabReadout("AI MODEL", "GRANITE 4.0", Modifier.weight(1f))
+            LabReadout("NETWORK", "ONLINE", Modifier.weight(1f))
+            LabReadout("SECURITY", "HTTPS", Modifier.weight(1f))
         }
         Spacer(Modifier.height(22.dp))
         Button(onClick = onOpenChat, modifier = Modifier.fillMaxWidth().height(54.dp), shape = RoundedCornerShape(12.dp),
             colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0E526B), contentColor = Color.White)) {
             Text("OPEN JARVIS", letterSpacing = 2.sp, fontWeight = FontWeight.Bold)
         }
-        Text("* VISUAL DEMO STATUS ONLY", color = Color(0xFF526A7D), fontSize = 9.sp, modifier = Modifier.padding(top = 9.dp))
+        Text("FREE DAILY AI ALLOWANCE • NO API KEY IN APP", color = Color(0xFF526A7D), fontSize = 9.sp, modifier = Modifier.padding(top = 9.dp))
     }
 }
 
