@@ -54,10 +54,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private var pendingAction by mutableStateOf<JarvisAction?>(null)
     private var pendingReply: ((String) -> Unit)? = null
     private var notificationLines by mutableStateOf(emptyList<String>())
-    private var localModelStatus by mutableStateOf("On-device model not downloaded")
-    private var modelDownloadProgress by mutableIntStateOf(0)
-    private var modelDownloadActive by mutableStateOf(false)
-    // Short-lived context only: recent turns stay in memory and are discarded when the process ends.
+    // Recent turns are held in memory only and discarded when the process ends.
     private val recentConversation = mutableListOf<Pair<String, String>>()
 
     private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
@@ -74,16 +71,10 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         brain = JarvisBrain(applicationContext)
         if (SpeechRecognizer.isRecognitionAvailable(this)) recognizer = SpeechRecognizer.createSpeechRecognizer(this)
         refreshNotifications()
-        localModelStatus = if (LocalModelManager.modelFile(this).isFile && LocalModelManager.modelFile(this).length() > 200_000_000L) "GGUF model installed. Preparing on-device AI..." else "On-device model not downloaded"
         setContent {
             JarvisScreen(
                 notifications = notificationLines,
                 pendingAction = pendingAction,
-                localModelStatus = localModelStatus,
-                modelDownloadProgress = modelDownloadProgress,
-                modelDownloadActive = modelDownloadActive,
-                onDownloadModel = { downloadLocalModel() },
-                onDeleteModel = { deleteLocalModel() },
                 onSend = { text, callback -> handleMessage(text, callback) },
                 onSpeak = { text -> speak(text) },
                 onMic = { callback ->
@@ -100,18 +91,6 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 },
                 onAssistantRole = { requestAssistantRole() }
             )
-        }
-        preloadLocalModel()
-    }
-
-    private fun preloadLocalModel() {
-        val modelFile = LocalModelManager.modelFile(this)
-        if (!modelFile.isFile || modelFile.length() <= 200_000_000L) return
-        localModelStatus = "GGUF model installed. Preparing on-device AI..."
-        scope.launch {
-            val result = withContext(Dispatchers.IO) { runCatching { LocalLlm.load(modelFile) } }
-            localModelStatus = if (result.isSuccess) "On-device AI ready (llama.cpp CPU)." else
-                "On-device model load failed: " + (result.exceptionOrNull()?.message ?: "unknown error")
         }
     }
 
@@ -185,20 +164,12 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 normalizedCommand.contains("what date") ||
                 normalizedCommand.contains("today's date")
 
-            val modelFile = LocalModelManager.modelFile(this@MainActivity)
             val response = if (deterministicCommand) {
                 commandResponse
-            } else if (modelFile.isFile && modelFile.length() > 200_000_000L) {
-                val generated = withContext(Dispatchers.IO) {
-                    runCatching { LocalLlm.generate(modelFile, buildLocalPrompt(commandText, conversationSnapshot()), responseTokenLimit(text)) }
-                }
-                if (generated.isSuccess) JarvisResponse(generated.getOrThrow(), null) else {
-                    val reason = generated.exceptionOrNull()?.message ?: "Unknown on-device AI error."
-                    localModelStatus = "On-device AI error: $reason"
-                    JarvisResponse("The on-device AI couldn't generate a reply: $reason", null)
-                }
             } else {
-                JarvisResponse(commandResponse.reply + "\n\nDownload the GGUF model in Settings to enable offline AI chat.", commandResponse.action)
+                val generated = runCatching { CloudAiClient.reply(commandText, conversationSnapshot()) }
+                if (generated.isSuccess) JarvisResponse(generated.getOrThrow(), null)
+                else JarvisResponse("I couldn't reach JARVIS AI: ${generated.exceptionOrNull()?.message ?: "unknown error"}", null)
             }
             addConversationTurn(text, response.reply)
             val action = response.action
@@ -212,60 +183,6 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             } else {
                 callback(prefix + "\n" + executeAction(action))
             }
-        }
-    }
-
-    private fun responseTokenLimit(message: String): Int {
-        val normalized = message.lowercase(Locale.ROOT)
-        val needsLongerAnswer = listOf(
-            "summarize", "summary", "explain", "compare", "difference between",
-            "pros and cons", "in detail", "step by step", "write an essay"
-        ).any { normalized.contains(it) }
-        return if (needsLongerAnswer) 160 else 64
-    }
-
-    private fun buildLocalPrompt(message: String, history: List<Pair<String, String>>): String {
-        val system = "You are JARVIS, a helpful and honest offline assistant running on an Android phone. Have natural conversations and answer follow-up questions using the supplied recent chat. Be concise and clear. If you do not know something, say so. Do not claim to browse the internet, verify live facts, or perform phone actions. You are a small local model, so do not pretend to be as capable as a large cloud AI."
-        val prompt = StringBuilder()
-        prompt.append("<|im_start|>system\n").append(system).append("<|im_end|>\n")
-        history.takeLast(1).forEach { (userText, assistantText) ->
-            prompt.append("<|im_start|>user\n").append(userText.take(320)).append("<|im_end|>\n")
-            prompt.append("<|im_start|>assistant\n").append(assistantText.take(400)).append("<|im_end|>\n")
-        }
-        prompt.append("<|im_start|>user\n").append(message.take(900)).append("<|im_end|>\n<|im_start|>assistant\n")
-        return prompt.toString()
-    }
-
-    private fun downloadLocalModel() {
-        if (modelDownloadActive) return
-        scope.launch {
-            modelDownloadActive = true
-            modelDownloadProgress = 0
-            localModelStatus = "Downloading GGUF model (${LocalModelManager.MODEL_SIZE_LABEL})..."
-            try {
-                withContext(Dispatchers.IO) {
-                    LocalModelManager.download(this@MainActivity) { progress ->
-                        scope.launch(Dispatchers.Main) { modelDownloadProgress = progress }
-                    }
-                }
-                localModelStatus = "GGUF model downloaded. Loading on-device AI..."
-                withContext(Dispatchers.IO) {
-                    LocalLlm.load(LocalModelManager.modelFile(this@MainActivity))
-                }
-                localModelStatus = "On-device AI ready (llama.cpp CPU)."
-            } catch (error: Exception) {
-                localModelStatus = "Download failed: ${error.message ?: "unknown error"}"
-            } finally {
-                modelDownloadActive = false
-            }
-        }
-    }
-
-    private fun deleteLocalModel() {
-        scope.launch {
-            withContext(Dispatchers.IO) { LocalLlm.unload() }
-            val deleted = LocalModelManager.delete(this@MainActivity)
-            localModelStatus = if (deleted) "On-device model removed" else "Couldn't remove GGUF model"
         }
     }
 
@@ -331,9 +248,9 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             normalized.contains("what date") || normalized == "date" || normalized.contains("today's date") ->
                 JarvisResponse("Today is ${SimpleDateFormat("EEEE, MMMM d, yyyy", Locale.getDefault()).format(Date())}.", null)
             normalized in setOf("hi", "hello", "hey", "hey jarvis", "good morning", "good afternoon", "good evening") ->
-                JarvisResponse("Hello. I'm JARVIS, running in offline mode. I can help with supported phone commands. Say help to see what I can do.", null)
+                JarvisResponse("Hello. I'm JARVIS. Online AI chat is ready, and I can also help with supported phone commands.", null)
             normalized == "help" || normalized.contains("what can you do") ->
-                JarvisResponse("I can tell the time and date, open installed apps, open Settings or YouTube, search the web or YouTube, set alarms and timers, create reminders, adjust media volume, change brightness with permission, and open your files. Complex questions need an AI model and are not available offline.", null)
+                JarvisResponse("I can chat, explain things, answer questions, remember this conversation temporarily, tell the time and date, open installed apps, open Settings or YouTube, search the web or YouTube, set alarms and timers, create reminders, adjust media volume, change brightness with permission, and open your files.", null)
             normalized.startsWith("search for ") -> {
                 val query = text.substringAfter("search for ").trim()
                 JarvisResponse("Searching the web for $query.", JarvisAction("web_search", query, false))
@@ -520,8 +437,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     }
 
     override fun onDestroy() {
-        val unloadJob = scope.launch(Dispatchers.IO) { runCatching { LocalLlm.unload() } }
-        unloadJob.invokeOnCompletion { scope.cancel() }
+        scope.cancel()
         recognizer?.destroy()
         tts?.shutdown()
         super.onDestroy()
@@ -533,11 +449,6 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
 private fun JarvisScreen(
     notifications: List<String>,
     pendingAction: JarvisAction?,
-    localModelStatus: String,
-    modelDownloadProgress: Int,
-    modelDownloadActive: Boolean,
-    onDownloadModel: () -> Unit,
-    onDeleteModel: () -> Unit,
     onSend: (String, (String) -> Unit) -> Unit,
     onSpeak: (String) -> Unit,
     onMic: ((String) -> Unit) -> Unit,
@@ -551,7 +462,7 @@ private fun JarvisScreen(
     var listening by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     var showWakeInfo by remember { mutableStateOf(false) }
-    val messages = remember { mutableStateListOf(ChatMessage("JARVIS v0.9.12. Download the GGUF model in Settings for offline AI chat.", false)) }
+    val messages = remember { mutableStateListOf(ChatMessage("JARVIS is online. Ask me anything.", false)) }
 
     MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xFF54D6FF), background = Color(0xFF080D14), surface = Color(0xFF111B27))) {
         Scaffold(
@@ -565,15 +476,13 @@ private fun JarvisScreen(
             containerColor = Color(0xFF080D14)
         ) { padding ->
             Column(Modifier.fillMaxSize().padding(padding).padding(12.dp)) {
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = onNotifications) { Text("Notification access") }
-                    OutlinedButton(onClick = onRequestNotifications) { Text("Allow reminders") }
-                    OutlinedButton(onClick = { showWakeInfo = true }) { Text("Hey JARVIS") }
-                    OutlinedButton(onClick = onAssistantRole) { Text("Default assistant") }
+                Row(Modifier.fillMaxWidth().padding(bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Surface(color = Color(0xFF102638), shape = RoundedCornerShape(50.dp)) {
+                        Text("  CLOUD AI CONNECTED  ", color = Color(0xFF8DEFC2), style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(vertical = 7.dp))
+                    }
+                    Spacer(Modifier.weight(1f))
+                    Text("GRANITE 4.0", color = Color(0xFF7896AC), style = MaterialTheme.typography.labelSmall)
                 }
-                Text("Recent notifications (on-device only)", color = Color(0xFF54D6FF), modifier = Modifier.padding(top = 8.dp))
-                if (notifications.isEmpty()) Text("No notifications captured. Enable access in Android Settings.", color = Color.Gray)
-                else notifications.forEach { Text(it, color = Color.LightGray, style = MaterialTheme.typography.bodySmall) }
 
                 LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(top = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(messages) { message ->
@@ -649,30 +558,58 @@ private fun JarvisScreen(
         if (showSettings) {
             AlertDialog(
                 onDismissRequest = { showSettings = false },
-                title = { Text("AI settings") },
+                title = { Text("JARVIS settings") },
                 text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("GOOGLE LITERT-LM ON-DEVICE AI", color = Color(0xFF54D6FF), style = MaterialTheme.typography.labelLarge)
-                        Text("SmolLM2 360M Instruct, quantized GGUF model. Download size: about ${LocalModelManager.MODEL_SIZE_LABEL}. Runs locally on this phone using the CPU. The model is downloaded separately and is not included in the APK.")
-                        Text(localModelStatus, color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
-                        if (modelDownloadActive) {
-                            LinearProgressIndicator(progress = { modelDownloadProgress / 100f }, modifier = Modifier.fillMaxWidth())
-                            Text("$modelDownloadProgress% downloaded", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(onClick = onDownloadModel, enabled = !modelDownloadActive && !localModelStatus.startsWith("GGUF model installed") && !localModelStatus.startsWith("On-device AI ready")) {
-                                Text(if (modelDownloadActive) "Downloading..." else "Download on-device AI")
+                    Column(
+                        Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text("AI CONNECTIONS", color = Color(0xFF54D6FF), style = MaterialTheme.typography.labelLarge)
+                        Surface(color = Color(0xFF102638), shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
+                            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text("Cloudflare Workers AI", color = Color.White, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
+                                    Text("CONNECTED", color = Color(0xFF8DEFC2), style = MaterialTheme.typography.labelSmall)
+                                }
+                                Text("Granite 4.0 H Micro", color = Color(0xFF54D6FF), style = MaterialTheme.typography.bodySmall)
+                                Text("No API key is stored in the app. The free account allowance is 10,000 Neurons per day. On the Free plan, requests stop when it runs out; JARVIS has no paid fallback.", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
                             }
-                            TextButton(onClick = onDeleteModel, enabled = !modelDownloadActive && (localModelStatus.startsWith("GGUF model installed") || localModelStatus.startsWith("llama.cpp AI ready") || localModelStatus.startsWith("On-device AI error") || localModelStatus.startsWith("On-device model load failed"))) {
-                                Text("Remove")
+                        }
+                        Surface(color = Color(0xFF18212D), shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
+                            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text("ChatGPT", color = Color.White, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
+                                    Text("NOT CONNECTED", color = Color(0xFFFFC36B), style = MaterialTheme.typography.labelSmall)
+                                }
+                                Text("A ChatGPT app login or subscription cannot be linked directly to JARVIS. OpenAI API access is separate from a ChatGPT subscription.", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
                             }
                         }
-                        Text("No API key or cloud AI provider is used. Your chat messages stay on this device. Internet is only needed to download the model.")
+
+                        Text("APP CONNECTIONS", color = Color(0xFF54D6FF), style = MaterialTheme.typography.labelLarge)
+                        Surface(color = Color(0xFF18212D), shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
+                            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text("YouTube", color = Color.White, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
+                                Text("Available through JARVIS commands: open YouTube and search YouTube.", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                        Surface(color = Color(0xFF18212D), shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
+                            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text("Gmail • Calendar • Spotify", color = Color.White, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
+                                Text("Account linking is not implemented yet. These services will show as unavailable until their official sign-in and permission flows are built.", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+
+                        Text("ANDROID ASSISTANT", color = Color(0xFF54D6FF), style = MaterialTheme.typography.labelLarge)
+                        OutlinedButton(onClick = onNotifications, modifier = Modifier.fillMaxWidth()) { Text("Notification access") }
+                        OutlinedButton(onClick = onRequestNotifications, modifier = Modifier.fillMaxWidth()) { Text("Allow reminders") }
+                        OutlinedButton(onClick = onAssistantRole, modifier = Modifier.fillMaxWidth()) { Text("Set as default assistant") }
+                        OutlinedButton(onClick = { showWakeInfo = true; showSettings = false }, modifier = Modifier.fillMaxWidth()) { Text("Hey JARVIS information") }
+
+                        Text("PRIVACY", color = Color(0xFF54D6FF), style = MaterialTheme.typography.labelLarge)
+                        Text("Your messages and the recent chat context are sent over HTTPS to Cloudflare Workers AI to generate replies. JARVIS keeps recent turns in memory only and does not save a cloud chat history.", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
                     }
                 },
-                confirmButton = {
-                    TextButton(onClick = { showSettings = false }) { Text("Close") }
-                }
+                confirmButton = { TextButton(onClick = { showSettings = false }) { Text("Close") } }
             )
         }
         if (showWakeInfo) {
