@@ -39,6 +39,19 @@ jobs:
           gradle-version: "8.9"
       - name: Build debug APK
         run: gradle --no-daemon :app:assembleDebug
+      - name: Verify APK package, signature, alignment, and device compatibility
+        run: |
+          APK="app/build/outputs/apk/debug/app-debug.apk"
+          test -s "$APK"
+          unzip -t "$APK"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "$APK"
+          "$ANDROID_HOME/build-tools/35.0.0/zipalign" -c -v 4 "$APK"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" | tee /tmp/jarvis-badging.txt
+          grep -q "package: name='com.jarvis.assistant'" /tmp/jarvis-badging.txt
+          grep -q "sdkVersion:'30'" /tmp/jarvis-badging.txt
+          echo "APK size: $(stat -c%s "$APK") bytes"
+          echo "Native libraries packaged:"
+          unzip -Z1 "$APK" | grep '^lib/' || true
       - name: Publish APK as a GitHub release asset
         env:
           GH_TOKEN: ${{ github.token }}
