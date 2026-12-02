@@ -1,0 +1,48 @@
+package com.jarvis.assistant
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.BufferedReader
+import java.io.InputStreamReader
+import java.io.OutputStreamWriter
+import java.net.HttpURLConnection
+import java.net.URL
+
+internal object CloudAiClient {
+    private const val ENDPOINT = "https://jarvis-assistant-api.duckbahaduri.workers.dev/command"
+
+    suspend fun reply(message: String, history: List<Pair<String, String>>): String =
+        withContext(Dispatchers.IO) {
+            val connection = (URL(ENDPOINT).openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 12_000
+                readTimeout = 50_000
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                setRequestProperty("Accept", "application/json")
+                setRequestProperty("User-Agent", "JARVIS-Android/0.10.0")
+            }
+            try {
+                val turns = JSONArray()
+                history.takeLast(6).forEach { (user, assistant) ->
+                    turns.put(JSONObject().put("user", user.take(900)).put("assistant", assistant.take(1200)))
+                }
+                val payload = JSONObject().put("message", message.take(3000)).put("history", turns)
+                OutputStreamWriter(connection.outputStream, Charsets.UTF_8).use { it.write(payload.toString()) }
+
+                val status = connection.responseCode
+                val stream = if (status in 200..299) connection.inputStream else connection.errorStream
+                val raw = BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).use { it.readText() }
+                val result = JSONObject(raw)
+                if (status !in 200..299) {
+                    throw IllegalStateException(result.optString("error").ifBlank { "AI request failed (HTTP $status)." })
+                }
+                result.optString("reply").takeIf { it.isNotBlank() }
+                    ?: throw IllegalStateException("JARVIS received an empty AI response.")
+            } finally {
+                connection.disconnect()
+            }
+        }
+}
