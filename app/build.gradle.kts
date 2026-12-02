@@ -6,31 +6,12 @@ plugins {
 android {
     namespace = "com.jarvis.assistant"
     compileSdk = 35
-    ndkVersion = "27.2.12479018"
     defaultConfig {
-        ndk { abiFilters += listOf("armeabi-v7a") }
         applicationId = "com.jarvis.assistant"
         minSdk = 30
         targetSdk = 35
-        versionCode = 22
-        versionName = "0.9.12"
-        externalNativeBuild {
-            cmake {
-                arguments += listOf(
-                    "-DGGML_NATIVE=OFF",
-                    "-DGGML_OPENMP=OFF",
-                    "-DGGML_LLAMAFILE=OFF",
-                    "-DGGML_CPU_ARM_ARCH=armv7-a",
-                    "-DANDROID_ARM_NEON=TRUE"
-                )
-            }
-        }
-    }
-    externalNativeBuild {
-        cmake {
-            path = file("src/main/cpp/CMakeLists.txt")
-            version = "3.22.1"
-        }
+        versionCode = 23
+        versionName = "0.10.0"
     }
     buildFeatures { compose = true }
     compileOptions {
