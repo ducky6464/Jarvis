@@ -1,4 +1,4 @@
-# JARVIS Android v0.10.0
+# JARVIS Android v0.11.0
 
 JARVIS is a Kotlin + Jetpack Compose Android assistant with a lightweight chat app, a futuristic home dashboard, local phone commands, on-device memory, speech input, and optional spoken replies.
 
@@ -27,7 +27,10 @@ The free allowance is limited and may change if Cloudflare changes its pricing o
 ## Android assistant features
 
 - Push-to-talk speech recognition and manual text-to-speech.
-- Open Android Settings, installed apps, and YouTube.
+- Open Android Settings, installed apps, YouTube, and Snapchat profile links when a username is supplied.
+- Optional Android Accessibility Service: tap visible text/buttons, enter text in the focused field, scroll up/down, go Back/Home/Recents, open notifications and quick settings, lock the phone, and open the system power menu.
+- Accessibility control is opt-in and must be enabled manually in Android Settings. It acts only on explicit commands typed or spoken to JARVIS; it is not an autonomous screen reader or background controller.
+- Lock and power-menu actions require confirmation. Android does not let a normal third-party app force a complete shutdown or reboot.
 - Search the web or YouTube in the browser/app.
 - Set alarms, timers, and reminders.
 - Adjust media volume and brightness (with Android permission).
@@ -52,5 +55,5 @@ The repository is private, so sign in to GitHub with an account that has reposit
 
 - Backend unit tests run in GitHub Actions.
 - A successful Android CI build proves compilation in GitHub Actions, not correct behavior on the Moto G Pure.
-- The latest cloud chat build still needs a real-device installation and chat test.
+- The accessibility service and device controls compile in CI but still need real-device verification on the Moto G Pure. Snapchat profile links depend on Snapchat's current link handling and username availability.
 - Android assistant role, wake-word behavior, and background reminder delivery depend on Android permissions and have not all been physically tested.
