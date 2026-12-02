@@ -2,21 +2,25 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import worker from "./worker.js";
 
+let requestId = 0;
 function request(message = "hello") {
   return new Request("https://jarvis.example/command", {
     method: "POST",
-    headers: { "content-type": "application/json", "CF-Connecting-IP": Math.random().toString() },
+    headers: { "content-type": "application/json", "CF-Connecting-IP": `test-${++requestId}` },
     body: JSON.stringify({ message, history: [{ user: "Earlier question", assistant: "Earlier answer" }] })
   });
 }
 
-test("Workers AI response is returned with recent conversation context", async () => {
+test("Granite OpenAI-compatible chat response is returned with recent conversation context", async () => {
   let calledModel = "";
   let received;
   const env = { AI: { async run(model, input) {
     calledModel = model;
     received = input;
-    return { response: "Hello from JARVIS.", usage: { neurons: 0.1 } };
+    return {
+      choices: [{ message: { role: "assistant", content: "Hello from JARVIS." } }],
+      usage: { neurons: 0.1 }
+    };
   } } };
   const response = await worker.fetch(request(), env);
   assert.equal(response.status, 200);
@@ -25,6 +29,14 @@ test("Workers AI response is returned with recent conversation context", async (
   assert.equal(data.provider, "Cloudflare Workers AI");
   assert.equal(calledModel, "@cf/ibm-granite/granite-4.0-h-micro");
   assert.equal(received.messages.some(turn => turn.content === "Earlier question"), true);
+});
+
+test("legacy Workers AI response shape remains supported", async () => {
+  const response = await worker.fetch(request("legacy"), {
+    AI: { async run() { return { response: "Legacy reply." }; } }
+  });
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).reply, "Legacy reply.");
 });
 
 test("daily quota errors return a clear no-paid-fallback message", async () => {
