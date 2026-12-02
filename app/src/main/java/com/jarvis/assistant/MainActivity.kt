@@ -503,7 +503,8 @@ private fun JarvisScreen(
     onCancel: () -> Unit,
     onNotifications: () -> Unit,
     onRequestNotifications: () -> Unit,
-    onAssistantRole: () -> Unit
+    onAssistantRole: () -> Unit,
+    onAccessibility: () -> Unit
 ) {
     var input by remember { mutableStateOf("") }
     var listening by remember { mutableStateOf(false) }
