@@ -25,7 +25,7 @@ jobs:
           packages: ""
       - name: Install Android build packages
         run: |
-          sdkmanager --install "platforms;android-35" "build-tools;35.0.0" "cmake;3.22.1" "ndk;27.2.12479018"
+          sdkmanager --install "platforms;android-35" "build-tools;35.0.0"
       - name: Install Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
@@ -36,11 +36,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_NUMBER: ${{ github.run_number }}
-          VERSION_NAME: 0.9.12
+          VERSION_NAME: 0.10.0
         run: |
           TAG="jarvis-v${VERSION_NAME}-build-${RUN_NUMBER}"
           gh release create "$TAG" app/build/outputs/apk/debug/app-debug.apk \
             --target "$GITHUB_SHA" \
             --title "JARVIS v${VERSION_NAME} build ${RUN_NUMBER}" \
-            --notes "32-bit ARM test APK using llama.cpp and SmolLM2 GGUF. Not production-signed." \
+            --notes "32-bit-compatible cloud AI APK using Cloudflare Workers AI. No API key required in the app. Debug-signed." \
             --prerelease
