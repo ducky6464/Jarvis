@@ -8,6 +8,15 @@ function json(data, status = 200) {
     "access-control-allow-headers": "content-type"
   }});
 }
+function extractReply(result) {
+  // Granite 4.0 H Micro uses the OpenAI-compatible chat-completions shape.
+  // Keep the legacy Workers AI response field as a compatibility fallback.
+  const choiceContent = result?.choices?.[0]?.message?.content;
+  const content = Array.isArray(choiceContent)
+    ? choiceContent.map(part => typeof part === "string" ? part : part?.text || "").join("")
+    : choiceContent;
+  return String(content || result?.response || result?.output_text || "").trim();
+}
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -37,8 +46,8 @@ export default {
       }
       messages.push({ role: "user", content: message });
       const result = await env.AI.run(MODEL, { messages, max_tokens: 420, temperature: 0.55, top_p: 0.9 });
-      const reply = String(result?.response || "").trim();
-      if (!reply) return json({ error: "The AI returned an empty response. Try again." }, 502);
+      const reply = extractReply(result);
+      if (!reply) return json({ error: "The AI service returned no text. Please try again." }, 502);
       return json({ reply, provider: "Cloudflare Workers AI", model: MODEL, usage: result?.usage || null });
     } catch (error) {
       const detail = String(error?.message || error || "");
