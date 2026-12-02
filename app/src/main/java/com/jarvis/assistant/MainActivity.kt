@@ -90,7 +90,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 onRequestNotifications = {
                     if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
                 },
-                onAssistantRole = { requestAssistantRole() }
+                onAssistantRole = { requestAssistantRole() },
+                onAccessibility = { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
             )
         }
     }
@@ -223,6 +224,35 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             }
             normalized.contains("open youtube") ->
                 JarvisResponse("Opening YouTube.", JarvisAction("open_youtube", "", false))
+            Regex("""^(?:open|show) (?:the )?snapchat profile (?:of )?@?([a-zA-Z0-9._-]{3,40})$""", RegexOption.IGNORE_CASE).matchEntire(text.trim())?.let { match ->
+                return JarvisResponse("Opening the Snapchat profile for @${match.groupValues[1]}.", JarvisAction("snapchat_profile", match.groupValues[1], false))
+            }
+            normalized in setOf("go back", "back", "press back") ->
+                JarvisResponse("Going back.", JarvisAction("screen_control", "back", false))
+            normalized in setOf("go home", "go to home screen", "home screen") ->
+                JarvisResponse("Going to the home screen.", JarvisAction("screen_control", "home", false))
+            normalized in setOf("open recent apps", "show recent apps", "recent apps") ->
+                JarvisResponse("Opening recent apps.", JarvisAction("screen_control", "recents", false))
+            normalized in setOf("open notifications", "show notifications", "notification shade") ->
+                JarvisResponse("Opening notifications.", JarvisAction("screen_control", "notifications", false))
+            normalized in setOf("open quick settings", "show quick settings") ->
+                JarvisResponse("Opening quick settings.", JarvisAction("screen_control", "quick_settings", false))
+            normalized in setOf("scroll down", "scroll the screen down") ->
+                JarvisResponse("Scrolling down.", JarvisAction("screen_control", "scroll_down", false))
+            normalized in setOf("scroll up", "scroll the screen up") ->
+                JarvisResponse("Scrolling up.", JarvisAction("screen_control", "scroll_up", false))
+            normalized.startsWith("tap ") || normalized.startsWith("click ") || normalized.startsWith("press ") -> {
+                val target = text.substringAfter(" ").trim()
+                JarvisResponse("I'll try to tap '$target' on the current screen.", JarvisAction("screen_control", "tap|${target}", false))
+            }
+            normalized.startsWith("type ") || normalized.startsWith("enter text ") -> {
+                val value = if (normalized.startsWith("type ")) text.substringAfter("type ").trim() else text.substringAfter("enter text ").trim()
+                JarvisResponse("I'll enter that text in the focused field.", JarvisAction("screen_control", "type|${value}", false))
+            }
+            normalized in setOf("lock phone", "lock my phone", "lock the phone") ->
+                JarvisResponse("I can lock the phone after you confirm.", JarvisAction("screen_control", "lock", true))
+            normalized in setOf("show power menu", "open power menu", "shutdown phone", "shut down my phone", "turn off my phone") ->
+                JarvisResponse("Android won't let an ordinary app power off the phone directly. I can open the system power menu for you after confirmation.", JarvisAction("screen_control", "power_menu", true))
             normalized.startsWith("open ") || normalized.startsWith("launch ") || normalized.startsWith("start ") -> {
                 val appName = text.substringAfter(" ").trim()
                 if (appName.isBlank()) JarvisResponse("Tell me which app to open.", null)
@@ -251,7 +281,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             normalized in setOf("hi", "hello", "hey", "hey jarvis", "good morning", "good afternoon", "good evening") ->
                 JarvisResponse("Hello. I'm JARVIS. Online AI chat is ready, and I can also help with supported phone commands.", null)
             normalized == "help" || normalized.contains("what can you do") ->
-                JarvisResponse("I can chat, explain things, answer questions, remember this conversation temporarily, tell the time and date, open installed apps, open Settings or YouTube, search the web or YouTube, set alarms and timers, create reminders, adjust media volume, change brightness with permission, and open your files.", null)
+                JarvisResponse("I can chat, open apps and Snapchat profile links, use optional accessibility controls to tap visible text, enter text, scroll, navigate back/home/recent apps, open notifications and quick settings, lock the phone, and show the power menu. I can also set alarms, timers and reminders, adjust volume and brightness, search, and open files. Screen control must be enabled in Android Accessibility settings; Android does not allow ordinary apps to force a full shutdown.", null)
             normalized.startsWith("search for ") -> {
                 val query = text.substringAfter("search for ").trim()
                 JarvisResponse("Searching the web for $query.", JarvisAction("web_search", query, false))
@@ -312,6 +342,20 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         return try {
             when (action.type) {
                 "open_settings" -> startActivity(Intent(Settings.ACTION_SETTINGS))
+                "open_accessibility_settings" -> startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                "snapchat_profile" -> {
+                    val username = action.value.removePrefix("@")
+                    if (!username.matches(Regex("""[a-zA-Z0-9._-]{3,40}"""))) return "That Snapchat username is invalid."
+                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.snapchat.com/add/$username")))
+                }
+                "screen_control" -> {
+                    if (!JarvisAccessibilityService.isEnabled()) {
+                        startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                        return "Enable JARVIS screen control in Accessibility settings, then repeat your command."
+                    }
+                    val parts = action.value.split("|", limit = 2)
+                    JarvisAccessibilityService.execute(parts[0], parts.getOrElse(1) { "" })
+                }
                 "open_youtube" -> {
                     val launch = packageManager.getLaunchIntentForPackage("com.google.android.youtube")
                     if (launch != null) startActivity(launch)
@@ -603,6 +647,8 @@ private fun JarvisScreen(
                         Text("ANDROID ASSISTANT", color = Color(0xFF54D6FF), style = MaterialTheme.typography.labelLarge)
                         OutlinedButton(onClick = onNotifications, modifier = Modifier.fillMaxWidth()) { Text("Notification access") }
                         OutlinedButton(onClick = onRequestNotifications, modifier = Modifier.fillMaxWidth()) { Text("Allow reminders") }
+                        OutlinedButton(onClick = onAccessibility, modifier = Modifier.fillMaxWidth()) { Text("Enable screen control (Accessibility)") }
+                        Text("Screen control is optional. When enabled, JARVIS can perform only the actions you explicitly request, such as tapping visible text, entering text, scrolling, and system navigation. Android displays this permission separately and you can turn it off at any time.", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
                         OutlinedButton(onClick = onAssistantRole, modifier = Modifier.fillMaxWidth()) { Text("Set as default assistant") }
                         OutlinedButton(onClick = { showWakeInfo = true; showSettings = false }, modifier = Modifier.fillMaxWidth()) { Text("Hey JARVIS information") }
 
