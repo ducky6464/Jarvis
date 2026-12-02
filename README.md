@@ -1,39 +1,44 @@
-# JARVIS Android v0.9.10
+# JARVIS Android v0.10.0
 
-Native Android assistant built with Kotlin and Jetpack Compose. GitHub Actions builds a debug APK on pushes to `main`.
+JARVIS is a Kotlin + Jetpack Compose Android assistant with a lightweight chat app, a futuristic home dashboard, local phone commands, on-device memory, speech input, and optional spoken replies.
 
-## On-device AI
+GitHub Actions builds a debug APK on pushes to `main`. The Android app is pure Kotlin/Java and does not bundle a native LLM runtime, so it does not depend on the phone's CPU being able to run a large language model.
 
-- **Runtime:** Google LiteRT-LM Android Kotlin API (`litertlm-android:0.19.1`).
-- **Model:** Qwen3 0.6B INT4, no-think LiteRT-LM artifact: `qwen3_0.6b_nothink_q4_block32_ekv1280.litertlm`.
-- **Model source:** `litert-community/Qwen3-0.6B-int4` on Hugging Face.
-- **Download size:** approximately 329 MiB (about 347 MB as listed by the repository).
-- **Execution:** LiteRT-LM CPU backend.
-- **Cloud AI:** no API key, account, hosted inference provider, or chat backend is required.
-- **Internet:** used only to download the model. Once downloaded, text chat inference runs locally.
+## AI chat
 
-Open JARVIS, enter the chat, open **Settings**, and select **Download on-device AI**. Wait for both the download and model initialization to finish. The model file is kept in the app's private storage and is not included in the APK. It can be removed from the same Settings panel.
+- **Provider:** Cloudflare Workers AI through the existing `jarvis-assistant-api` Worker.
+- **Model:** `@cf/ibm-granite/granite-4.0-h-micro`.
+- **API key:** no provider API key is stored in the APK; the Worker uses its Cloudflare AI binding.
+- **Free allowance:** Cloudflare currently includes 10,000 AI Neurons per day. On the Workers Free plan, requests stop after the free daily allowance is used and resume after the reset. Do not upgrade the account or add paid billing for JARVIS.
+- **Network:** internet is required for AI chat. Local phone commands and saved on-device memory remain available without the AI service.
+- **Guardrails:** the Worker validates request sizes, limits requests per IP, keeps only a short recent conversation window, and has no paid-provider fallback.
 
-The no-think model variant is selected because its model card reports shorter, direct responses and roughly twice the CPU decoding speed compared with the thinking-enabled variant. Thinking is disabled, so it is less suitable for complex multi-step reasoning. INT4 quantization also trades some response quality for a smaller model.
+The free allowance is limited and may change if Cloudflare changes its pricing or terms. It is not unlimited usage.
 
-## Hardware expectations
+## App experience
 
-The model is small enough to be considered for phones, but it is still a 0.6B-parameter model and needs substantial working memory. The published CPU benchmark and memory measurements were taken on a Samsung Galaxy S26, not a Moto G Pure. Performance, startup time, and memory pressure on the Moto G Pure have **not** been measured. The app uses CPU mode for compatibility; do not assume the phone will match the published benchmark.
+- Futuristic JARVIS home dashboard with a rotating cyan core.
+- Dark navy chat screen with blue message bubbles and a cloud-AI status label.
+- Separate microphone input and manual speaker buttons. Typed replies are not spoken automatically.
+- Settings panel with AI provider status, app-connection information, Android assistant options, and privacy notes.
+- ChatGPT account/subscription linking is not implemented. A ChatGPT subscription is separate from OpenAI API access.
+- YouTube can be opened and searched through supported Android commands. Gmail, Calendar, and Spotify account linking are not implemented yet.
 
-## Features
+## Android assistant features
 
-- Native chat UI, push-to-talk speech recognition, and spoken replies.
-- On-device AI chat using LiteRT-LM.
-- Android command handling for Settings, installed apps, YouTube search, web search, alarms, timers, reminders, media volume, brightness (with Android permission), and the Android file picker.
-- Confirmation before sensitive supported actions. SMS opens the messaging composer for the user to review; it is never sent automatically.
-- Persistent on-device memory: save facts with `remember that ...`, list them with `what do you remember`, search them with `what do you remember about ...`, and remove entries with `forget memory ...`. `forget all memories` clears the saved fact list.
-- User-taught workflow notebook: `teach JARVIS a skill [name]: [steps]`; list notes with `show my skills`, open one with `show skill [name]`, and remove one with `forget skill [name]`. These are notes, not executable or independently learned skills.
-- Safe phrase shortcuts: `teach JARVIS phrase [trigger]: [command]`; list with `show my shortcuts`; remove with `forget phrase [trigger]`. Only low-risk app-opening, search, YouTube, time and date commands are accepted.
-- Short-term model conversation context can be cleared with `clear conversation context`.
+- Push-to-talk speech recognition and manual text-to-speech.
+- Open Android Settings, installed apps, and YouTube.
+- Search the web or YouTube in the browser/app.
+- Set alarms, timers, and reminders.
+- Adjust media volume and brightness (with Android permission).
+- Open the Android file picker.
+- Confirm sensitive supported actions before they run. SMS opens the messaging composer for review; it is never sent automatically.
+- Persistent on-device memory: `remember that ...`, `what do you remember`, `what do you remember about ...`, `forget memory ...`, and `forget all memories`.
+- User-taught workflow notes and safe phrase shortcuts. These are saved notes and mappings, not autonomous skill execution.
 
-## Privacy notes
+## Privacy
 
-Typed chat prompts are passed to the local LiteRT-LM engine and are not sent to a hosted AI service. The internet permission is used for model download. Android's system speech-recognition provider may process microphone audio according to that provider's own behavior and privacy policy. Notification access is optional and requires explicit Android permission.
+Messages and the recent conversation context are sent over HTTPS to Cloudflare Workers AI to generate cloud replies. JARVIS does not save a cloud chat history. Saved facts and workflow notes are stored locally on the device. Microphone recognition may be handled by Android's selected speech-recognition provider and is subject to that provider's privacy policy. Notification access is optional and requires explicit Android permission.
 
 ## Install the debug APK
 
@@ -43,14 +48,9 @@ Typed chat prompts are passed to the local LiteRT-LM engine and are not sent to 
 
 The repository is private, so sign in to GitHub with an account that has repository access. This is an automated debug/test APK, not a production-signed release.
 
-## Not implemented or not verified
+## Verification notes
 
-- No physical-device test has been performed on the Moto G Pure. A successful CI build proves compilation in GitHub Actions, not correct model loading or performance on the phone.
-- The model may be slow or memory-constrained on older phones. Android may terminate the app under memory pressure.
-- No built-in live web search or source-verification pipeline; web search opens the user's browser.
-- No autonomous skill execution or self-modifying code.
-- No true always-listening wake-word engine.
-- Default Android assistant handoff and lock-screen behavior have not been physically tested.
-- Reminder delivery can depend on Android permissions and power management.
-
-JARVIS does not bypass Android security, silently send messages, make purchases, or delete files without an explicit user command.
+- Backend unit tests run in GitHub Actions.
+- A successful Android CI build proves compilation in GitHub Actions, not correct behavior on the Moto G Pure.
+- The latest cloud chat build still needs a real-device installation and chat test.
+- Android assistant role, wake-word behavior, and background reminder delivery depend on Android permissions and have not all been physically tested.
