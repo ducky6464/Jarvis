@@ -206,6 +206,12 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 JarvisResponse("I'm JARVIS, your Android assistant.", null)
             normalized.contains("what time") || normalized == "time" ->
                 JarvisResponse("It's ${SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date())}.", null)
+            Regex("""^(?:please\\s+)?(?:say|repeat(?:\\s+after\\s+me)?)\\s+(.+)$""", RegexOption.IGNORE_CASE).matches(text.trim()) -> {
+                val phrase = Regex("""^(?:please\\s+)?(?:say|repeat(?:\\s+after\\s+me)?)\\s+(.+)$""", RegexOption.IGNORE_CASE)
+                    .matchEntire(text.trim())?.groupValues?.get(1)?.trim().orEmpty()
+                // Literal repetition is deterministic: do not send it to the language model to reinterpret or refuse.
+                JarvisResponse(phrase, null)
+            }
             normalized.matches(Regex("""(please\s+)?(open|launch|go to)\s+(the\s+)?settings?""")) || normalized == "settings" ->
                 JarvisResponse("Opening Android Settings.", JarvisAction("open_settings", "", false))
             Regex("""^(?:please\s+)?(?:open|launch|go to)\s+(?:the\s+)?youtube\s+(?:and\s+)?(?:search(?:\s+for)?|find)\s+(.+)$""", RegexOption.IGNORE_CASE).matches(text.trim()) -> {
