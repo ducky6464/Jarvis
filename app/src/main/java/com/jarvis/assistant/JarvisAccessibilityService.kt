@@ -2,6 +2,8 @@ package com.jarvis.assistant
 
 import android.accessibilityservice.AccessibilityService
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 
@@ -22,6 +24,7 @@ class JarvisAccessibilityService : AccessibilityService() {
         "power_menu" -> global(GLOBAL_ACTION_POWER_DIALOG, "Opened the Android power menu. Choose an option on screen.")
         "tap" -> tapText(value)
         "type" -> enterText(value)
+        "snapchat_story_search" -> searchSnapchatStories(value)
         "scroll_up" -> scroll(false)
         "scroll_down" -> scroll(true)
         else -> "That screen-control command is not supported."
@@ -29,6 +32,42 @@ class JarvisAccessibilityService : AccessibilityService() {
 
     private fun global(action: Int, success: String) =
         if (performGlobalAction(action)) success else "Android did not allow that system action."
+
+    private fun searchSnapchatStories(query: String): String {
+        val search = query.trim()
+        if (search.isBlank()) return "Tell me what to search for in Snapchat Stories."
+        if (search.length > 120) return "That search is too long."
+        val launch = packageManager.getLaunchIntentForPackage("com.snapchat.android")
+            ?: return "Snapchat isn't installed."
+        launch.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+        startActivity(launch)
+        Handler(Looper.getMainLooper()).postDelayed({
+            tapAnyText(listOf("Stories", "Discover"))
+            Handler(Looper.getMainLooper()).postDelayed({
+                tapAnyText(listOf("Search", "Search stories", "Search for anything"))
+                Handler(Looper.getMainLooper()).postDelayed({
+                    val result = enterText(search)
+                    if (result.startsWith("I couldn't find a text field")) {
+                        tapAnyText(listOf("Search"))
+                        Handler(Looper.getMainLooper()).postDelayed({ enterText(search) }, 700)
+                    }
+                }, 700)
+            }, 900)
+        }, 1400)
+        return "Opened Snapchat. I'm navigating to Stories and trying to search for '$search'. If Snapchat's layout has changed, you may need to finish the search."
+    }
+
+    private fun tapAnyText(labels: List<String>): Boolean {
+        val root = rootInActiveWindow ?: return false
+        for (label in labels) {
+            val node = root.findAccessibilityNodeInfosByText(label)
+                .firstOrNull { it.isVisibleToUser && it.isEnabled } ?: continue
+            var clickable: AccessibilityNodeInfo? = node
+            while (clickable != null && !clickable.isClickable) clickable = clickable.parent
+            if ((clickable ?: node).performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true
+        }
+        return false
+    }
 
     private fun tapText(query: String): String {
         val target = query.trim()
