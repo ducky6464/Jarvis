@@ -232,6 +232,11 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             }
             normalized.contains("open youtube") ->
                 JarvisResponse("Opening YouTube.", JarvisAction("open_youtube", "", false))
+            Regex("""^(?:please\s+)?(?:search\s+snapchat\s+stories\s+for|find\s+in\s+snapchat\s+stories|search\s+for)\s+(.+?)(?:\s+in\s+snapchat\s+stories)?$""", RegexOption.IGNORE_CASE).matches(text.trim()) -> {
+                val match = Regex("""^(?:please\s+)?(?:search\s+snapchat\s+stories\s+for|find\s+in\s+snapchat\s+stories|search\s+for)\s+(.+?)(?:\s+in\s+snapchat\s+stories)?$""", RegexOption.IGNORE_CASE).matchEntire(text.trim())
+                val query = match?.groupValues?.get(1)?.trim().orEmpty()
+                JarvisResponse("Searching Snapchat Stories for $query.", JarvisAction("snapchat_story_search", query, false))
+            }
             Regex("""^(?:open|show) (?:(?:the )?snapchat profile (?:of )?@?([a-zA-Z0-9._-]{3,40})|@?([a-zA-Z0-9._-]{3,40})'s snapchat profile|(?:the )?profile @?([a-zA-Z0-9._-]{3,40}) on snapchat)$""", RegexOption.IGNORE_CASE).matches(text.trim()) -> {
                 val match = Regex("""^(?:open|show) (?:(?:the )?snapchat profile (?:of )?@?([a-zA-Z0-9._-]{3,40})|@?([a-zA-Z0-9._-]{3,40})'s snapchat profile|(?:the )?profile @?([a-zA-Z0-9._-]{3,40}) on snapchat)$""", RegexOption.IGNORE_CASE).matchEntire(text.trim())!!
                 val username = (1..3).map { match.groupValues[it] }.first { it.isNotBlank() }
@@ -353,6 +358,13 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             when (action.type) {
                 "open_settings" -> startActivity(Intent(Settings.ACTION_SETTINGS))
                 "open_accessibility_settings" -> startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                "snapchat_story_search" -> {
+                    if (!JarvisAccessibilityService.isEnabled()) {
+                        startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                        return "Enable JARVIS screen control in Android Accessibility settings, then repeat: search Snapchat Stories for \${action.value}."
+                    }
+                    return JarvisAccessibilityService.execute("snapchat_story_search", action.value)
+                }
                 "snapchat_profile" -> {
                     val username = action.value.removePrefix("@")
                     if (!username.matches(Regex("""[a-zA-Z0-9._-]{3,40}"""))) return "That Snapchat username is invalid."
