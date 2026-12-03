@@ -36,6 +36,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.*
@@ -169,7 +170,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             val response = if (deterministicCommand) {
                 commandResponse
             } else {
-                val generated = runCatching { CloudAiClient.reply(commandText, conversationSnapshot()) }
+                val ageGroup = getSharedPreferences("jarvis_settings", MODE_PRIVATE).getString("age_group", "under18") ?: "under18"
+                val generated = runCatching { CloudAiClient.reply(commandText, conversationSnapshot(), ageGroup) }
                 if (generated.isSuccess) JarvisResponse(generated.getOrThrow(), null)
                 else JarvisResponse("I couldn't reach JARVIS AI: ${generated.exceptionOrNull()?.message ?: "unknown error"}", null)
             }
@@ -516,6 +518,10 @@ private fun JarvisScreen(
     var listening by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     var showWakeInfo by remember { mutableStateOf(false) }
+    val appContext = LocalContext.current
+    val agePrefs = remember { appContext.getSharedPreferences("jarvis_settings", android.content.Context.MODE_PRIVATE) }
+    var ageGroup by remember { mutableStateOf(agePrefs.getString("age_group", "under18") ?: "under18") }
+    var ageMenuExpanded by remember { mutableStateOf(false) }
     val messages = remember { mutableStateListOf(ChatMessage("JARVIS is online. Ask me anything.", false)) }
 
     MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xFF54D6FF), background = Color(0xFF080D14), surface = Color(0xFF111B27))) {
@@ -618,6 +624,27 @@ private fun JarvisScreen(
                         Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
+                        Text("AGE SETTINGS", color = Color(0xFF54D6FF), style = MaterialTheme.typography.labelLarge)
+                        Text("Choose the age group JARVIS should use for age-appropriate replies. This is self-declared and is not age verification.", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
+                        Box {
+                            OutlinedButton(onClick = { ageMenuExpanded = true }, modifier = Modifier.fillMaxWidth()) {
+                                Text(if (ageGroup == "adult") "18 or older" else "Under 18")
+                            }
+                            DropdownMenu(expanded = ageMenuExpanded, onDismissRequest = { ageMenuExpanded = false }) {
+                                DropdownMenuItem(text = { Text("Under 18") }, onClick = {
+                                    ageGroup = "under18"
+                                    agePrefs.edit().putString("age_group", ageGroup).apply()
+                                    ageMenuExpanded = false
+                                })
+                                DropdownMenuItem(text = { Text("18 or older") }, onClick = {
+                                    ageGroup = "adult"
+                                    agePrefs.edit().putString("age_group", ageGroup).apply()
+                                    ageMenuExpanded = false
+                                })
+                            }
+                        }
+                        Text("The adult setting supports mature, non-explicit discussions. It does not disable safety protections or verify anyone's age.", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
+
                         Text("AI CONNECTIONS", color = Color(0xFF54D6FF), style = MaterialTheme.typography.labelLarge)
                         Surface(color = Color(0xFF102638), shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
                             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
