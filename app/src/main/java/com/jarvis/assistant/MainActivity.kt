@@ -165,7 +165,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 normalizedCommand in setOf("time", "date", "help") ||
                 normalizedCommand.contains("what time") ||
                 normalizedCommand.contains("what date") ||
-                normalizedCommand.contains("today's date")
+                normalizedCommand.contains("today's date") ||
+                Regex("""^(?:please\s+)?(?:say|repeat(?:\s+after\s+me)?)\s+.+$""", RegexOption.IGNORE_CASE).matches(commandText.trim())
 
             val response = if (deterministicCommand) {
                 commandResponse
