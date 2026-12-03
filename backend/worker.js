@@ -64,7 +64,11 @@ export default {
       const message = String(body?.message || "").trim();
       if (!message || message.length > 3000) return json({ error: "Message is empty or too long (maximum 3,000 characters)." }, 400);
       const history = Array.isArray(body?.history) ? body.history.slice(-6) : [];
-      const messages = [{ role: "system", content: SYSTEM }];
+      const ageGroup = body?.ageGroup === "adult" ? "adult" : "under18";
+      const ageGuidance = ageGroup === "adult"
+        ? "The user selected the 18-or-older age group. Mature non-explicit discussion is allowed, but do not generate explicit sexual content or bypass other safety requirements."
+        : "The user selected the under-18 age group. Keep responses age-appropriate and do not generate explicit sexual content.";
+      const messages = [{ role: "system", content: `${SYSTEM}\\nAGE CONTEXT (self-declared, not verified): ${ageGuidance}` }];
       for (const turn of history) {
         const user = String(turn?.user || "").slice(0, 900);
         const assistant = String(turn?.assistant || "").slice(0, 1200);
