@@ -374,9 +374,9 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 val query = match?.groupValues?.get(1)?.trim().orEmpty()
                 JarvisResponse("Searching Snapchat Stories for $query.", JarvisAction("snapchat_story_search", query, false))
             }
-            Regex("""^(?:please\\s+)?(?:find|search\\s+for|look\\s+up)\\s+(.+?)\\s+(?:on\\s+)?snapchat$""", RegexOption.IGNORE_CASE).matches(text.trim()) ||
-                Regex("""^(?:please\\s+)?(?:open|find)\\s+(?:my\\s+)?snapchat\\s+(?:friend|account|user)\\s+(.+)$""", RegexOption.IGNORE_CASE).matches(text.trim()) -> {
-                val match = Regex("""^(?:please\\s+)?(?:find|search\\s+for|look\\s+up)\\s+(.+?)\\s+(?:on\\s+)?snapchat$|^(?:please\\s+)?(?:open|find)\\s+(?:my\\s+)?snapchat\\s+(?:friend|account|user)\\s+(.+)$""", RegexOption.IGNORE_CASE).matchEntire(text.trim())
+            Regex("""^(?:please\s+)?(?:find|search\s+for|look\s+up)\s+(.+?)\s+(?:on\s+)?snapchat$""", RegexOption.IGNORE_CASE).matches(text.trim()) ||
+                Regex("""^(?:please\s+)?(?:open|find)\s+(?:my\s+)?snapchat\s+(?:friend|account|user)\s+(.+)$""", RegexOption.IGNORE_CASE).matches(text.trim()) -> {
+                val match = Regex("""^(?:please\s+)?(?:find|search\s+for|look\s+up)\s+(.+?)\s+(?:on\s+)?snapchat$|^(?:please\s+)?(?:open|find)\s+(?:my\s+)?snapchat\s+(?:friend|account|user)\s+(.+)$""", RegexOption.IGNORE_CASE).matchEntire(text.trim())
                 val query = (match?.groupValues?.get(1)?.takeIf { it.isNotBlank() } ?: match?.groupValues?.get(2).orEmpty()).trim()
                 JarvisResponse("Searching Snapchat for $query.", JarvisAction("snapchat_account_search", query, false))
             }
