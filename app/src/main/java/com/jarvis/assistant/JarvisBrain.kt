@@ -74,20 +74,25 @@ class JarvisBrain(context: Context) {
             val body = text.substringAfter("skill ", "").trim()
             val split = body.split(":", limit = 2)
             if (split.size != 2 || split[0].isBlank() || split[1].isBlank()) {
-                return Result(true, "Use: teach JARVIS a skill [name]: [steps]. I'll save the instructions for review, not execute them automatically.")
+                return Result(true, "Use: teach JARVIS a skill [name]: open YouTube; search YouTube for news.")
             }
             val name = split[0].trim().take(80)
+            val steps = split[1].split(Regex("""\s*;\s*|\s+then\s+""", RegexOption.IGNORE_CASE))
+                .map { it.trim() }.filter { it.isNotBlank() }
+            if (steps.isEmpty() || steps.size > 5 || steps.any { !isSafeShortcutCommand(it) }) {
+                return Result(true, "I can make a skill executable only when it has up to 5 safe steps: open apps, search YouTube or the web, play a search, or check the time/date.")
+            }
             val skills = readArray("skills")
             val updated = JSONArray()
             for (i in 0 until skills.length()) {
                 val item = skills.optJSONObject(i) ?: continue
                 if (!item.optString("name").equals(name, ignoreCase = true)) updated.put(item)
             }
-            updated.put(JSONObject().put("name", name).put("steps", split[1].trim().take(2000))
-                .put("savedAt", System.currentTimeMillis()).put("status", "user_taught_unverified"))
+            updated.put(JSONObject().put("name", name).put("steps", steps.joinToString("; "))
+                .put("savedAt", System.currentTimeMillis()).put("status", "executable_safe"))
             while (updated.length() > 50) updated.remove(0)
             writeArray("skills", updated)
-            return Result(true, "Saved skill '$name' as an unverified workflow. I haven't tested or learned to execute it yet.")
+            return Result(true, "Saved '" + name + "' as a safe executable skill with " + steps.size + " steps. Run it with: run skill " + name)
         }
 
         if (lower in setOf("show my skills", "list skills", "what skills have you learned")) {
@@ -96,7 +101,7 @@ class JarvisBrain(context: Context) {
             val lines = (0 until skills.length()).mapNotNull { i ->
                 skills.optJSONObject(i)?.let { "${i + 1}. ${it.optString("name")} [${it.optString("status")}]" }
             }
-            return Result(true, "Saved skill notes (not verified or executable):\n" + lines.joinToString("\n"))
+            return Result(true, "Saved skills and their execution status:\n" + lines.joinToString("\n"))
         }
 
         if (lower.startsWith("show skill ") || lower.startsWith("open skill ")) {
@@ -192,6 +197,14 @@ class JarvisBrain(context: Context) {
         }
 
         return Result(false, "")
+    }
+
+    fun resolveSkill(message: String): List<String>? {
+        val match = Regex("""(?i)^run skill\s+(.+)$""").matchEntire(message.trim()) ?: return null
+        val skill = findSkill(match.groupValues[1].trim()) ?: return emptyList()
+        if (skill.optString("status") != "executable_safe") return emptyList()
+        val steps = skill.optString("steps").split(";").map { it.trim() }.filter { it.isNotBlank() }
+        return steps.takeIf { it.size in 1..5 && it.all { step -> isSafeShortcutCommand(step) } } ?: emptyList()
     }
 
     fun resolveLearnedPhrase(message: String): String? {
