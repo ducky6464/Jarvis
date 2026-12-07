@@ -427,6 +427,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 val service = if (turnOn) "$domain/turn_on" else "$domain/turn_off"
                 JarvisResponse("Sending the ${if (turnOn) "turn on" else "turn off"} request to Home Assistant for $entity.", JarvisAction("home_assistant", "$service|$entity", false))
             }
+            normalized in setOf("check pc status", "is my pc connected", "check my computer status") -> JarvisResponse("Checking your connected PC.", JarvisAction("pc_command", "show_status", false))
             normalized in setOf("lock my pc", "lock my computer") -> JarvisResponse("Sending a lock request to your connected PC.", JarvisAction("pc_command", "lock", false))
             normalized in setOf("mute my pc", "mute my computer") -> JarvisResponse("Sending a mute request to your connected PC.", JarvisAction("pc_command", "mute", false))
             normalized in setOf("unmute my pc", "unmute my computer") -> JarvisResponse("Sending an unmute request to your connected PC.", JarvisAction("pc_command", "unmute", false))
