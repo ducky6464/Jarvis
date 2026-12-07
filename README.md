@@ -65,7 +65,7 @@ The free allowance is limited and may change if Cloudflare changes its pricing o
 4. Find the computer's private Wi-Fi/LAN IP address and enter `http://COMPUTER-IP:8765` plus the same secret in JARVIS Settings.
 5. Keep the companion on a trusted private network. Do not expose port 8765 to the public internet. The app stores the shared secret encrypted with Android Keystore.
 
-The companion does not run arbitrary shell commands. It only accepts lock, volume, mute, unmute, and status requests. The sample companion uses plain HTTP, so only use it on a trusted private Wi-Fi network and never expose it to the public internet.
+The companion does not run arbitrary shell commands. It only accepts lock, volume, mute, unmute, and status requests. The sample companion uses plain HTTP, so only use it on a trusted private Wi-Fi network and never expose it to the public internet. A Home Assistant HTTP URL also sends its token without transport encryption; use HTTPS when possible.
 
 ## Privacy
 
