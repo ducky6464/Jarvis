@@ -68,7 +68,7 @@ The companion does not run arbitrary shell commands. It only accepts lock, volum
 
 ## Privacy
 
-Messages and the recent conversation context are sent over HTTPS to Cloudflare Workers AI to generate cloud replies. JARVIS does not save a cloud chat history. Saved facts and workflow notes are stored locally on the device. Microphone recognition may be handled by Android's selected speech-recognition provider and is subject to that provider's privacy policy. Notification access is optional and requires explicit Android permission.
+Messages, recent conversation context, selected document text, and requested images/screenshots are sent to Cloudflare Workers AI only when needed to answer the submitted request. JARVIS does not save a cloud chat history. Saved facts and workflow notes are stored locally on the device. Home Assistant and PC tokens, plus the trusted emergency number, are encrypted with Android Keystore. Microphone recognition may be handled by Android's selected speech-recognition provider and is subject to that provider's privacy policy. Notification access is optional and requires explicit Android permission.
 
 ## Install the debug APK
 
