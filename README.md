@@ -22,7 +22,7 @@ The free allowance is limited and may change if Cloudflare changes its pricing o
 - Separate microphone input and manual speaker buttons. Typed replies are not spoken automatically.
 - Settings panel with AI provider status, app-connection information, Android assistant options, voice speed/pitch controls, and privacy notes.
 - ChatGPT account/subscription linking is not implemented. A ChatGPT subscription is separate from OpenAI API access.
-- YouTube can be opened and searched through supported Android commands. Gmail, Calendar, and Spotify account linking are not implemented yet.
+- YouTube can be opened and searched through supported Android commands. Local Android calendar events can be read after permission is granted; Gmail and Spotify account linking are not implemented.
 
 ## Android assistant features
 
@@ -31,19 +31,20 @@ The free allowance is limited and may change if Cloudflare changes its pricing o
 - Optional Android Accessibility Service: tap visible text/buttons, enter text in the focused field, scroll up/down, go Back/Home/Recents, open notifications and quick settings, lock the phone, and open the system power menu.
 - Accessibility control is opt-in and must be enabled manually in Android Settings. It acts only on explicit commands typed or spoken to JARVIS; it is not an autonomous screen reader or background controller.
 - Lock and power-menu actions require confirmation. Android does not let a normal third-party app force a complete shutdown or reboot.
-- Search the web or YouTube in the browser/app.
+- Search YouTube or request an AI summary of live Wikipedia search snippets.
 - Open Google Maps directions for a spoken or typed destination.
 - Read clipboard text only when explicitly requested while JARVIS is open.
 - Read recent notifications collected through optional Android Notification Access.
-- Daily briefing with date, time, and recent notifications; weather and calendar are not yet connected.
+- Daily briefing with date, time, recent notifications, and the next 24 hours of local calendar events after permission is granted.
+- Live weather by city name through Open-Meteo.
 - Create and run local routines with up to five safe app-opening/search steps; multi-step commands support the same restricted actions.
 - Adjust Android text-to-speech speed and pitch.
 - Set alarms, timers, and reminders.
 - Adjust media volume and brightness (with Android permission).
-- Open the Android file picker.
+- Summarize text, Markdown, CSV, JSON, HTML, XML, and DOCX files up to 24,000 characters.
 - Confirm sensitive supported actions before they run. SMS opens the messaging composer for review; it is never sent automatically.
 - Persistent on-device memory: `remember that ...`, `what do you remember`, `what do you remember about ...`, `forget memory ...`, and `forget all memories`.
-- User-taught workflow notes and safe phrase shortcuts. These are saved notes and mappings, not autonomous skill execution.
+- User-taught custom skills and routines can execute up to five safe app-opening and search steps. Sensitive and connected-device actions are blocked from automatic execution.
 - Home Assistant control supports light and switch on/off actions after the user saves a local server URL and long-lived token in Settings. The token is encrypted with Android Keystore.
 - PC control supports lock, volume up/down, mute/unmute, and status through the optional desktop companion in `desktop-companion/`. It accepts only an allow-list of commands and requires a shared secret.
 - Daily briefing can read the next 24 hours of local Android calendar events after the user grants Calendar permission. Live weather works by city name through Open-Meteo. Live topic search uses Wikipedia search snippets and asks JARVIS AI to summarize them; it is not a general-purpose web crawler.
@@ -63,7 +64,7 @@ The free allowance is limited and may change if Cloudflare changes its pricing o
 4. Find the computer's private Wi-Fi/LAN IP address and enter `http://COMPUTER-IP:8765` plus the same secret in JARVIS Settings.
 5. Keep the companion on a trusted private network. Do not expose port 8765 to the public internet. The app stores the shared secret encrypted with Android Keystore.
 
-The companion does not run arbitrary shell commands. It only accepts lock, volume, mute, unmute, and status requests.
+The companion does not run arbitrary shell commands. It only accepts lock, volume, mute, unmute, and status requests. The sample companion uses plain HTTP, so only use it on a trusted private Wi-Fi network and never expose it to the public internet.
 
 ## Privacy
 
