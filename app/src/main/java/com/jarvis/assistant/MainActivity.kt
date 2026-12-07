@@ -61,6 +61,8 @@ private data class JarvisResponse(val reply: String, val action: JarvisAction?)
 class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var tts: TextToSpeech? = null
+    private var ttsReady = false
+    private var pendingSpeech: String? = null
     private var recognizer: SpeechRecognizer? = null
     private var speechCallback: ((String) -> Unit)? = null
     private var pendingAction by mutableStateOf<JarvisAction?>(null)
@@ -158,7 +160,15 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         notificationLines = JarvisNotificationStore.latest(8)
     }
 
-    override fun onInit(status: Int) {}
+    override fun onInit(status: Int) {
+        if (status == TextToSpeech.SUCCESS) {
+            ttsReady = true
+            pendingSpeech?.let { queued ->
+                pendingSpeech = null
+                speak(queued)
+            }
+        }
+    }
 
     private fun startSpeechRecognition() {
         val speech = recognizer
@@ -606,6 +616,10 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     }
 
     private fun speak(text: String) {
+        if (!ttsReady) {
+            pendingSpeech = text
+            return
+        }
         tts?.speak(text.take(3000), TextToSpeech.QUEUE_FLUSH, null, "jarvis-reply")
     }
 
@@ -865,7 +879,7 @@ private fun JarvisScreen(
                         OutlinedButton(onClick = onNotifications, modifier = Modifier.fillMaxWidth()) { Text("Notification access") }
                         OutlinedButton(onClick = onRequestNotifications, modifier = Modifier.fillMaxWidth()) { Text("Allow reminders") }
                         OutlinedButton(onClick = onAccessibility, modifier = Modifier.fillMaxWidth()) { Text("Enable screen control (Accessibility)") }
-                        Text("Screen control is optional. When enabled, JARVIS can perform only the actions you explicitly request, such as tapping visible text, entering text, scrolling, and system navigation. When Android shares a screenshot during an assistant request, it appears as an attachment; it is sent to image AI only when you submit a message.", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
+                        Text("When enabled, JARVIS reads visible text and keeps a recent screenshot of the app you were using in memory. Ask “what am I looking at?” to send that screenshot and screen text to vision AI. Password and editable fields are excluded from text reading. Some secure apps block screenshots.", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
                         OutlinedButton(onClick = onAssistantRole, modifier = Modifier.fillMaxWidth()) { Text("Set as default assistant") }
                         OutlinedButton(onClick = onWakeStart, modifier = Modifier.fillMaxWidth()) { Text("Start Hey JARVIS listening") }
                         OutlinedButton(onClick = onWakeStop, modifier = Modifier.fillMaxWidth()) { Text("Stop Hey JARVIS listening") }
@@ -873,7 +887,7 @@ private fun JarvisScreen(
                         OutlinedButton(onClick = { showWakeInfo = true; showSettings = false }, modifier = Modifier.fillMaxWidth()) { Text("Hey JARVIS information") }
 
                         Text("PRIVACY", color = Color(0xFF54D6FF), style = MaterialTheme.typography.labelLarge)
-                        Text("Your messages and recent chat context are sent over HTTPS to Cloudflare. Images are sent only when you submit them. Screen text stays in memory and is sent only when you ask about your screen. JARVIS does not save a cloud chat history.", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
+                        Text("Your messages and recent chat context are sent over HTTPS to Cloudflare. Images and the cached app screenshot are sent only when you submit a question about them. Screen text and the latest screenshot stay in memory. JARVIS does not save a cloud chat history.", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
                     }
                 },
                 confirmButton = { TextButton(onClick = { showSettings = false }) { Text("Close") } }
