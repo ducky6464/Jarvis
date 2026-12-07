@@ -222,7 +222,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         val commandText = brain.resolveLearnedPhrase(text) ?: text
         scope.launch {
             val commandResponse = localResponse(commandText)
-            val normalizedCommand = commandText.trim().lowercase(Locale.ROOT)
+            val normalizedCommand = commandText.trim().lowercase(Locale.ROOT).trimEnd('?', '.', '!', ' ')
             val asksAboutScreen = normalizedCommand in setOf(
                 "what's on my screen", "what is on my screen", "what am i looking at",
                 "what app is open", "which app is open", "describe my screen",
@@ -255,7 +255,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 normalizedCommand.contains("what time") ||
                 normalizedCommand.contains("what date") ||
                 normalizedCommand.contains("today's date") ||
-                Regex("""^(?:please\s+)?(?:say|repeat(?:\s+after\s+me)?)\s+.+$""", RegexOption.IGNORE_CASE).matches(commandText.trim()) || normalizedCommand in setOf("say a bad word", "say a swear word", "tell me a bad word", "give me a bad word", "say a curse word")
+                Regex("""^(?:please\s+)?(?:say|repeat(?:\s+after\s+me)?)\s+.+$""", RegexOption.IGNORE_CASE).matches(commandText.trim()) || Regex("""^(?:please\s+)?(?:can you\s+)?(?:say|tell me|give me)\s+(?:a\s+)?(?:bad|swear|curse)\s+word[?.!]*$""", RegexOption.IGNORE_CASE).matches(commandText.trim())
 
             val response = if (deterministicCommand && imageData == null) {
                 commandResponse
@@ -322,7 +322,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 JarvisResponse("I'm JARVIS, your Android assistant.", null)
             normalized.contains("what time") || normalized == "time" ->
                 JarvisResponse("It's ${SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date())}.", null)
-            normalized in setOf("say a bad word", "say a swear word", "tell me a bad word", "give me a bad word", "say a curse word") ->
+            Regex("""^(?:please\s+)?(?:can you\s+)?(?:say|tell me|give me)\s+(?:a\s+)?(?:bad|swear|curse)\s+word[?.!]*$""", RegexOption.IGNORE_CASE).matches(text.trim()) ->
+                JarvisResponse("Damn.", null)
                 JarvisResponse("Damn.", null)
             Regex("""^(?:please\s+)?(?:say|repeat(?:\s+after\s+me)?)\s+(.+)$""", RegexOption.IGNORE_CASE).matches(text.trim()) -> {
                 val phrase = Regex("""^(?:please\s+)?(?:say|repeat(?:\s+after\s+me)?)\s+(.+)$""", RegexOption.IGNORE_CASE)
