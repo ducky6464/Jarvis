@@ -68,5 +68,5 @@ jobs:
           gh release create "$TAG" app/build/outputs/apk/debug/app-debug.apk \
             --target "$GITHUB_SHA" \
             --title "JARVIS v${VERSION_NAME} build ${RUN_NUMBER}" \
-            --notes "JARVIS 0.12.0 with safe routines, multi-step commands, explicit clipboard reading, notification briefing, map directions, and speech controls. Debug-signed." \
+            --notes "JARVIS 0.12.0 adds Home Assistant and PC companion integrations, live weather, AI search summaries, full text/DOCX summaries, local calendar briefing, emergency dialer shortcuts, executable safe skills, and voice presets. Debug-signed." \
             --prerelease
