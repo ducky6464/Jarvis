@@ -68,7 +68,11 @@ export default {
       const body = await request.json();
       const message = String(body?.message || "").trim();
       const image = typeof body?.image === "string" ? body.image : "";
-      if ((!message && !image) || message.length > 3000) return json({ error: "Add a message or an image. Messages can be up to 3,000 characters." }, 400);
+      const documentMode = body?.document === true && !image;
+      const maxMessageLength = documentMode ? 24000 : 3000;
+      if ((!message && !image) || message.length > maxMessageLength) return json({ error: documentMode
+        ? "Document text can be up to 24,000 characters."
+        : "Add a message or an image. Messages can be up to 3,000 characters." }, 400);
       const history = Array.isArray(body?.history) ? body.history.slice(-6) : [];
       const ageGroup = body?.ageGroup === "adult" ? "adult" : "under18";
       if (image && (!/^data:image\/(jpeg|png|webp);base64,/i.test(image) || image.length > 5_500_000)) {
