@@ -11,7 +11,7 @@ android {
         minSdk = 30
         targetSdk = 35
         versionCode = 31
-        versionName = "0.11.7"
+        versionName = "0.12.0"
     }
     buildFeatures { compose = true }
     compileOptions {
