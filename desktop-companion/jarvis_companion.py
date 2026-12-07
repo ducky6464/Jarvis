@@ -33,7 +33,7 @@ def run_command(command):
             subprocess.run(["loginctl", "lock-session"], check=True, timeout=5)
             return True, "Lock request sent."
         if system == "Darwin":
-            subprocess.run(["pmset", "displaysleepnow"], check=True, timeout=5)
+            subprocess.run(["osascript", "-e", 'tell application "System Events" to keystroke "q" using {control down, command down}'], check=True, timeout=5)
             return True, "Display sleep request sent."
         return False, "Lock is not supported on this computer."
     if system == "Windows":
