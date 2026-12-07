@@ -34,9 +34,7 @@ class JarvisWakeWordService : Service() {
     private var audioManager: AudioManager? = null
     private val playbackCallback = object : AudioManager.AudioPlaybackCallback() {
         override fun onPlaybackConfigChanged(configs: MutableList<AudioPlaybackConfiguration>?) {
-            val mediaIsPlaying = configs.orEmpty().any {
-                it.playerState == AudioPlaybackConfiguration.PLAYER_STATE_STARTED
-            }
+            val mediaIsPlaying = audioManager?.isMusicActive == true
             if (mediaIsPlaying) {
                 pausedForMedia = true
                 if (listening) {
@@ -77,8 +75,7 @@ class JarvisWakeWordService : Service() {
         else SpeechRecognizer.createSpeechRecognizer(this)
         audioManager = getSystemService(AudioManager::class.java)
         audioManager?.registerAudioPlaybackCallback(playbackCallback, handler)
-        val activePlayback = audioManager?.activePlaybackConfigurations.orEmpty()
-        pausedForMedia = activePlayback.any { it.playerState == AudioPlaybackConfiguration.PLAYER_STATE_STARTED }
+        pausedForMedia = audioManager?.isMusicActive == true
         if (!pausedForMedia) listenAgain()
     }
 
