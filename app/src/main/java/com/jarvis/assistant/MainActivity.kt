@@ -21,12 +21,14 @@ import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -53,6 +55,8 @@ import kotlinx.coroutines.*
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.net.HttpURLConnection
+import java.net.URL
 
 private data class ChatMessage(val text: String, val fromUser: Boolean)
 private data class JarvisAction(val type: String, val value: String, val needsConfirmation: Boolean)
@@ -69,6 +73,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private var pendingReply: ((String) -> Unit)? = null
     private var notificationLines by mutableStateOf(emptyList<String>())
     private var pendingWakeCommand by mutableStateOf<String?>(null)
+    private var pendingStartMic by mutableStateOf(false)
     private var pendingScreenImageUri by mutableStateOf<Uri?>(null)
     private var startWakeAfterPermission = false
     // Recent turns are held in memory only and discarded when the process ends.
@@ -91,6 +96,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         pendingWakeCommand = intent?.getStringExtra(JarvisWakeWordService.EXTRA_WAKE_COMMAND)
+        pendingStartMic = intent?.getBooleanExtra(EXTRA_START_MIC, false) == true
         pendingScreenImageUri = intent?.getStringExtra(JarvisVoiceSession.EXTRA_SCREENSHOT_PATH)?.let { Uri.fromFile(java.io.File(it)) }
         tts = TextToSpeech(this, this)
         brain = JarvisBrain(applicationContext)
@@ -118,6 +124,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 onAccessibility = { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
                 wakeCommand = pendingWakeCommand,
                 onWakeCommandConsumed = { pendingWakeCommand = null },
+                startMic = pendingStartMic,
+                onStartMicConsumed = { pendingStartMic = false },
                 initialImageUri = pendingScreenImageUri,
                 onInitialImageConsumed = { pendingScreenImageUri = null },
                 onWakeStart = { startWakeListening() },
@@ -130,6 +138,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         super.onNewIntent(intent)
         setIntent(intent)
         pendingWakeCommand = intent.getStringExtra(JarvisWakeWordService.EXTRA_WAKE_COMMAND)
+        pendingStartMic = intent.getBooleanExtra(EXTRA_START_MIC, false)
         pendingScreenImageUri = intent.getStringExtra(JarvisVoiceSession.EXTRA_SCREENSHOT_PATH)?.let { Uri.fromFile(java.io.File(it)) }
     }
 
@@ -221,7 +230,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         }
         val commandText = brain.resolveLearnedPhrase(text) ?: text
         scope.launch {
-            val commandResponse = localResponse(commandText)
+            val commandResponse = localResponse(commandText, JarvisScreenContext.snapshot())
             val normalizedCommand = commandText.trim().lowercase(Locale.ROOT).trimEnd('?', '.', '!', ' ')
             val asksAboutScreen = normalizedCommand in setOf(
                 "what's on my screen", "what is on my screen", "what am i looking at",
@@ -274,6 +283,12 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 pendingAction = action
                 pendingReply = callback
                 callback(prefix + "\n\nReview the action below before it runs.")
+            } else if (action.type == "youtube_latest_video") {
+                callback(prefix + "\nChecking the channel's latest public upload…")
+                scope.launch {
+                    val result = fetchAndOpenLatestYouTubeVideo(action.value)
+                    callback(prefix + "\n" + result)
+                }
             } else {
                 callback(prefix + "\n" + executeAction(action))
             }
@@ -314,9 +329,18 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private fun conversationSnapshot(): List<Pair<String, String>> =
         synchronized(recentConversation) { recentConversation.toList() }
 
-    private fun localResponse(text: String): JarvisResponse {
+    private fun localResponse(text: String, activeScreenContext: String = ""): JarvisResponse {
         val normalized = text.lowercase(Locale.ROOT)
+        val latestVideoMatch = Regex("""^(?:please\s+)?(?:(?:search|find)(?:\s+for)?\s+)?(.+?)\s+and\s+(?:open|play)\s+(?:(?:his|her|their|the)\s+)?(?:most\s+recent|latest|newest)\s+video[?.!]*$""", RegexOption.IGNORE_CASE).matchEntire(text.trim())
+        val youtubeContext = activeScreenContext.contains("com.google.android.youtube", ignoreCase = true)
         return when {
+            latestVideoMatch != null -> {
+                val creator = latestVideoMatch.groupValues[1].trim()
+                val creatorKey = creator.lowercase(Locale.ROOT).replace(Regex("""[^a-z0-9]"""), "")
+                if (creatorKey in setOf("flamefrags", "flamefragsmc"))
+                    JarvisResponse("Finding FlameFrags' newest upload.", JarvisAction("youtube_latest_video", "UCvYPobTo42NM36X7VC4dLhA", false))
+                else JarvisResponse("Searching YouTube for " + creator + " latest videos. I can't verify the newest upload unless I can identify the exact channel.", JarvisAction("youtube_search", creator + " latest video", false))
+            }
             normalized.matches(Regex("""^(what'?s|what is|tell me)\s+(your|ur)\s+name\??$""")) ||
                 normalized in setOf("who are you", "introduce yourself", "what is your name") ->
                 JarvisResponse("I'm JARVIS, your Android assistant.", null)
@@ -413,6 +437,10 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 JarvisResponse("Hello. I'm JARVIS. Online AI chat is ready, and I can also help with supported phone commands.", null)
             normalized == "help" || normalized.contains("what can you do") ->
                 JarvisResponse("I can chat, open apps and Snapchat profile links, use optional accessibility controls to tap visible text, enter text, scroll, navigate back/home/recent apps, open notifications and quick settings, lock the phone, and show the power menu. I can also set alarms, timers and reminders, adjust volume and brightness, search, and open files. Screen control must be enabled in Android Accessibility settings; Android does not allow ordinary apps to force a full shutdown.", null)
+            youtubeContext && Regex("""^(?:please\s+)?(?:search|find)(?:\s+for)?\s+(.+)$""", RegexOption.IGNORE_CASE).matches(text.trim()) -> {
+                val query = Regex("""^(?:please\s+)?(?:search|find)(?:\s+for)?\s+(.+)$""", RegexOption.IGNORE_CASE).matchEntire(text.trim())?.groupValues?.get(1)?.trim().orEmpty()
+                JarvisResponse("Searching YouTube for $query.", JarvisAction("youtube_search", query, false))
+            }
             normalized.startsWith("search for ") -> {
                 val query = text.substringAfter("search for ").trim()
                 JarvisResponse("Searching the web for $query.", JarvisAction("web_search", query, false))
@@ -505,7 +533,10 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 }
                 "youtube_search" -> {
                     if (action.value.isBlank()) return "No YouTube search was provided."
-                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/results?search_query=" + Uri.encode(action.value))))
+                    val url = "https://www.youtube.com/results?search_query=" + Uri.encode(action.value)
+                    val appIntent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).setPackage("com.google.android.youtube")
+                    if (appIntent.resolveActivity(packageManager) != null) startActivity(appIntent)
+                    else startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
                 }
                 "open_app" -> {
                     if (action.value.isBlank()) return "Tell me which app to open."
@@ -599,6 +630,36 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         }
     }
 
+    private suspend fun fetchAndOpenLatestYouTubeVideo(channelId: String): String {
+        val videoId = withContext(Dispatchers.IO) {
+            val connection = URL("https://www.youtube.com/feeds/videos.xml?channel_id=" + Uri.encode(channelId)).openConnection() as HttpURLConnection
+            try {
+                connection.connectTimeout = 6000
+                connection.readTimeout = 6000
+                connection.setRequestProperty("User-Agent", "JARVIS Android")
+                val xml = connection.inputStream.bufferedReader().use { it.readText().take(1_000_000) }
+                Regex("""<yt:videoId>([^<]+)</yt:videoId>""").find(xml)?.groupValues?.get(1)
+            } catch (_: Exception) {
+                null
+            } finally {
+                connection.disconnect()
+            }
+        }
+        return if (!videoId.isNullOrBlank()) {
+            val url = "https://www.youtube.com/watch?v=" + Uri.encode(videoId)
+            val appIntent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).setPackage("com.google.android.youtube")
+            if (appIntent.resolveActivity(packageManager) != null) startActivity(appIntent)
+            else startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+            "Opened the newest public video from FlameFrags."
+        } else {
+            val channelUrl = "https://www.youtube.com/@FlameFragsMC/videos"
+            val appIntent = Intent(Intent.ACTION_VIEW, Uri.parse(channelUrl)).setPackage("com.google.android.youtube")
+            if (appIntent.resolveActivity(packageManager) != null) startActivity(appIntent)
+            else startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(channelUrl)))
+            "I couldn't read the uploads feed, so I opened FlameFrags' official Videos page instead."
+        }
+    }
+
     private fun runPendingAction() {
         val action = pendingAction ?: return
         pendingAction = null
@@ -609,9 +670,19 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private fun requestAssistantRole() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val manager = getSystemService(RoleManager::class.java)
-            if (manager.isRoleAvailable(RoleManager.ROLE_ASSISTANT)) {
-                startActivity(manager.createRequestRoleIntent(RoleManager.ROLE_ASSISTANT))
+            when {
+                manager.isRoleHeld(RoleManager.ROLE_ASSISTANT) ->
+                    Toast.makeText(this, "JARVIS is already your default assistant.", Toast.LENGTH_LONG).show()
+                manager.isRoleAvailable(RoleManager.ROLE_ASSISTANT) ->
+                    startActivity(manager.createRequestRoleIntent(RoleManager.ROLE_ASSISTANT))
+                else -> {
+                    Toast.makeText(this, "Android did not offer the assistant role. Opening voice input settings.", Toast.LENGTH_LONG).show()
+                    runCatching { startActivity(Intent(Settings.ACTION_VOICE_INPUT_SETTINGS)) }
+                        .onFailure { startActivity(Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS)) }
+                }
             }
+        } else {
+            startActivity(Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS))
         }
     }
 
@@ -628,6 +699,10 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         recognizer?.destroy()
         tts?.shutdown()
         super.onDestroy()
+    }
+
+    companion object {
+        const val EXTRA_START_MIC = "jarvis_start_microphone_on_open"
     }
 }
 
@@ -650,7 +725,9 @@ private fun JarvisScreen(
     initialImageUri: Uri?,
     onInitialImageConsumed: () -> Unit,
     onWakeStart: () -> Unit,
-    onWakeStop: () -> Unit
+    onWakeStop: () -> Unit,
+    startMic: Boolean,
+    onStartMicConsumed: () -> Unit
 ) {
     var input by remember { mutableStateOf("") }
     var selectedImage by remember { mutableStateOf<Uri?>(null) }
@@ -667,6 +744,31 @@ private fun JarvisScreen(
     var ageGroup by remember { mutableStateOf(agePrefs.getString("age_group", "under18") ?: "under18") }
     var ageMenuExpanded by remember { mutableStateOf(false) }
     val messages = remember { mutableStateListOf(ChatMessage("JARVIS is online. Ask me anything.", false)) }
+
+    fun submitVoicePhrase(phrase: String) {
+        if (phrase.isBlank()) return
+        messages.add(ChatMessage(phrase, true))
+        val responseIndex = messages.size
+        messages.add(ChatMessage("Thinking…", false))
+        val image = selectedImage
+        selectedImage = null
+        onSend(phrase, image) { messages[responseIndex] = ChatMessage(it, false) }
+    }
+
+    fun startVoiceInput() {
+        listening = true
+        onMic { phrase ->
+            listening = false
+            submitVoicePhrase(phrase)
+        }
+    }
+
+    LaunchedEffect(startMic) {
+        if (startMic) {
+            startVoiceInput()
+            onStartMicConsumed()
+        }
+    }
 
     LaunchedEffect(wakeCommand) {
         if (wakeCommand != null) {
@@ -712,7 +814,7 @@ private fun JarvisScreen(
                     modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp)
                 ) {
                     Row(Modifier.padding(horizontal = 13.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Image(painter = painterResource(R.drawable.ic_jarvis), contentDescription = "JARVIS reactor logo", modifier = Modifier.size(54.dp))
+                        Image(painter = painterResource(R.drawable.ic_jarvis), contentDescription = "Tap JARVIS reactor to speak", modifier = Modifier.size(58.dp).clickable { startVoiceInput() })
                         Column(Modifier.weight(1f).padding(start = 12.dp)) {
                             Text("J.A.R.V.I.S", color = Color(0xFF75E8FF), fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
                             Text("STARK INDUSTRIES  /  AI CORE", color = Color(0xFF7896AC), style = MaterialTheme.typography.labelSmall, letterSpacing = 1.sp)
@@ -780,20 +882,7 @@ private fun JarvisScreen(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     OutlinedTextField(value = input, onValueChange = { input = it }, modifier = Modifier.weight(1f),
                         placeholder = { Text("Talk to JARVIS") }, maxLines = 4)
-                    IconButton(onClick = {
-                        listening = true
-                        onMic { phrase ->
-                            listening = false
-                            if (phrase.isNotBlank()) {
-                                messages.add(ChatMessage(phrase, true))
-                                val responseIndex = messages.size
-                                messages.add(ChatMessage("Thinking…", false))
-                                val image = selectedImage
-                                selectedImage = null
-                                onSend(phrase, image) { messages[responseIndex] = ChatMessage(it, false) }
-                            }
-                        }
-                    }) { Icon(Icons.Default.Mic, contentDescription = "Speak", tint = Color(0xFF54D6FF)) }
+                    IconButton(onClick = { startVoiceInput() }) { Icon(Icons.Default.Mic, contentDescription = "Speak", tint = Color(0xFF54D6FF)) }
                     IconButton(onClick = {
                         val phrase = input.trim().ifBlank { if (selectedImage != null) "Describe this image." else "" }
                         if (phrase.isNotEmpty()) {
@@ -883,7 +972,7 @@ private fun JarvisScreen(
                         OutlinedButton(onClick = onAssistantRole, modifier = Modifier.fillMaxWidth()) { Text("Set as default assistant") }
                         OutlinedButton(onClick = onWakeStart, modifier = Modifier.fillMaxWidth()) { Text("Start Hey JARVIS listening") }
                         OutlinedButton(onClick = onWakeStop, modifier = Modifier.fillMaxWidth()) { Text("Stop Hey JARVIS listening") }
-                        Text("Hands-free listening uses the phone's speech recognition service and keeps a microphone notification visible. It can use battery and may depend on your speech provider.", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
+                        Text("Hey JARVIS uses Android speech recognition, not a dedicated low-power wake-word chip. It listens until it receives one command, then stops. Android shows its microphone privacy indicator while listening; this cannot be hidden. For repeated commands without leaving the mic active, tap the JARVIS core or microphone button.", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
                         OutlinedButton(onClick = { showWakeInfo = true; showSettings = false }, modifier = Modifier.fillMaxWidth()) { Text("Hey JARVIS information") }
 
                         Text("PRIVACY", color = Color(0xFF54D6FF), style = MaterialTheme.typography.labelLarge)
