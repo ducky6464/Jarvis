@@ -1,4 +1,4 @@
-# JARVIS Android v0.11.0
+# JARVIS Android v0.12.0
 
 JARVIS is a Kotlin + Jetpack Compose Android assistant with a lightweight chat app, a futuristic home dashboard, local phone commands, on-device memory, speech input, and optional spoken replies.
 
@@ -44,7 +44,26 @@ The free allowance is limited and may change if Cloudflare changes its pricing o
 - Confirm sensitive supported actions before they run. SMS opens the messaging composer for review; it is never sent automatically.
 - Persistent on-device memory: `remember that ...`, `what do you remember`, `what do you remember about ...`, `forget memory ...`, and `forget all memories`.
 - User-taught workflow notes and safe phrase shortcuts. These are saved notes and mappings, not autonomous skill execution.
-- Smart-home and PC control, speaker identity profiles, live weather/calendar briefings, and full file summarization still require separate integrations and are not active.
+- Home Assistant control supports light and switch on/off actions after the user saves a local server URL and long-lived token in Settings. The token is encrypted with Android Keystore.
+- PC control supports lock, volume up/down, mute/unmute, and status through the optional desktop companion in `desktop-companion/`. It accepts only an allow-list of commands and requires a shared secret.
+- Live weather works by city name through Open-Meteo. Live topic search uses Wikipedia search snippets and asks JARVIS AI to summarize them; it is not a general-purpose web crawler.
+- File summarization supports plain text, Markdown, CSV, JSON, HTML, XML, and DOCX. PDF extraction and other binary office formats are not included.
+- Emergency shortcuts open the dialer for 911 or a saved trusted contact. JARVIS never places calls automatically.
+- Voice presets (Standard, Calm, Energetic) adjust Android text-to-speech speed and pitch. Automatic speaker identification is not supported by the standard Android speech-recognition API.
+- User-taught custom skills can execute up to five safe app-opening and search steps. Sensitive actions and connected-device commands are not allowed inside automatic routines or skills.
+
+
+## Optional PC companion
+
+1. On the computer, install Python 3 if it is not already installed.
+2. Create a random secret at least 20 characters long.
+3. Run the companion from the repository:
+   - Windows PowerShell: `$env:JARVIS_TOKEN = "your-random-secret"; python desktop-companion/jarvis_companion.py`
+   - macOS/Linux: `JARVIS_TOKEN="your-random-secret" python3 desktop-companion/jarvis_companion.py`
+4. Find the computer's private Wi-Fi/LAN IP address and enter `http://COMPUTER-IP:8765` plus the same secret in JARVIS Settings.
+5. Keep the companion on a trusted private network. Do not expose port 8765 to the public internet. The app stores the shared secret encrypted with Android Keystore.
+
+The companion does not run arbitrary shell commands. It only accepts lock, volume, mute, unmute, and status requests.
 
 ## Privacy
 
