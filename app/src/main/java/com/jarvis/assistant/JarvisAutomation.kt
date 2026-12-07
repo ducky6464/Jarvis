@@ -48,7 +48,7 @@ class JarvisAutomation(context: Context) {
         if (lower in setOf("list routines", "show my routines", "what routines do you have")) {
             val routines = readRoutines()
             if (routines.length() == 0) return Result(true, "You haven't saved any routines yet.")
-            val names = (0 until routines.length()).mapNotNull { routines.optJSONObject(it)?.optString("name")?.takeIf(String::isNotBlank) }
+            val names = (0 until routines.length()).mapNotNull { routines.optJSONObject(it)?.optString("name")?.takeIf { it.isNotBlank() } }
             return Result(true, "Saved routines:\n" + names.joinToString("\n"))
         }
         if (lower.startsWith("delete routine ") || lower.startsWith("forget routine ")) {
