@@ -307,8 +307,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 pendingReply = callback
                 callback(prefix + "\n\nReview the action below before it runs.")
             } else if (action.type in setOf("web_ai_search", "weather", "home_assistant", "pc_command")) {
-                callback(prefix + "\\nWorking on that…")
-                scope.launch { callback(prefix + "\\n" + runConnectedAction(action)) }
+                callback(prefix + "\nWorking on that…")
+                scope.launch { callback(prefix + "\n" + runConnectedAction(action)) }
             } else if (action.type == "youtube_latest_video") {
                 callback(prefix + "\nChecking the channel's latest public upload…")
                 scope.launch {
@@ -390,7 +390,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 val creator = latestVideoMatch.groupValues.drop(1).firstOrNull { it.isNotBlank() }?.trim().orEmpty()
                 JarvisResponse("Finding the newest public upload from $creator.", JarvisAction("youtube_latest_video", creator, false))
             }
-            normalized.startsWith("weather in ") -> JarvisResponse("Checking the weather for ${text.substringAfter(\"weather in ").trim()}.", JarvisAction("weather", text.substringAfter("weather in ").trim(), false))
+            normalized.startsWith("weather in ") -> JarvisResponse("Checking the weather for ${text.substringAfter("weather in ").trim()}.", JarvisAction("weather", text.substringAfter("weather in ").trim(), false))
             normalized.startsWith("turn on ") || normalized.startsWith("turn off ") -> {
                 val turnOn = normalized.startsWith("turn on ")
                 val target = text.substringAfter(if (turnOn) "turn on " else "turn off ").trim()
