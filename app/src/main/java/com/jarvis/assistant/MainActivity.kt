@@ -811,6 +811,8 @@ private fun JarvisScreen(
     val agePrefs = remember { appContext.getSharedPreferences("jarvis_settings", android.content.Context.MODE_PRIVATE) }
     var ageGroup by remember { mutableStateOf(agePrefs.getString("age_group", "under18") ?: "under18") }
     var ageMenuExpanded by remember { mutableStateOf(false) }
+    var speechRate by remember { mutableFloatStateOf(agePrefs.getFloat("speech_rate", 1.0f)) }
+    var speechPitch by remember { mutableFloatStateOf(agePrefs.getFloat("speech_pitch", 1.0f)) }
     val messages = remember { mutableStateListOf(ChatMessage("JARVIS is online. Ask me anything.", false)) }
 
     fun submitVoicePhrase(phrase: String) {
@@ -997,6 +999,13 @@ private fun JarvisScreen(
                             }
                         }
                         Text("The adult setting supports mature, non-explicit discussions. It does not disable safety protections or verify anyone's age.", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
+
+                        Text("VOICE PERSONALITY", color = Color(0xFF54D6FF), style = MaterialTheme.typography.labelLarge)
+                        Text("Speech speed: " + String.format(Locale.ROOT, "%.1f", speechRate) + "x", color = Color.White)
+                        Slider(value = speechRate, onValueChange = { speechRate = it; agePrefs.edit().putFloat("speech_rate", it).apply() }, valueRange = 0.7f..1.5f)
+                        Text("Voice pitch: " + String.format(Locale.ROOT, "%.1f", speechPitch) + "x", color = Color.White)
+                        Slider(value = speechPitch, onValueChange = { speechPitch = it; agePrefs.edit().putFloat("speech_pitch", it).apply() }, valueRange = 0.7f..1.4f)
+                        Text("These controls adjust the Android text-to-speech voice installed on your phone.", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
 
                         Text("AI CONNECTIONS", color = Color(0xFF54D6FF), style = MaterialTheme.typography.labelLarge)
                         Surface(color = Color(0xFF102638), shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
