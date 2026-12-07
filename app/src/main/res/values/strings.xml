@@ -1,4 +1,4 @@
 <resources>
     <string name="app_name">JARVIS</string>
-    <string name="jarvis_accessibility_description">Allows JARVIS to carry out screen actions you explicitly request, such as tapping visible controls, entering text, scrolling, and system navigation. JARVIS does not automatically read or control screens.</string>
+    <string name="jarvis_accessibility_description">Allows JARVIS to read visible screen text and carry out screen actions you request. Screen text stays in memory and is sent to AI only when you ask about your screen.</string>
 </resources>
