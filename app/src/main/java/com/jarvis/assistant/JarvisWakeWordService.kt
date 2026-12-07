@@ -100,8 +100,7 @@ class JarvisWakeWordService : Service() {
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
                         .putExtra(EXTRA_WAKE_COMMAND, command)
                     startActivity(launch)
-                    if (command.isNotBlank()) stopSelf()
-                    else handler.postDelayed({ listenAgain() }, 1200)
+                    handler.postDelayed({ listenAgain() }, if (command.isNotBlank()) 2500 else 1200)
                 } else {
                     handler.postDelayed({ listenAgain() }, 350)
                 }
