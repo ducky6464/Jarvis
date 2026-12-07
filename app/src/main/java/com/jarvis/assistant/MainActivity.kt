@@ -437,9 +437,10 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 JarvisResponse("Hello. I'm JARVIS. Online AI chat is ready, and I can also help with supported phone commands.", null)
             normalized == "help" || normalized.contains("what can you do") ->
                 JarvisResponse("I can chat, open apps and Snapchat profile links, use optional accessibility controls to tap visible text, enter text, scroll, navigate back/home/recent apps, open notifications and quick settings, lock the phone, and show the power menu. I can also set alarms, timers and reminders, adjust volume and brightness, search, and open files. Screen control must be enabled in Android Accessibility settings; Android does not allow ordinary apps to force a full shutdown.", null)
-            youtubeContext && Regex("""^(?:please\s+)?(?:search|find)(?:\s+for)?\s+(.+)$""", RegexOption.IGNORE_CASE).matches(text.trim()) -> {
+            (youtubeContext || normalized.startsWith("search ")) && Regex("""^(?:please\s+)?(?:search|find)(?:\s+for)?\s+(.+)$""", RegexOption.IGNORE_CASE).matches(text.trim()) -> {
                 val query = Regex("""^(?:please\s+)?(?:search|find)(?:\s+for)?\s+(.+)$""", RegexOption.IGNORE_CASE).matchEntire(text.trim())?.groupValues?.get(1)?.trim().orEmpty()
-                JarvisResponse("Searching YouTube for $query.", JarvisAction("youtube_search", query, false))
+                if (query.isBlank()) JarvisResponse("Tell me what to search for.", null)
+                else JarvisResponse("Searching YouTube for $query.", JarvisAction("youtube_search", query, false))
             }
             normalized.startsWith("search for ") -> {
                 val query = text.substringAfter("search for ").trim()
@@ -819,6 +820,7 @@ private fun JarvisScreen(
                             Text("J.A.R.V.I.S", color = Color(0xFF75E8FF), fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
                             Text("STARK INDUSTRIES  /  AI CORE", color = Color(0xFF7896AC), style = MaterialTheme.typography.labelSmall, letterSpacing = 1.sp)
                             Text("SYSTEM ONLINE  •  GRANITE 4.0", color = Color(0xFF8DEFC2), style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(top = 4.dp))
+                            Text("TAP CORE TO SPEAK", color = Color(0xFF54D6FF), style = MaterialTheme.typography.labelSmall, letterSpacing = 1.sp, modifier = Modifier.padding(top = 5.dp))
                         }
                         Surface(color = Color(0xFF103849), shape = RoundedCornerShape(50.dp)) {
                             Text("LIVE", color = Color(0xFF79E8FF), style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp))
