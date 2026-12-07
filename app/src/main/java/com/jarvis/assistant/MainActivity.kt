@@ -361,12 +361,12 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             normalized in setOf("read clipboard", "read my clipboard", "what did i copy", "read what i copied") ->
                 JarvisResponse("I will read the text currently on your clipboard.", JarvisAction("read_clipboard", "", false))
             normalized in setOf("read my notifications", "read notifications", "what notifications do i have", "read my latest notifications") ->
-                JarvisResponse("Here are your latest notifications JARVIS has received:\\n" + JarvisNotificationStore.latest(8).joinToString("\\n").ifBlank { "No notifications are available. Enable Notification access in Settings." }, null)
+                JarvisResponse("Here are your latest notifications JARVIS has received:\n" + JarvisNotificationStore.latest(8).joinToString("\n").ifBlank { "No notifications are available. Enable Notification access in Settings." }, null)
             normalized in setOf("daily briefing", "give me my daily briefing", "morning briefing", "good morning briefing") -> {
                 val date = SimpleDateFormat("EEEE, MMMM d", Locale.getDefault()).format(Date())
                 val time = SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date())
-                val notices = JarvisNotificationStore.latest(5).joinToString("\\n").ifBlank { "No recent notifications." }
-                JarvisResponse("Daily briefing for $date. Current time: $time.\\nRecent notifications:\\n$notices\\nWeather and calendar accounts are not connected yet.", null)
+                val notices = JarvisNotificationStore.latest(5).joinToString("\n").ifBlank { "No recent notifications." }
+                JarvisResponse("Daily briefing for $date. Current time: $time.\nRecent notifications:\n$notices\nWeather and calendar accounts are not connected yet.", null)
             }
             (normalized.startsWith("navigate to ") || normalized.startsWith("directions to ") || normalized.startsWith("take me to ")) -> {
                 val destination = text.substringAfter(" to ", "").trim()
