@@ -240,12 +240,6 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             else scope.launch { callback("Running your saved skill.\n" + executeSafeSteps(skillSteps)) }
             return
         }
-        val skillSteps = brain.resolveSkill(text)
-        if (skillSteps != null) {
-            if (skillSteps.isEmpty()) callback("I couldn't find that skill, or it no longer passes the safe-command checks.")
-            else scope.launch { callback("Running your saved skill.\n" + executeSafeSteps(skillSteps)) }
-            return
-        }
         val automationResult = automation.process(text)
         if (automationResult.handled) {
             if (automationResult.steps.isEmpty()) callback(automationResult.reply)
