@@ -190,7 +190,7 @@ class JarvisConnections(private val context: Context) {
         val uri = Uri.parse(value.trim().trimEnd('/'))
         val host = uri.host?.lowercase(Locale.ROOT).orEmpty()
         val scheme = uri.scheme?.lowercase(Locale.ROOT)
-        require(scheme in setOf("http", "https") && host.isNotBlank() && uri.encodedAuthority?.contains("@") != true)
+        require((scheme == "http" || scheme == "https") && host.isNotBlank() && uri.encodedAuthority?.contains("@") != true)
         if (scheme == "http") {
             val privateIpv4 = host.startsWith("10.") || host.startsWith("192.168.") ||
                 host == "127.0.0.1" || host.startsWith("127.") ||
