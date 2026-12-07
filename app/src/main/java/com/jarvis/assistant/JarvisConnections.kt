@@ -182,15 +182,17 @@ class JarvisConnections(private val context: Context) {
         return Base64.encodeToString(cipher.iv + encrypted, Base64.NO_WRAP)
     }
 
-    private fun decrypt(value: String?): String? = try {
+    private fun decrypt(value: String?): String? {
         if (value.isNullOrBlank()) return null
-        val bytes = Base64.decode(value, Base64.NO_WRAP)
-        val iv = bytes.copyOfRange(0, 12)
-        val data = bytes.copyOfRange(12, bytes.size)
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, iv))
-        String(cipher.doFinal(data), Charsets.UTF_8)
-    } catch (_: Exception) { null }
+        return try {
+            val bytes = Base64.decode(value, Base64.NO_WRAP)
+            val iv = bytes.copyOfRange(0, 12)
+            val data = bytes.copyOfRange(12, bytes.size)
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, iv))
+            String(cipher.doFinal(data), Charsets.UTF_8)
+        } catch (_: Exception) { null }
+    }
 }
 
 object JarvisPhoneFinder {
