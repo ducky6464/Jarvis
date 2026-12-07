@@ -419,7 +419,9 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 val turnOn = normalized.startsWith("turn on ")
                 val target = text.substringAfter(if (turnOn) "turn on " else "turn off ").trim()
                 val entity = if (target.contains(".")) target else "light." + target.lowercase(Locale.ROOT).replace(Regex("""[^a-z0-9_]+"""), "_").trim('_')
-                JarvisResponse("Sending the ${if (turnOn) "turn on" else "turn off"} request to Home Assistant for $entity.", JarvisAction("home_assistant", "${if (turnOn) "light/turn_on" else "light/turn_off"}|$entity", false))
+                val domain = entity.substringBefore(".")
+                val service = if (turnOn) "$domain/turn_on" else "$domain/turn_off"
+                JarvisResponse("Sending the ${if (turnOn) "turn on" else "turn off"} request to Home Assistant for $entity.", JarvisAction("home_assistant", "$service|$entity", false))
             }
             normalized in setOf("lock my pc", "lock my computer") -> JarvisResponse("Sending a lock request to your connected PC.", JarvisAction("pc_command", "lock", false))
             normalized in setOf("mute my pc", "mute my computer") -> JarvisResponse("Sending a mute request to your connected PC.", JarvisAction("pc_command", "mute", false))
