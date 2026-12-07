@@ -9,6 +9,10 @@ import android.provider.Settings.System as SystemSettings
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.util.Base64
+import java.io.ByteArrayOutputStream
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
@@ -77,7 +81,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             JarvisScreen(
                 notifications = notificationLines,
                 pendingAction = pendingAction,
-                onSend = { text, callback -> handleMessage(text, callback) },
+                onSend = { text, imageUri, callback -> handleMessage(text, imageUri, callback) },
                 onSpeak = { text -> speak(text) },
                 onMic = { callback ->
                     speechCallback = callback
@@ -143,7 +147,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     // Offline-first chat. When the local model is installed, prompts stay on this device.
     private lateinit var brain: JarvisBrain
 
-    private fun handleMessage(text: String, callback: (String) -> Unit) {
+    private fun handleMessage(text: String, imageUri: Uri?, callback: (String) -> Unit) {
         if (text.trim().lowercase(Locale.ROOT) in setOf("clear conversation context", "forget this conversation context", "clear chat context")) {
             synchronized(recentConversation) { recentConversation.clear() }
             
@@ -159,6 +163,11 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         }
         val commandText = brain.resolveLearnedPhrase(text) ?: text
         scope.launch {
+            val imageData = imageUri?.let { runCatching { encodeImage(it) }.getOrNull() }
+            if (imageUri != null && imageData == null) {
+                callback("I couldn't read that image. Try choosing another picture.")
+                return@launch
+            }
             val commandResponse = localResponse(commandText)
             val normalizedCommand = commandText.trim().lowercase(Locale.ROOT)
             val deterministicCommand = commandResponse.action != null ||
@@ -168,11 +177,11 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 normalizedCommand.contains("today's date") ||
                 Regex("""^(?:please\s+)?(?:say|repeat(?:\s+after\s+me)?)\s+.+$""", RegexOption.IGNORE_CASE).matches(commandText.trim())
 
-            val response = if (deterministicCommand) {
+            val response = if (deterministicCommand && imageData == null) {
                 commandResponse
             } else {
                 val ageGroup = getSharedPreferences("jarvis_settings", MODE_PRIVATE).getString("age_group", "under18") ?: "under18"
-                val generated = runCatching { CloudAiClient.reply(commandText, conversationSnapshot(), ageGroup) }
+                val generated = runCatching { CloudAiClient.reply(commandText, conversationSnapshot(), ageGroup, imageData) }
                 if (generated.isSuccess) JarvisResponse(generated.getOrThrow(), null)
                 else JarvisResponse("I couldn't reach JARVIS AI: ${generated.exceptionOrNull()?.message ?: "unknown error"}", null)
             }
@@ -189,6 +198,20 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 callback(prefix + "\n" + executeAction(action))
             }
         }
+    }
+
+
+    private suspend fun encodeImage(uri: Uri): String = withContext(Dispatchers.IO) {
+        val source = contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
+            ?: throw IllegalArgumentException("Image could not be opened.")
+        val maxSide = 1280
+        val scale = minOf(1f, maxSide.toFloat() / maxOf(source.width, source.height))
+        val bitmap = if (scale < 1f) Bitmap.createScaledBitmap(source, (source.width * scale).toInt().coerceAtLeast(1), (source.height * scale).toInt().coerceAtLeast(1), true) else source
+        val bytes = ByteArrayOutputStream()
+        bitmap.compress(Bitmap.CompressFormat.JPEG, 78, bytes)
+        if (bitmap !== source) bitmap.recycle()
+        source.recycle()
+        "data:image/jpeg;base64," + Base64.encodeToString(bytes.toByteArray(), Base64.NO_WRAP)
     }
 
     private fun addConversationTurn(user: String, assistant: String) {
@@ -517,7 +540,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
 private fun JarvisScreen(
     notifications: List<String>,
     pendingAction: JarvisAction?,
-    onSend: (String, (String) -> Unit) -> Unit,
+    onSend: (String, Uri?, (String) -> Unit) -> Unit,
     onSpeak: (String) -> Unit,
     onMic: ((String) -> Unit) -> Unit,
     onConfirm: () -> Unit,
@@ -528,6 +551,8 @@ private fun JarvisScreen(
     onAccessibility: () -> Unit
 ) {
     var input by remember { mutableStateOf("") }
+    var selectedImage by remember { mutableStateOf<Uri?>(null) }
+    val imagePicker = androidx.activity.compose.rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { selectedImage = it }
     var listening by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     var showWakeInfo by remember { mutableStateOf(false) }
@@ -598,6 +623,13 @@ private fun JarvisScreen(
                     }
                 }
 
+                selectedImage?.let {
+                    Text("Image attached. It will be sent with your next message.", color = Color(0xFF8DEFC2), modifier = Modifier.padding(bottom = 6.dp))
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Start) {
+                    TextButton(onClick = { imagePicker.launch("image/*") }) { Text("Attach image") }
+                    if (selectedImage != null) TextButton(onClick = { selectedImage = null }) { Text("Remove") }
+                }
                 if (listening) Text("Listening…", color = Color(0xFF54D6FF))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     OutlinedTextField(value = input, onValueChange = { input = it }, modifier = Modifier.weight(1f),
@@ -610,7 +642,9 @@ private fun JarvisScreen(
                                 messages.add(ChatMessage(phrase, true))
                                 val responseIndex = messages.size
                                 messages.add(ChatMessage("Thinking…", false))
-                                onSend(phrase) { messages[responseIndex] = ChatMessage(it, false) }
+                                val image = selectedImage
+                                selectedImage = null
+                                onSend(phrase, image) { messages[responseIndex] = ChatMessage(it, false) }
                             }
                         }
                     }) { Icon(Icons.Default.Mic, contentDescription = "Speak", tint = Color(0xFF54D6FF)) }
@@ -621,7 +655,9 @@ private fun JarvisScreen(
                             input = ""
                             val responseIndex = messages.size
                             messages.add(ChatMessage("Thinking…", false))
-                            onSend(phrase) { messages[responseIndex] = ChatMessage(it, false) }
+                            val image = selectedImage
+                            selectedImage = null
+                            onSend(phrase, image) { messages[responseIndex] = ChatMessage(it, false) }
                         }
                     }) { Icon(Icons.Default.Send, contentDescription = "Send", tint = Color(0xFF54D6FF)) }
                 }
