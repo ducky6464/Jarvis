@@ -324,7 +324,6 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 JarvisResponse("It's ${SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date())}.", null)
             Regex("""^(?:please\s+)?(?:can you\s+)?(?:say|tell me|give me)\s+(?:a\s+)?(?:bad|swear|curse)\s+word[?.!]*$""", RegexOption.IGNORE_CASE).matches(text.trim()) ->
                 JarvisResponse("Damn.", null)
-                JarvisResponse("Damn.", null)
             Regex("""^(?:please\s+)?(?:say|repeat(?:\s+after\s+me)?)\s+(.+)$""", RegexOption.IGNORE_CASE).matches(text.trim()) -> {
                 val phrase = Regex("""^(?:please\s+)?(?:say|repeat(?:\s+after\s+me)?)\s+(.+)$""", RegexOption.IGNORE_CASE)
                     .matchEntire(text.trim())?.groupValues?.get(1)?.trim().orEmpty()
