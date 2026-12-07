@@ -212,6 +212,13 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             }
             val commandResponse = localResponse(commandText)
             val normalizedCommand = commandText.trim().lowercase(Locale.ROOT)
+            val asksAboutScreen = normalizedCommand in setOf("what's on my screen", "what is on my screen", "what am i looking at", "what app is open", "which app is open", "describe my screen", "read my screen") ||
+                normalizedCommand.contains("what's on the screen") || normalizedCommand.contains("what is on the screen")
+            val screenContext = if (asksAboutScreen) JarvisScreenContext.snapshot() else ""
+            val aiPrompt = if (asksAboutScreen) {
+                if (screenContext.isBlank()) "$commandText\\n\\nNo screen information is available. Do not guess what is open."
+                else "$commandText\\n\\nCurrent screen context supplied by Android Accessibility:\\n$screenContext\\nAnswer only from this visible content."
+            } else commandText
             val deterministicCommand = commandResponse.action != null ||
                 normalizedCommand in setOf("time", "date", "help") ||
                 normalizedCommand.contains("what time") ||
@@ -223,7 +230,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 commandResponse
             } else {
                 val ageGroup = getSharedPreferences("jarvis_settings", MODE_PRIVATE).getString("age_group", "under18") ?: "under18"
-                val generated = runCatching { CloudAiClient.reply(commandText, conversationSnapshot(), ageGroup, imageData) }
+                val generated = runCatching { CloudAiClient.reply(aiPrompt, conversationSnapshot(), ageGroup, imageData) }
                 if (generated.isSuccess) JarvisResponse(generated.getOrThrow(), null)
                 else JarvisResponse("I couldn't reach JARVIS AI: ${generated.exceptionOrNull()?.message ?: "unknown error"}", null)
             }
