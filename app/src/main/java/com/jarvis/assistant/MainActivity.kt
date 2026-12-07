@@ -441,7 +441,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 if (number.isNullOrBlank()) JarvisResponse("No emergency contact is saved. Add a trusted contact number in JARVIS settings first.", null)
                 else JarvisResponse("Opening the dialer for your saved contact. You must press Call yourself.", JarvisAction("emergency_contact", number, false))
             }
-            normalized.startsWith("search for ") -> {
+            normalized.startsWith("search for ") && !normalized.endsWith(" in snapchat stories") -> {
                 val query = text.substringAfter("search for ").trim()
                 JarvisResponse("Searching for $query and preparing a summary.", JarvisAction("web_ai_search", query, false))
             }
