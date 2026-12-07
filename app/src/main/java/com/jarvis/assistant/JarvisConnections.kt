@@ -58,19 +58,23 @@ class JarvisConnections(private val context: Context) {
         val token = decrypt(prefs.getString("ha_token", null)) ?: return@withContext "Home Assistant token is missing. Reconnect it in JARVIS settings."
         if (service !in setOf("light/turn_on", "light/turn_off", "switch/turn_on", "switch/turn_off", "scene/turn_on")) return@withContext "That Home Assistant action is not allowed."
         if (!entityId.matches(Regex("""[a-z_]+\.[a-zA-Z0-9_]+"""))) return@withContext "Use a Home Assistant entity ID such as light.kitchen."
-        val body = JSONObject().put("entity_id", entityId).toString()
-        val result = request("$base/api/services/$service", "POST", body, mapOf("Authorization" to "Bearer $token"))
-        if (result.first in 200..299) "Home Assistant accepted the $service request for $entityId."
-        else "Home Assistant returned HTTP ${result.first}. Check its URL, token, and entity ID."
+        try {
+            val body = JSONObject().put("entity_id", entityId).toString()
+            val result = request("$base/api/services/$service", "POST", body, mapOf("Authorization" to "Bearer $token"))
+            if (result.first in 200..299) "Home Assistant accepted the $service request for $entityId."
+            else "Home Assistant returned HTTP ${result.first}. Check its URL, token, and entity ID."
+        } catch (_: Exception) { "Couldn't reach Home Assistant. Check that its server is online and reachable on this network." }
     }
 
     suspend fun pcCommand(command: String): String = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
         val base = prefs.getString("pc_url", null) ?: return@withContext "PC companion is not connected. Set its local network address and shared token in JARVIS settings."
         val token = decrypt(prefs.getString("pc_token", null)) ?: return@withContext "PC companion token is missing."
         if (command !in setOf("lock", "volume_up", "volume_down", "mute", "unmute", "show_status")) return@withContext "That PC command is not on the safe command list."
-        val result = request("$base/jarvis/command", "POST", JSONObject().put("command", command).toString(), mapOf("X-Jarvis-Token" to token))
-        if (result.first in 200..299) JSONObject(result.second).optString("message").ifBlank { "PC companion completed the request." }
-        else "PC companion returned HTTP ${result.first}. Check that it is running on the same network."
+        try {
+            val result = request("$base/jarvis/command", "POST", JSONObject().put("command", command).toString(), mapOf("X-Jarvis-Token" to token))
+            if (result.first in 200..299) JSONObject(result.second).optString("message").ifBlank { "PC companion completed the request." }
+            else "PC companion returned HTTP ${result.first}. Check that it is running on the same network."
+        } catch (_: Exception) { "Couldn't reach the PC companion. Check its address, firewall, and that it is running." }
     }
 
     suspend fun weather(city: String): String = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
