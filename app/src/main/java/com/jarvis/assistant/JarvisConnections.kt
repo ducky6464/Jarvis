@@ -137,9 +137,9 @@ class JarvisConnections(private val context: Context) {
         } else emptyList()
         val calendarText = if (ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CALENDAR) != PackageManager.PERMISSION_GRANTED)
             "Calendar access is off. Enable it in JARVIS settings to include your next 24 hours."
-        else events.takeIf { it.isNotEmpty() }?.joinToString("\\n") ?: "No upcoming calendar events in the next 24 hours."
-        val noticeText = notifications.take(5).joinToString("\\n").ifBlank { "No recent notifications." }
-        "Daily briefing for $date. Current time: $time.\\nCalendar:\\n$calendarText\\nRecent notifications:\\n$noticeText"
+        else events.takeIf { it.isNotEmpty() }?.joinToString("\n") ?: "No upcoming calendar events in the next 24 hours."
+        val noticeText = notifications.take(5).joinToString("\n").ifBlank { "No recent notifications." }
+        "Daily briefing for $date. Current time: $time.\nCalendar:\n$calendarText\nRecent notifications:\n$noticeText"
     }
 
     suspend fun searchAndSummarize(query: String, ai: suspend (String) -> String): String {
