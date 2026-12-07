@@ -100,6 +100,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         pendingScreenImageUri = intent?.getStringExtra(JarvisVoiceSession.EXTRA_SCREENSHOT_PATH)?.let { Uri.fromFile(java.io.File(it)) }
         tts = TextToSpeech(this, this)
         brain = JarvisBrain(applicationContext)
+        automation = JarvisAutomation(applicationContext)
         if (SpeechRecognizer.isRecognitionAvailable(this)) recognizer = SpeechRecognizer.createSpeechRecognizer(this)
         refreshNotifications()
         setContent {
@@ -213,6 +214,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
 
     // Offline-first chat. When the local model is installed, prompts stay on this device.
     private lateinit var brain: JarvisBrain
+    private lateinit var automation: JarvisAutomation
 
     private fun handleMessage(text: String, imageUri: Uri?, callback: (String) -> Unit) {
         if (text.trim().lowercase(Locale.ROOT) in setOf("clear conversation context", "forget this conversation context", "clear chat context")) {
@@ -220,6 +222,24 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             
             val reply = "Cleared JARVIS's short-term conversation context. Saved facts and skill notes were not changed."
             callback(reply)
+            return
+        }
+        val automationResult = automation.process(text)
+        if (automationResult.handled) {
+            if (automationResult.steps.isEmpty()) callback(automationResult.reply)
+            else scope.launch {
+                val results = mutableListOf<String>()
+                for (step in automationResult.steps) {
+                    val stepResult = localResponse(step, JarvisScreenContext.snapshot())
+                    val action = stepResult.action
+                    if (action == null) results.add(stepResult.reply)
+                    else if (action.needsConfirmation || action.type in setOf("screen_control", "set_alarm", "set_timer", "set_reminder", "set_brightness", "send_sms", "power_menu")) {
+                        results.add("Stopped before a sensitive action: $step")
+                        break
+                    } else results.add(executeAction(action))
+                }
+                callback(automationResult.reply + "\n" + results.mapIndexed { i, value -> "${i + 1}. $value" }.joinToString("\n"))
+            }
             return
         }
         val memoryResult = brain.process(text)
@@ -337,6 +357,20 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             latestVideoMatch != null -> {
                 val creator = latestVideoMatch.groupValues.drop(1).firstOrNull { it.isNotBlank() }?.trim().orEmpty()
                 JarvisResponse("Finding the newest public upload from $creator.", JarvisAction("youtube_latest_video", creator, false))
+            }
+            normalized in setOf("read clipboard", "read my clipboard", "what did i copy", "read what i copied") ->
+                JarvisResponse("I will read the text currently on your clipboard.", JarvisAction("read_clipboard", "", false))
+            normalized in setOf("read my notifications", "read notifications", "what notifications do i have", "read my latest notifications") ->
+                JarvisResponse("Here are your latest notifications JARVIS has received:\\n" + JarvisNotificationStore.latest(8).joinToString("\\n").ifBlank { "No notifications are available. Enable Notification access in Settings." }, null)
+            normalized in setOf("daily briefing", "give me my daily briefing", "morning briefing", "good morning briefing") -> {
+                val date = SimpleDateFormat("EEEE, MMMM d", Locale.getDefault()).format(Date())
+                val time = SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date())
+                val notices = JarvisNotificationStore.latest(5).joinToString("\\n").ifBlank { "No recent notifications." }
+                JarvisResponse("Daily briefing for $date. Current time: $time.\\nRecent notifications:\\n$notices\\nWeather and calendar accounts are not connected yet.", null)
+            }
+            (normalized.startsWith("navigate to ") || normalized.startsWith("directions to ") || normalized.startsWith("take me to ")) -> {
+                val destination = text.substringAfter(" to ", "").trim()
+                JarvisResponse("Opening map directions for $destination.", JarvisAction("maps_search", destination, false))
             }
             normalized.matches(Regex("""^(what'?s|what is|tell me)\s+(your|ur)\s+name\??$""")) ||
                 normalized in setOf("who are you", "introduce yourself", "what is your name") ->
@@ -505,6 +539,11 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         return try {
             when (action.type) {
                 "open_settings" -> startActivity(Intent(Settings.ACTION_SETTINGS))
+                "read_clipboard" -> return automation.readClipboardOnRequest()
+                "maps_search" -> {
+                    val uri = Uri.parse("https://www.google.com/maps/search/?api=1&query=" + Uri.encode(action.value))
+                    startActivity(Intent(Intent.ACTION_VIEW, uri))
+                }
                 "open_accessibility_settings" -> startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
                 "snapchat_story_search" -> {
                     if (!JarvisAccessibilityService.isEnabled()) {
@@ -713,6 +752,9 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     }
 
     private fun speak(text: String) {
+        val voicePrefs = getSharedPreferences("jarvis_settings", MODE_PRIVATE)
+        tts?.setSpeechRate(voicePrefs.getFloat("speech_rate", 1.0f))
+        tts?.setPitch(voicePrefs.getFloat("speech_pitch", 1.0f))
         if (!ttsReady) {
             pendingSpeech = text
             return
@@ -991,6 +1033,9 @@ private fun JarvisScreen(
                             }
                         }
 
+                        Text("AUTOMATION COMMANDS", color = Color(0xFF54D6FF), style = MaterialTheme.typography.labelLarge)
+                        Text("Create routine morning: open YouTube; search YouTube for news. Run routine morning. List routines. You can also say: open YouTube then search YouTube for music. Routines only allow safe app-opening and search steps.", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
+                        Text("Clipboard reading happens only when you explicitly ask JARVIS to read your clipboard. Daily briefing currently includes time, date, and received notifications. Weather and calendar require integrations.", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
                         Text("ANDROID ASSISTANT", color = Color(0xFF54D6FF), style = MaterialTheme.typography.labelLarge)
                         OutlinedButton(onClick = onNotifications, modifier = Modifier.fillMaxWidth()) { Text("Notification access") }
                         OutlinedButton(onClick = onRequestNotifications, modifier = Modifier.fillMaxWidth()) { Text("Allow reminders") }
