@@ -80,6 +80,9 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private val recentConversation = mutableListOf<Pair<String, String>>()
 
     private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    private val calendarPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        Toast.makeText(this, if (granted) "Calendar access enabled" else "Calendar access was not enabled", Toast.LENGTH_SHORT).show()
+    }
     private val microphonePermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) {
             if (startWakeAfterPermission) {
@@ -120,6 +123,10 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 onConfirm = { runPendingAction() },
                 onCancel = { pendingAction = null; pendingReply = null },
                 onNotifications = { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) },
+                onCalendarAccess = {
+                    if (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_CALENDAR) == PackageManager.PERMISSION_GRANTED) Toast.makeText(this, "Calendar access is already enabled", Toast.LENGTH_SHORT).show()
+                    else calendarPermission.launch(Manifest.permission.READ_CALENDAR)
+                },
                 onRequestNotifications = {
                     if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
                 },
@@ -308,7 +315,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 pendingAction = action
                 pendingReply = callback
                 callback(prefix + "\n\nReview the action below before it runs.")
-            } else if (action.type in setOf("web_ai_search", "weather", "home_assistant", "pc_command")) {
+            } else if (action.type in setOf("web_ai_search", "weather", "home_assistant", "pc_command", "daily_briefing")) {
                 callback(prefix + "\nWorking on that…")
                 scope.launch { callback(prefix + "\n" + runConnectedAction(action)) }
             } else if (action.type == "youtube_latest_video") {
@@ -365,6 +372,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             if (parts.size != 2) "Use an entity ID such as light.kitchen." else connections.homeAssistant(parts[0], parts[1])
         }
         "pc_command" -> connections.pcCommand(action.value)
+        "daily_briefing" -> connections.dailyBriefing(JarvisNotificationStore.latest(5))
         else -> "That connected action is not supported."
     }
 
@@ -441,12 +449,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 JarvisResponse("I will read the text currently on your clipboard.", JarvisAction("read_clipboard", "", false))
             normalized in setOf("read my notifications", "read notifications", "what notifications do i have", "read my latest notifications") ->
                 JarvisResponse("Here are your latest notifications JARVIS has received:\n" + JarvisNotificationStore.latest(8).joinToString("\n").ifBlank { "No notifications are available. Enable Notification access in Settings." }, null)
-            normalized in setOf("daily briefing", "give me my daily briefing", "morning briefing", "good morning briefing") -> {
-                val date = SimpleDateFormat("EEEE, MMMM d", Locale.getDefault()).format(Date())
-                val time = SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date())
-                val notices = JarvisNotificationStore.latest(5).joinToString("\n").ifBlank { "No recent notifications." }
-                JarvisResponse("Daily briefing for $date. Current time: $time.\nRecent notifications:\n$notices\nWeather and calendar accounts are not connected yet.", null)
-            }
+            normalized in setOf("daily briefing", "give me my daily briefing", "morning briefing", "good morning briefing") ->
+                JarvisResponse("Preparing your calendar and notification briefing.", JarvisAction("daily_briefing", "", false))
             (normalized.startsWith("navigate to ") || normalized.startsWith("directions to ") || normalized.startsWith("take me to ")) -> {
                 val destination = text.substringAfter(" to ", "").trim()
                 JarvisResponse("Opening map directions for $destination.", JarvisAction("maps_search", destination, false))
@@ -864,6 +868,7 @@ private fun JarvisScreen(
     onConfirm: () -> Unit,
     onCancel: () -> Unit,
     onNotifications: () -> Unit,
+    onCalendarAccess: () -> Unit,
     onRequestNotifications: () -> Unit,
     onAssistantRole: () -> Unit,
     onAccessibility: () -> Unit,
@@ -1170,6 +1175,7 @@ private fun JarvisScreen(
                         Text("JARVIS has manual voice presets through speech speed and pitch. Automatic speaker identification is not supported by Android's standard speech recognition service, so it will not guess who is speaking.", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
                         Text("ANDROID ASSISTANT", color = Color(0xFF54D6FF), style = MaterialTheme.typography.labelLarge)
                         OutlinedButton(onClick = onNotifications, modifier = Modifier.fillMaxWidth()) { Text("Notification access") }
+                        OutlinedButton(onClick = onCalendarAccess, modifier = Modifier.fillMaxWidth()) { Text("Allow calendar access") }
                         OutlinedButton(onClick = onRequestNotifications, modifier = Modifier.fillMaxWidth()) { Text("Allow reminders") }
                         OutlinedButton(onClick = onAccessibility, modifier = Modifier.fillMaxWidth()) { Text("Enable screen control (Accessibility)") }
                         Text("When enabled, JARVIS reads visible text and keeps a recent screenshot of the app you were using in memory. Ask “what am I looking at?” to send that screenshot and screen text to vision AI. Password and editable fields are excluded from text reading. Some secure apps block screenshots.", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
