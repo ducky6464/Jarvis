@@ -33,6 +33,12 @@ jobs:
       - name: Install Android build packages
         run: |
           sdkmanager --install "platforms;android-35" "build-tools;35.0.0"
+      # Keep the debug signing key stable between CI runs so APK updates install over the previous version.
+      - name: Restore stable Android debug signing key
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: jarvis-android-debug-keystore-v1
       - name: Install Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
