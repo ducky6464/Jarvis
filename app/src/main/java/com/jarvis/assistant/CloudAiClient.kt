@@ -13,7 +13,7 @@ import java.net.URL
 internal object CloudAiClient {
     private const val ENDPOINT = "https://jarvis-assistant-api.duckbahaduri.workers.dev/command"
 
-    suspend fun reply(message: String, history: List<Pair<String, String>>, ageGroup: String): String =
+    suspend fun reply(message: String, history: List<Pair<String, String>>, ageGroup: String, imageData: String? = null): String =
         withContext(Dispatchers.IO) {
             val connection = (URL(ENDPOINT).openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
@@ -30,6 +30,7 @@ internal object CloudAiClient {
                     turns.put(JSONObject().put("user", user.take(900)).put("assistant", assistant.take(1200)))
                 }
                 val payload = JSONObject().put("message", message.take(3000)).put("history", turns).put("ageGroup", if (ageGroup == "adult") "adult" else "under18")
+                if (!imageData.isNullOrBlank()) payload.put("image", imageData)
                 OutputStreamWriter(connection.outputStream, Charsets.UTF_8).use { it.write(payload.toString()) }
 
                 val status = connection.responseCode
