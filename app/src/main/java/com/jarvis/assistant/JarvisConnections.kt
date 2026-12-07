@@ -41,7 +41,7 @@ class JarvisConnections(private val context: Context) {
 
     fun saveEmergencyNumber(number: String) {
         val clean = number.trim()
-        require(clean.matches(Regex("""\\+?[0-9*#]{3,20}""")))
+        require(clean.matches(Regex("""\+?[0-9*#]{3,20}""")))
         prefs.edit().putString("emergency_number", clean).apply()
     }
 
