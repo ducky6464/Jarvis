@@ -39,6 +39,14 @@ class JarvisConnections(private val context: Context) {
         prefs.edit().putString("pc_url", clean).putString("pc_token", encrypt(token)).apply()
     }
 
+    fun saveEmergencyNumber(number: String) {
+        val clean = number.trim()
+        require(clean.matches(Regex("""\\+?[0-9*#]{3,20}""")))
+        prefs.edit().putString("emergency_number", clean).apply()
+    }
+
+    fun emergencyNumber(): String? = prefs.getString("emergency_number", null)
+
     fun connectionStatus(): String {
         val home = if (!prefs.getString("ha_url", null).isNullOrBlank()) "Home Assistant: configured" else "Home Assistant: not configured"
         val pc = if (!prefs.getString("pc_url", null).isNullOrBlank()) "PC companion: configured" else "PC companion: not configured"
