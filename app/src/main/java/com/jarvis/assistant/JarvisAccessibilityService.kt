@@ -7,7 +7,7 @@ import android.os.Looper
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 
-/** Optional bridge for explicit user-requested screen actions only. */
+/** Optional bridge for user-requested actions and temporary screen context. */
 class JarvisAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() { super.onServiceConnected(); instance = this }
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -21,7 +21,7 @@ class JarvisAccessibilityService : AccessibilityService() {
 
     private fun collectVisibleText(node: AccessibilityNodeInfo, output: MutableList<String>, depth: Int) {
         if (depth > 20 || output.size >= 100) return
-        if (node.isVisibleToUser) {
+        if (node.isVisibleToUser && !node.isPassword && !node.isEditable) {
             node.text?.toString()?.trim()?.takeIf { it.isNotBlank() }?.let(output::add)
             node.contentDescription?.toString()?.trim()?.takeIf { it.isNotBlank() }?.let(output::add)
         }
@@ -34,7 +34,7 @@ class JarvisAccessibilityService : AccessibilityService() {
         }
     }
     override fun onInterrupt() = Unit
-    override fun onDestroy() { if (instance === this) instance = null; super.onDestroy() }
+    override fun onDestroy() { if (instance === this) { instance = null; JarvisScreenContext.clear() }; super.onDestroy() }
 
     fun runCommand(command: String, value: String = ""): String = when (command) {
         "back" -> global(GLOBAL_ACTION_BACK, "Went back.")
@@ -154,4 +154,6 @@ object JarvisScreenContext {
     }
 
     fun snapshot(): String = latest
+
+    fun clear() { latest = "" }
 }
