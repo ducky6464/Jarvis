@@ -5,6 +5,7 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
+import android.app.PendingIntent
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
@@ -30,10 +31,16 @@ class JarvisWakeWordService : Service() {
     override fun onCreate() {
         super.onCreate()
         createNotificationChannel()
+        val stopIntent = PendingIntent.getService(
+            this, 7402,
+            Intent(this, JarvisWakeWordService::class.java).setAction(ACTION_STOP),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
         val notification = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_jarvis)
             .setContentTitle("JARVIS is listening")
-            .setContentText("Say “Hey JARVIS” followed by a command. Tap Stop to turn listening off.")
+            .setContentText("Say “Hey JARVIS” followed by a command.")
+            .addAction(R.drawable.ic_jarvis, "Stop", stopIntent)
             .setOngoing(true)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .build()
@@ -72,10 +79,10 @@ class JarvisWakeWordService : Service() {
             override fun onEndOfSpeech() {}
             override fun onError(error: Int) {
                 listening = false
-                if (error != SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS && error != SpeechRecognizer.ERROR_CLIENT) {
-                    handler.postDelayed({ listenAgain() }, 900)
-                } else if (error == SpeechRecognizer.ERROR_CLIENT) {
-                    handler.postDelayed({ listenAgain() }, 1500)
+                if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
+                    stopSelf()
+                } else {
+                    handler.postDelayed({ listenAgain() }, if (error == SpeechRecognizer.ERROR_CLIENT) 1500 else 900)
                 }
             }
             override fun onResults(results: android.os.Bundle?) {
