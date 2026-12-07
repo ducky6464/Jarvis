@@ -10,7 +10,29 @@ import android.view.accessibility.AccessibilityNodeInfo
 /** Optional bridge for explicit user-requested screen actions only. */
 class JarvisAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() { super.onServiceConnected(); instance = this }
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        val root = rootInActiveWindow ?: return
+        val packageName = event?.packageName?.toString() ?: root.packageName?.toString().orEmpty()
+        if (packageName == "com.jarvis.assistant") return
+        val parts = mutableListOf<String>()
+        collectVisibleText(root, parts, 0)
+        JarvisScreenContext.update(packageName, parts.distinct().joinToString(" | ").take(5000))
+    }
+
+    private fun collectVisibleText(node: AccessibilityNodeInfo, output: MutableList<String>, depth: Int) {
+        if (depth > 20 || output.size >= 100) return
+        if (node.isVisibleToUser) {
+            node.text?.toString()?.trim()?.takeIf { it.isNotBlank() }?.let(output::add)
+            node.contentDescription?.toString()?.trim()?.takeIf { it.isNotBlank() }?.let(output::add)
+        }
+        for (index in 0 until node.childCount) {
+            if (output.size >= 100) break
+            node.getChild(index)?.let { child ->
+                collectVisibleText(child, output, depth + 1)
+                child.recycle()
+            }
+        }
+    }
     override fun onInterrupt() = Unit
     override fun onDestroy() { if (instance === this) instance = null; super.onDestroy() }
 
@@ -119,4 +141,17 @@ class JarvisAccessibilityService : AccessibilityService() {
         fun execute(command: String, value: String = ""): String =
             instance?.runCommand(command, value) ?: "Screen control is not enabled. Turn on JARVIS in Android Accessibility settings first."
     }
+}
+
+
+/** In-memory screen context from accessibility events. It is sent to AI only when the user asks about the screen. */
+object JarvisScreenContext {
+    @Volatile private var latest = ""
+
+    fun update(packageName: String, visibleText: String) {
+        if (packageName.isBlank() && visibleText.isBlank()) return
+        latest = "App package: $packageName\nVisible screen text: $visibleText".take(5500)
+    }
+
+    fun snapshot(): String = latest
 }
