@@ -1,3 +1,4 @@
 JARVIS 0.12.0 latest source head: db458b9cd5025d62b4e06a0eb08d2cfa92102e18
 Trigger Android CI verification for the complete feature set.
 Final merge-triggered verification for JARVIS 0.12.0.
+Build the complete current source after final Kotlin fixes.
