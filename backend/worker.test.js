@@ -85,3 +85,27 @@ test("invalid image data is rejected before inference", async () => {
   assert.equal(response.status, 400);
   assert.equal(called, false);
 });
+
+
+test("document mode accepts bounded full text beyond the normal chat limit", async () => {
+  const longText = "document ".repeat(1200);
+  let received;
+  const response = await worker.fetch(new Request("https://jarvis.example/command", {
+    method: "POST",
+    headers: { "content-type": "application/json", "CF-Connecting-IP": "document-" + (++requestId) },
+    body: JSON.stringify({ message: longText, document: true })
+  }), { AI: { async run(model, input) { received = input; return { response: "Document summary." }; } } });
+  assert.equal(response.status, 200);
+  assert.equal(received.messages.at(-1).content, longText.trim());
+});
+
+test("document mode rejects text beyond 24,000 characters before inference", async () => {
+  let called = false;
+  const response = await worker.fetch(new Request("https://jarvis.example/command", {
+    method: "POST",
+    headers: { "content-type": "application/json", "CF-Connecting-IP": "large-document-" + (++requestId) },
+    body: JSON.stringify({ message: "x".repeat(24001), document: true })
+  }), { AI: { async run() { called = true; return { response: "No" }; } } });
+  assert.equal(response.status, 400);
+  assert.equal(called, false);
+});
