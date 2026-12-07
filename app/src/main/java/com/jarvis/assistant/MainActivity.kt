@@ -336,10 +336,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         return when {
             latestVideoMatch != null -> {
                 val creator = latestVideoMatch.groupValues[1].trim()
-                val creatorKey = creator.lowercase(Locale.ROOT).replace(Regex("""[^a-z0-9]"""), "")
-                if (creatorKey in setOf("flamefrags", "flamefragsmc"))
-                    JarvisResponse("Finding FlameFrags' newest upload.", JarvisAction("youtube_latest_video", "UCvYPobTo42NM36X7VC4dLhA", false))
-                else JarvisResponse("Searching YouTube for " + creator + " latest videos. I can't verify the newest upload unless I can identify the exact channel.", JarvisAction("youtube_search", creator + " latest video", false))
+                JarvisResponse("Finding the newest public upload from $creator.", JarvisAction("youtube_latest_video", creator, false))
             }
             normalized.matches(Regex("""^(what'?s|what is|tell me)\s+(your|ur)\s+name\??$""")) ||
                 normalized in setOf("who are you", "introduce yourself", "what is your name") ->
@@ -376,6 +373,12 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 val match = Regex("""^(?:please\s+)?(?:search\s+snapchat\s+stories\s+for|find\s+in\s+snapchat\s+stories|search\s+for)\s+(.+?)(?:\s+in\s+snapchat\s+stories)?$""", RegexOption.IGNORE_CASE).matchEntire(text.trim())
                 val query = match?.groupValues?.get(1)?.trim().orEmpty()
                 JarvisResponse("Searching Snapchat Stories for $query.", JarvisAction("snapchat_story_search", query, false))
+            }
+            Regex("""^(?:please\\s+)?(?:find|search\\s+for|look\\s+up)\\s+(.+?)\\s+(?:on\\s+)?snapchat$""", RegexOption.IGNORE_CASE).matches(text.trim()) ||
+                Regex("""^(?:please\\s+)?(?:open|find)\\s+(?:my\\s+)?snapchat\\s+(?:friend|account|user)\\s+(.+)$""", RegexOption.IGNORE_CASE).matches(text.trim()) -> {
+                val match = Regex("""^(?:please\\s+)?(?:find|search\\s+for|look\\s+up)\\s+(.+?)\\s+(?:on\\s+)?snapchat$|^(?:please\\s+)?(?:open|find)\\s+(?:my\\s+)?snapchat\\s+(?:friend|account|user)\\s+(.+)$""", RegexOption.IGNORE_CASE).matchEntire(text.trim())
+                val query = (match?.groupValues?.get(1)?.takeIf { it.isNotBlank() } ?: match?.groupValues?.get(2).orEmpty()).trim()
+                JarvisResponse("Searching Snapchat for $query.", JarvisAction("snapchat_account_search", query, false))
             }
             Regex("""^(?:open|show) (?:(?:the )?snapchat profile (?:of )?@?([a-zA-Z0-9._-]{3,40})|@?([a-zA-Z0-9._-]{3,40})'s snapchat profile|(?:the )?profile @?([a-zA-Z0-9._-]{3,40}) on snapchat)$""", RegexOption.IGNORE_CASE).matches(text.trim()) -> {
                 val match = Regex("""^(?:open|show) (?:(?:the )?snapchat profile (?:of )?@?([a-zA-Z0-9._-]{3,40})|@?([a-zA-Z0-9._-]{3,40})'s snapchat profile|(?:the )?profile @?([a-zA-Z0-9._-]{3,40}) on snapchat)$""", RegexOption.IGNORE_CASE).matchEntire(text.trim())!!
@@ -510,6 +513,13 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     }
                     return JarvisAccessibilityService.execute("snapchat_story_search", action.value)
                 }
+                "snapchat_account_search" -> {
+                    if (!JarvisAccessibilityService.isEnabled()) {
+                        startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                        return "Enable JARVIS screen control in Android Accessibility settings, then repeat: search Snapchat for ${action.value}."
+                    }
+                    return JarvisAccessibilityService.execute("snapchat_account_search", action.value)
+                }
                 "snapchat_profile" -> {
                     val username = action.value.removePrefix("@")
                     if (!username.matches(Regex("""[a-zA-Z0-9._-]{3,40}"""))) return "That Snapchat username is invalid."
@@ -631,34 +641,49 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         }
     }
 
-    private suspend fun fetchAndOpenLatestYouTubeVideo(channelId: String): String {
-        val videoId = withContext(Dispatchers.IO) {
-            val connection = URL("https://www.youtube.com/feeds/videos.xml?channel_id=" + Uri.encode(channelId)).openConnection() as HttpURLConnection
+    private suspend fun fetchAndOpenLatestYouTubeVideo(creator: String): String {
+        val resolved = withContext(Dispatchers.IO) {
+            var channelId: String? = null
+            var videoId: String? = null
+            var channelTitle: String? = null
             try {
-                connection.connectTimeout = 6000
-                connection.readTimeout = 6000
-                connection.setRequestProperty("User-Agent", "JARVIS Android")
-                val xml = connection.inputStream.bufferedReader().use { it.readText().take(1_000_000) }
-                Regex("""<yt:videoId>([^<]+)</yt:videoId>""").find(xml)?.groupValues?.get(1)
-            } catch (_: Exception) {
-                null
-            } finally {
-                connection.disconnect()
-            }
+                val searchConnection = URL("https://www.youtube.com/results?search_query=" + Uri.encode("$creator channel")).openConnection() as HttpURLConnection
+                val html = try {
+                    searchConnection.connectTimeout = 8000
+                    searchConnection.readTimeout = 8000
+                    searchConnection.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36")
+                    searchConnection.inputStream.bufferedReader().use { it.readText().take(2_000_000) }
+                } finally { searchConnection.disconnect() }
+                channelId = Regex("""(?:"channelId"|"browseId")\\s*:\\s*"(UC[A-Za-z0-9_-]{20,})"""").find(html)?.groupValues?.get(1)
+                if (!channelId.isNullOrBlank()) {
+                    val feedConnection = URL("https://www.youtube.com/feeds/videos.xml?channel_id=" + Uri.encode(channelId)).openConnection() as HttpURLConnection
+                    val xml = try {
+                        feedConnection.connectTimeout = 8000
+                        feedConnection.readTimeout = 8000
+                        feedConnection.setRequestProperty("User-Agent", "JARVIS Android")
+                        feedConnection.inputStream.bufferedReader().use { it.readText().take(1_000_000) }
+                    } finally { feedConnection.disconnect() }
+                    videoId = Regex("""<yt:videoId>([^<]+)</yt:videoId>""").find(xml)?.groupValues?.get(1)
+                    channelTitle = Regex("""<title>([^<]+)</title>""").find(xml)?.groupValues?.get(1)
+                }
+            } catch (_: Exception) { }
+            Triple(channelId, videoId, channelTitle)
         }
-        return if (!videoId.isNullOrBlank()) {
+        val channelId = resolved.first
+        val videoId = resolved.second
+        val channelTitle = resolved.third ?: creator
+        if (!videoId.isNullOrBlank()) {
             val url = "https://www.youtube.com/watch?v=" + Uri.encode(videoId)
             val appIntent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).setPackage("com.google.android.youtube")
-            if (appIntent.resolveActivity(packageManager) != null) startActivity(appIntent)
-            else startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-            "Opened the newest public video from FlameFrags."
-        } else {
-            val channelUrl = "https://www.youtube.com/@FlameFragsMC/videos"
-            val appIntent = Intent(Intent.ACTION_VIEW, Uri.parse(channelUrl)).setPackage("com.google.android.youtube")
-            if (appIntent.resolveActivity(packageManager) != null) startActivity(appIntent)
-            else startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(channelUrl)))
-            "I couldn't read the uploads feed, so I opened FlameFrags' official Videos page instead."
+            if (appIntent.resolveActivity(packageManager) != null) startActivity(appIntent) else startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+            return "Opened the newest public upload I found for $channelTitle."
         }
+        val fallback = if (!channelId.isNullOrBlank()) "https://www.youtube.com/channel/$channelId/videos"
+            else "https://www.youtube.com/results?search_query=" + Uri.encode("$creator latest video")
+        val appIntent = Intent(Intent.ACTION_VIEW, Uri.parse(fallback)).setPackage("com.google.android.youtube")
+        if (appIntent.resolveActivity(packageManager) != null) startActivity(appIntent) else startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(fallback)))
+        return if (!channelId.isNullOrBlank()) "I found $channelTitle, but couldn't read its uploads feed. I opened its Videos page."
+            else "I couldn't confirm the exact channel, so I opened YouTube results for $creator latest video. Choose the right channel if there are several."
     }
 
     private fun runPendingAction() {
