@@ -1155,6 +1155,7 @@ private fun JarvisScreen(
                             runCatching { JarvisConnections(appContext).saveHomeAssistant(haUrl, haToken); haToken = ""; Toast.makeText(appContext, "Home Assistant connection saved", Toast.LENGTH_SHORT).show() }
                                 .onFailure { Toast.makeText(appContext, "Check the URL and token", Toast.LENGTH_SHORT).show() }
                         }, modifier = Modifier.fillMaxWidth()) { Text("Save Home Assistant connection") }
+                        Text("Try: turn on light.kitchen, turn off switch.office_plug. Use the exact entity ID from your Home Assistant dashboard.", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
                         Text("PC companion address", color = Color.White)
                         OutlinedTextField(value = pcUrl, onValueChange = { pcUrl = it; agePrefs.edit().putString("pc_url_draft", it).apply() }, modifier = Modifier.fillMaxWidth(), singleLine = true, placeholder = { Text("http://192.168.1.20:8765") })
                         OutlinedTextField(value = pcToken, onValueChange = { pcToken = it }, modifier = Modifier.fillMaxWidth(), singleLine = true, placeholder = { Text("Shared secret token") }, visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation())
@@ -1162,6 +1163,7 @@ private fun JarvisScreen(
                             runCatching { JarvisConnections(appContext).savePcCompanion(pcUrl, pcToken); pcToken = ""; Toast.makeText(appContext, "PC companion connection saved", Toast.LENGTH_SHORT).show() }
                                 .onFailure { Toast.makeText(appContext, "Check the address and token", Toast.LENGTH_SHORT).show() }
                         }, modifier = Modifier.fillMaxWidth()) { Text("Save PC companion connection") }
+                        Text("Try: lock my PC, turn up my PC volume, mute my PC, or check PC status.", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
                         Text("Tokens are encrypted with Android Keystore. The PC shared secret must be at least 20 characters. Home Assistant must be reachable on your network. PC control needs the companion program running on your computer. Use HTTPS for remote Home Assistant servers. The sample PC companion uses plain HTTP, so keep it on trusted private Wi-Fi.", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
                         Text("TRUSTED EMERGENCY CONTACT", color = Color(0xFF54D6FF), style = MaterialTheme.typography.labelLarge)
                         OutlinedTextField(value = emergencyNumber, onValueChange = { emergencyNumber = it }, modifier = Modifier.fillMaxWidth(), singleLine = true, placeholder = { Text("Phone number") })
