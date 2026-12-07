@@ -243,7 +243,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         val skillSteps = brain.resolveSkill(text)
         if (skillSteps != null) {
             if (skillSteps.isEmpty()) callback("I couldn't find that skill, or it no longer passes the safe-command checks.")
-            else scope.launch { callback("Running your saved skill.\\n" + executeSafeSteps(skillSteps)) }
+            else scope.launch { callback("Running your saved skill.\n" + executeSafeSteps(skillSteps)) }
             return
         }
         val automationResult = automation.process(text)
@@ -356,7 +356,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             val content = extracted.getOrThrow()
             if (content.isBlank()) { callback("That file appears to be empty or contains no readable text."); return@launch }
             val ageGroup = getSharedPreferences("jarvis_settings", MODE_PRIVATE).getString("age_group", "under18") ?: "under18"
-            val result = runCatching { CloudAiClient.reply("Summarize this document clearly. Include its main points and important details. Do not invent missing information.\\n\\nDOCUMENT TEXT:\\n" + content, conversationSnapshot(), ageGroup) }
+            val result = runCatching { CloudAiClient.reply("Summarize this document clearly. Include its main points and important details. Do not invent missing information.\n\nDOCUMENT TEXT:\n" + content, conversationSnapshot(), ageGroup) }
             callback(result.getOrElse { "I couldn't summarize the file: ${it.message ?: "AI request failed"}" })
         }
     }
