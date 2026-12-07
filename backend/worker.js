@@ -67,10 +67,10 @@ export default {
     try {
       const body = await request.json();
       const message = String(body?.message || "").trim();
-      if (!message || message.length > 3000) return json({ error: "Message is empty or too long (maximum 3,000 characters)." }, 400);
+      const image = typeof body?.image === "string" ? body.image : "";
+      if ((!message && !image) || message.length > 3000) return json({ error: "Add a message or an image. Messages can be up to 3,000 characters." }, 400);
       const history = Array.isArray(body?.history) ? body.history.slice(-6) : [];
       const ageGroup = body?.ageGroup === "adult" ? "adult" : "under18";
-      const image = typeof body?.image === "string" ? body.image : "";
       if (image && (!/^data:image\/(jpeg|png|webp);base64,/i.test(image) || image.length > 5_500_000)) {
         return json({ error: "Image must be JPEG, PNG, or WebP and smaller than 4 MB." }, 400);
       }
@@ -99,6 +99,7 @@ export default {
     } catch (error) {
       const detail = String(error?.message || error || "");
       if (/quota|limit|neuron|billing/i.test(detail)) return json({ error: "JARVIS has reached the free AI allowance for today. It will be available again after the daily reset. No paid fallback is enabled." }, 429);
+      if (/license|acceptable use|terms|agree/i.test(detail)) return json({ error: "Image AI needs its one-time model license approval in your Cloudflare AI settings before it can read images." }, 403);
       return json({ error: "JARVIS couldn't reach the AI service. Check your internet connection and try again." }, 502);
     }
   }
