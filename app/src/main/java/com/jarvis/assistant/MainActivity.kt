@@ -625,7 +625,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 "read_clipboard" -> return automation.readClipboardOnRequest()
                 "phone_finder" -> return if (action.value == "stop") JarvisPhoneFinder.stop() else JarvisPhoneFinder.start(this)
                 "emergency_dialer" -> startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:911")))
-                "emergency_contact" -> startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:${Uri.encode(action.value)}")))
+                "emergency_contact" -> startActivity(Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", action.value, null)))
                 "maps_search" -> {
                     val uri = Uri.parse("https://www.google.com/maps/dir/?api=1&destination=" + Uri.encode(action.value))
                     startActivity(Intent(Intent.ACTION_VIEW, uri))
