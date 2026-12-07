@@ -10,8 +10,8 @@ android {
         applicationId = "com.jarvis.assistant"
         minSdk = 30
         targetSdk = 35
-        versionCode = 29
-        versionName = "0.11.5"
+        versionCode = 30
+        versionName = "0.11.6"
     }
     buildFeatures { compose = true }
     compileOptions {
