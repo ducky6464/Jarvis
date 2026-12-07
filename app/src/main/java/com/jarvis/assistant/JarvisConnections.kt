@@ -1,6 +1,11 @@
 package com.jarvis.assistant
 
 import android.content.Context
+import android.Manifest
+import android.content.ContentUris
+import android.content.pm.PackageManager
+import android.provider.CalendarContract
+import androidx.core.content.ContextCompat
 import android.net.Uri
 import android.content.ContentResolver
 import android.media.Ringtone
@@ -15,6 +20,9 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 import java.util.zip.ZipInputStream
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -97,6 +105,41 @@ class JarvisConnections(private val context: Context) {
             }
             "Current weather in $name, $country: ${current.optDouble("temperature_2m").toInt()}°F, $condition. Feels like ${current.optDouble("apparent_temperature").toInt()}°F, humidity ${current.optInt("relative_humidity_2m")}%, wind ${current.optDouble("wind_speed_10m").toInt()} mph."
         } catch (_: Exception) { "I couldn't retrieve the weather. Check your internet connection and try again." }
+    }
+
+    suspend fun dailyBriefing(notifications: List<String>): String = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        val now = System.currentTimeMillis()
+        val date = SimpleDateFormat("EEEE, MMMM d", Locale.getDefault()).format(Date(now))
+        val time = SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(now))
+        val events = if (ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CALENDAR) == PackageManager.PERMISSION_GRANTED) {
+            try {
+                val builder = CalendarContract.Instances.CONTENT_URI.buildUpon()
+                ContentUris.appendId(builder, now)
+                ContentUris.appendId(builder, now + 24L * 60L * 60L * 1000L)
+                val projection = arrayOf(CalendarContract.Instances.TITLE, CalendarContract.Instances.BEGIN, CalendarContract.Instances.END, CalendarContract.Instances.EVENT_LOCATION, CalendarContract.Instances.ALL_DAY)
+                context.contentResolver.query(builder.build(), projection, null, null, CalendarContract.Instances.BEGIN + " ASC")?.use { cursor ->
+                    val titleIndex = cursor.getColumnIndex(CalendarContract.Instances.TITLE)
+                    val beginIndex = cursor.getColumnIndex(CalendarContract.Instances.BEGIN)
+                    val locationIndex = cursor.getColumnIndex(CalendarContract.Instances.EVENT_LOCATION)
+                    val allDayIndex = cursor.getColumnIndex(CalendarContract.Instances.ALL_DAY)
+                    buildList {
+                        while (cursor.moveToNext() && size < 12) {
+                            val title = cursor.getString(titleIndex).orEmpty().ifBlank { "Untitled event" }
+                            val begin = cursor.getLong(beginIndex)
+                            val allDay = cursor.getInt(allDayIndex) == 1
+                            val start = if (allDay) "All day" else SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(begin))
+                            val location = cursor.getString(locationIndex).orEmpty()
+                            add("$start: $title" + if (location.isBlank()) "" else " ($location)")
+                        }
+                    }
+                }.orEmpty()
+            } catch (_: Exception) { emptyList() }
+        } else emptyList()
+        val calendarText = if (ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CALENDAR) != PackageManager.PERMISSION_GRANTED)
+            "Calendar access is off. Enable it in JARVIS settings to include your next 24 hours."
+        else events.takeIf { it.isNotEmpty() }?.joinToString("\\n") ?: "No upcoming calendar events in the next 24 hours."
+        val noticeText = notifications.take(5).joinToString("\\n").ifBlank { "No recent notifications." }
+        "Daily briefing for $date. Current time: $time.\\nCalendar:\\n$calendarText\\nRecent notifications:\\n$noticeText"
     }
 
     suspend fun searchAndSummarize(query: String, ai: suspend (String) -> String): String {
