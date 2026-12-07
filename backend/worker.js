@@ -70,6 +70,10 @@ export default {
       if (!message || message.length > 3000) return json({ error: "Message is empty or too long (maximum 3,000 characters)." }, 400);
       const history = Array.isArray(body?.history) ? body.history.slice(-6) : [];
       const ageGroup = body?.ageGroup === "adult" ? "adult" : "under18";
+      const image = typeof body?.image === "string" ? body.image : "";
+      if (image && (!/^data:image\/(jpeg|png|webp);base64,/i.test(image) || image.length > 5_500_000)) {
+        return json({ error: "Image must be JPEG, PNG, or WebP and smaller than 4 MB." }, 400);
+      }
       const ageGuidance = ageGroup === "adult"
         ? "The user selected the 18-or-older age group. Mature non-explicit discussion is allowed, but do not generate explicit sexual content or bypass other safety requirements."
         : "The user selected the under-18 age group. Keep responses age-appropriate and do not generate explicit sexual content.";
@@ -79,8 +83,16 @@ export default {
         const assistant = String(turn?.assistant || "").slice(0, 1200);
         if (user && assistant) { messages.push({ role: "user", content: user }); messages.push({ role: "assistant", content: assistant }); }
       }
-      messages.push({ role: "user", content: message });
-      const result = await env.AI.run(MODEL, { messages, max_tokens: 420, temperature: 0.55, top_p: 0.9 });
+      if (image) {
+        messages.push({ role: "user", content: [
+          { type: "text", text: message || "Describe this image and answer any question about it." },
+          { type: "image_url", image_url: { url: image } }
+        ] });
+      } else {
+        messages.push({ role: "user", content: message });
+      }
+      const model = image ? "@cf/meta/llama-3.2-11b-vision-instruct" : MODEL;
+      const result = await env.AI.run(model, { messages, max_tokens: 420, temperature: 0.55, top_p: 0.9 });
       const reply = extractReply(result);
       if (!reply) return json({ error: "The AI service returned no text. Please try again." }, 502);
       return json({ reply, provider: "Cloudflare Workers AI", model: MODEL, usage: result?.usage || null });
