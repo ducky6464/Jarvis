@@ -27,6 +27,7 @@ class JarvisWakeWordService : Service() {
     private val handler = Handler(Looper.getMainLooper())
     private var recognizer: SpeechRecognizer? = null
     private var listening = false
+    private var awaitingCommand = false
 
     override fun onCreate() {
         super.onCreate()
@@ -96,11 +97,20 @@ class JarvisWakeWordService : Service() {
                 }
                 if (wakePrefix != null) {
                     val command = heard.substring(wakePrefix.length).trim().trimStart(',', ':')
+                    awaitingCommand = command.isBlank()
                     val launch = Intent(this@JarvisWakeWordService, MainActivity::class.java)
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
                         .putExtra(EXTRA_WAKE_COMMAND, command)
                     startActivity(launch)
-                    handler.postDelayed({ listenAgain() }, if (command.isNotBlank()) 2500 else 1200)
+                    // Give JARVIS time to speak its wake response before listening again.
+                    handler.postDelayed({ listenAgain() }, if (command.isNotBlank()) 2600 else 3800)
+                } else if (awaitingCommand && heard.isNotBlank()) {
+                    awaitingCommand = false
+                    val launch = Intent(this@JarvisWakeWordService, MainActivity::class.java)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                        .putExtra(EXTRA_WAKE_COMMAND, heard)
+                    startActivity(launch)
+                    handler.postDelayed({ listenAgain() }, 2600)
                 } else {
                     handler.postDelayed({ listenAgain() }, 350)
                 }
