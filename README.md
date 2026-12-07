@@ -35,6 +35,7 @@ The free allowance is limited and may change if Cloudflare changes its pricing o
 - Open Google Maps directions for a spoken or typed destination.
 - Read clipboard text only when explicitly requested while JARVIS is open.
 - Read recent notifications collected through optional Android Notification Access.
+- Find the phone by playing its ringtone for up to 20 seconds while JARVIS is running.
 - Daily briefing with date, time, recent notifications, and the next 24 hours of local calendar events after permission is granted.
 - Live weather by city name through Open-Meteo.
 - Create and run local routines with up to five safe app-opening/search steps; multi-step commands support the same restricted actions.
