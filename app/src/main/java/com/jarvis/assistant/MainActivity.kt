@@ -216,8 +216,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 normalizedCommand.contains("what's on the screen") || normalizedCommand.contains("what is on the screen")
             val screenContext = if (asksAboutScreen) JarvisScreenContext.snapshot() else ""
             val aiPrompt = if (asksAboutScreen) {
-                if (screenContext.isBlank()) "$commandText\\n\\nNo screen information is available. Do not guess what is open."
-                else "$commandText\\n\\nCurrent screen context supplied by Android Accessibility:\\n$screenContext\\nAnswer only from this visible content."
+                if (screenContext.isBlank()) "$commandText\n\nNo screen information is available. Do not guess what is open."
+                else "$commandText\n\nCurrent screen context supplied by Android Accessibility:\n$screenContext\nAnswer only from this visible content."
             } else commandText
             val deterministicCommand = commandResponse.action != null ||
                 normalizedCommand in setOf("time", "date", "help") ||
