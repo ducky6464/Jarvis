@@ -654,7 +654,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     searchConnection.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36")
                     searchConnection.inputStream.bufferedReader().use { it.readText().take(2_000_000) }
                 } finally { searchConnection.disconnect() }
-                channelId = Regex("""(?:"channelId"|"browseId")\\s*:\\s*"(UC[A-Za-z0-9_-]{20,})"""").find(html)?.groupValues?.get(1)
+                channelId = Regex("""(?:"channelId"|"browseId")\s*:\s*"(UC[A-Za-z0-9_-]{20,})"""").find(html)?.groupValues?.get(1)
                 if (!channelId.isNullOrBlank()) {
                     val feedConnection = URL("https://www.youtube.com/feeds/videos.xml?channel_id=" + Uri.encode(channelId)).openConnection() as HttpURLConnection
                     val xml = try {
