@@ -20,7 +20,7 @@ The free allowance is limited and may change if Cloudflare changes its pricing o
 - Futuristic JARVIS home dashboard with a rotating cyan core.
 - Dark navy chat screen with blue message bubbles and a cloud-AI status label.
 - Separate microphone input and manual speaker buttons. Typed replies are not spoken automatically.
-- Settings panel with AI provider status, app-connection information, Android assistant options, and privacy notes.
+- Settings panel with AI provider status, app-connection information, Android assistant options, voice speed/pitch controls, and privacy notes.
 - ChatGPT account/subscription linking is not implemented. A ChatGPT subscription is separate from OpenAI API access.
 - YouTube can be opened and searched through supported Android commands. Gmail, Calendar, and Spotify account linking are not implemented yet.
 
@@ -32,12 +32,19 @@ The free allowance is limited and may change if Cloudflare changes its pricing o
 - Accessibility control is opt-in and must be enabled manually in Android Settings. It acts only on explicit commands typed or spoken to JARVIS; it is not an autonomous screen reader or background controller.
 - Lock and power-menu actions require confirmation. Android does not let a normal third-party app force a complete shutdown or reboot.
 - Search the web or YouTube in the browser/app.
+- Open Google Maps directions for a spoken or typed destination.
+- Read clipboard text only when explicitly requested while JARVIS is open.
+- Read recent notifications collected through optional Android Notification Access.
+- Daily briefing with date, time, and recent notifications; weather and calendar are not yet connected.
+- Create and run local routines with up to five safe app-opening/search steps; multi-step commands support the same restricted actions.
+- Adjust Android text-to-speech speed and pitch.
 - Set alarms, timers, and reminders.
 - Adjust media volume and brightness (with Android permission).
 - Open the Android file picker.
 - Confirm sensitive supported actions before they run. SMS opens the messaging composer for review; it is never sent automatically.
 - Persistent on-device memory: `remember that ...`, `what do you remember`, `what do you remember about ...`, `forget memory ...`, and `forget all memories`.
 - User-taught workflow notes and safe phrase shortcuts. These are saved notes and mappings, not autonomous skill execution.
+- Smart-home and PC control, speaker identity profiles, live weather/calendar briefings, and full file summarization still require separate integrations and are not active.
 
 ## Privacy
 
