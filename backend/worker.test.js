@@ -61,3 +61,27 @@ test("health endpoint identifies the active model without an API key", async () 
   assert.equal(data.provider, "cloudflare-workers-ai");
   assert.equal(data.model, "@cf/ibm-granite/granite-4.0-h-micro");
 });
+
+test("image messages use the Cloudflare vision model and include the image URL", async () => {
+  const image = "data:image/jpeg;base64,ZmFrZQ==";
+  let calledModel = "";
+  let received;
+  const response = await worker.fetch(new Request("https://jarvis.example/command", {
+    method: "POST", headers: { "content-type": "application/json", "CF-Connecting-IP": "vision-" + (++requestId) },
+    body: JSON.stringify({ message: "What is in this picture?", image })
+  }), { AI: { async run(model, input) { calledModel = model; received = input; return { response: "It is a test image." }; } } });
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).reply, "It is a test image.");
+  assert.equal(calledModel, "@cf/meta/llama-3.2-11b-vision-instruct");
+  assert.equal(received.messages.at(-1).content[1].image_url.url, image);
+});
+
+test("invalid image data is rejected before inference", async () => {
+  let called = false;
+  const response = await worker.fetch(new Request("https://jarvis.example/command", {
+    method: "POST", headers: { "content-type": "application/json", "CF-Connecting-IP": "bad-image-" + (++requestId) },
+    body: JSON.stringify({ message: "describe", image: "not-an-image" })
+  }), { AI: { async run() { called = true; return {}; } } });
+  assert.equal(response.status, 400);
+  assert.equal(called, false);
+});
