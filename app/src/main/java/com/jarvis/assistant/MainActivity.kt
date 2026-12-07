@@ -101,6 +101,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         tts = TextToSpeech(this, this)
         brain = JarvisBrain(applicationContext)
         automation = JarvisAutomation(applicationContext)
+        connections = JarvisConnections(applicationContext)
         if (SpeechRecognizer.isRecognitionAvailable(this)) recognizer = SpeechRecognizer.createSpeechRecognizer(this)
         refreshNotifications()
         setContent {
@@ -108,6 +109,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 notifications = notificationLines,
                 pendingAction = pendingAction,
                 onSend = { text, imageUri, callback -> handleMessage(text, imageUri, callback) },
+                onFileSelected = { uri, callback -> summarizeDocument(uri, callback) },
                 onSpeak = { text -> speak(text) },
                 onMic = { callback ->
                     speechCallback = callback
@@ -215,6 +217,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     // Offline-first chat. When the local model is installed, prompts stay on this device.
     private lateinit var brain: JarvisBrain
     private lateinit var automation: JarvisAutomation
+    private lateinit var connections: JarvisConnections
 
     private fun handleMessage(text: String, imageUri: Uri?, callback: (String) -> Unit) {
         if (text.trim().lowercase(Locale.ROOT) in setOf("clear conversation context", "forget this conversation context", "clear chat context")) {
@@ -303,6 +306,9 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 pendingAction = action
                 pendingReply = callback
                 callback(prefix + "\n\nReview the action below before it runs.")
+            } else if (action.type in setOf("web_ai_search", "weather", "home_assistant", "pc_command")) {
+                callback(prefix + "\\nWorking on that…")
+                scope.launch { callback(prefix + "\\n" + runConnectedAction(action)) }
             } else if (action.type == "youtube_latest_video") {
                 callback(prefix + "\nChecking the channel's latest public upload…")
                 scope.launch {
@@ -315,6 +321,32 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         }
     }
 
+
+    private fun summarizeDocument(uri: Uri, callback: (String) -> Unit) {
+        scope.launch {
+            val extracted = runCatching { withContext(Dispatchers.IO) { connections.readTextDocument(contentResolver, uri) } }
+            if (extracted.isFailure) { callback(extracted.exceptionOrNull()?.message ?: "Couldn't read that file."); return@launch }
+            val content = extracted.getOrThrow()
+            if (content.isBlank()) { callback("That file appears to be empty or contains no readable text."); return@launch }
+            val ageGroup = getSharedPreferences("jarvis_settings", MODE_PRIVATE).getString("age_group", "under18") ?: "under18"
+            val result = runCatching { CloudAiClient.reply("Summarize this document clearly. Include its main points and important details. Do not invent missing information.\\n\\nDOCUMENT TEXT:\\n" + content, conversationSnapshot(), ageGroup) }
+            callback(result.getOrElse { "I couldn't summarize the file: ${it.message ?: "AI request failed"}" })
+        }
+    }
+
+    private suspend fun runConnectedAction(action: JarvisAction): String = when (action.type) {
+        "web_ai_search" -> connections.searchAndSummarize(action.value) { prompt ->
+            val ageGroup = getSharedPreferences("jarvis_settings", MODE_PRIVATE).getString("age_group", "under18") ?: "under18"
+            CloudAiClient.reply(prompt, conversationSnapshot(), ageGroup)
+        }
+        "weather" -> connections.weather(action.value)
+        "home_assistant" -> {
+            val parts = action.value.split("|", limit = 2)
+            if (parts.size != 2) "Use an entity ID such as light.kitchen." else connections.homeAssistant(parts[0], parts[1])
+        }
+        "pc_command" -> connections.pcCommand(action.value)
+        else -> "That connected action is not supported."
+    }
 
     private fun encodeBitmap(source: Bitmap): String {
         val maxSide = 1280
@@ -357,6 +389,26 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             latestVideoMatch != null -> {
                 val creator = latestVideoMatch.groupValues.drop(1).firstOrNull { it.isNotBlank() }?.trim().orEmpty()
                 JarvisResponse("Finding the newest public upload from $creator.", JarvisAction("youtube_latest_video", creator, false))
+            }
+            normalized.startsWith("weather in ") -> JarvisResponse("Checking the weather for ${text.substringAfter(\"weather in ").trim()}.", JarvisAction("weather", text.substringAfter("weather in ").trim(), false))
+            normalized.startsWith("turn on ") || normalized.startsWith("turn off ") -> {
+                val turnOn = normalized.startsWith("turn on ")
+                val target = text.substringAfter(if (turnOn) "turn on " else "turn off ").trim()
+                val entity = if (target.contains(".")) target else "light." + target.lowercase(Locale.ROOT).replace(Regex("""[^a-z0-9_]+"""), "_").trim('_')
+                JarvisResponse("Sending the ${if (turnOn) "turn on" else "turn off"} request to Home Assistant for $entity.", JarvisAction("home_assistant", "${if (turnOn) "light/turn_on" else "light/turn_off"}|$entity", false))
+            }
+            normalized in setOf("lock my pc", "lock my computer") -> JarvisResponse("Sending a lock request to your connected PC.", JarvisAction("pc_command", "lock", false))
+            normalized in setOf("mute my pc", "mute my computer") -> JarvisResponse("Sending a mute request to your connected PC.", JarvisAction("pc_command", "mute", false))
+            normalized in setOf("unmute my pc", "unmute my computer") -> JarvisResponse("Sending an unmute request to your connected PC.", JarvisAction("pc_command", "unmute", false))
+            normalized in setOf("turn up my pc volume", "pc volume up") -> JarvisResponse("Turning up your connected PC volume.", JarvisAction("pc_command", "volume_up", false))
+            normalized in setOf("turn down my pc volume", "pc volume down") -> JarvisResponse("Turning down your connected PC volume.", JarvisAction("pc_command", "volume_down", false))
+            normalized in setOf("make my phone ring", "find my phone", "phone finder") -> JarvisResponse("Starting the phone finder sound.", JarvisAction("phone_finder", "start", false))
+            normalized in setOf("stop phone finder", "stop my phone ringing") -> JarvisResponse("Stopping the phone finder sound.", JarvisAction("phone_finder", "stop", false))
+            normalized in setOf("emergency help", "open emergency dialer", "call emergency services") -> JarvisResponse("Opening the emergency dialer. Review the number and place the call yourself.", JarvisAction("emergency_dialer", "911", false))
+            normalized in setOf("show connections", "connection status", "what is connected") -> JarvisResponse(connections.connectionStatus(), null)
+            normalized.startsWith("search for ") -> {
+                val query = text.substringAfter("search for ").trim()
+                JarvisResponse("Searching for $query and preparing a summary.", JarvisAction("web_ai_search", query, false))
             }
             normalized in setOf("read clipboard", "read my clipboard", "what did i copy", "read what i copied") ->
                 JarvisResponse("I will read the text currently on your clipboard.", JarvisAction("read_clipboard", "", false))
@@ -479,10 +531,6 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 if (query.isBlank()) JarvisResponse("Tell me what to search for.", null)
                 else JarvisResponse("Searching YouTube for $query.", JarvisAction("youtube_search", query, false))
             }
-            normalized.startsWith("search for ") -> {
-                val query = text.substringAfter("search for ").trim()
-                JarvisResponse("Searching the web for $query.", JarvisAction("web_search", query, false))
-            }
             normalized.contains("set alarm") -> {
                 val match = Regex("""(?:at|for)\s+(\d{1,2}):(\d{2})\s*(am|pm)?""").find(normalized)
                 if (match == null) {
@@ -540,6 +588,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             when (action.type) {
                 "open_settings" -> startActivity(Intent(Settings.ACTION_SETTINGS))
                 "read_clipboard" -> return automation.readClipboardOnRequest()
+                "phone_finder" -> return if (action.value == "stop") JarvisPhoneFinder.stop() else JarvisPhoneFinder.start(this)
+                "emergency_dialer" -> startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:911")))
                 "maps_search" -> {
                     val uri = Uri.parse("https://www.google.com/maps/dir/?api=1&destination=" + Uri.encode(action.value))
                     startActivity(Intent(Intent.ACTION_VIEW, uri))
@@ -780,6 +830,7 @@ private fun JarvisScreen(
     notifications: List<String>,
     pendingAction: JarvisAction?,
     onSend: (String, Uri?, (String) -> Unit) -> Unit,
+    onFileSelected: (Uri, (String) -> Unit) -> Unit,
     onSpeak: (String) -> Unit,
     onMic: ((String) -> Unit) -> Unit,
     onConfirm: () -> Unit,
@@ -800,6 +851,14 @@ private fun JarvisScreen(
     var input by remember { mutableStateOf("") }
     var selectedImage by remember { mutableStateOf<Uri?>(null) }
     val imagePicker = androidx.activity.compose.rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { selectedImage = it }
+    val filePicker = androidx.activity.compose.rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            messages.add(ChatMessage("Summarize selected file", true))
+            val responseIndex = messages.size
+            messages.add(ChatMessage("Reading file…", false))
+            onFileSelected(uri) { messages[responseIndex] = ChatMessage(it, false) }
+        }
+    }
     LaunchedEffect(initialImageUri) {
         if (initialImageUri != null) selectedImage = initialImageUri
         if (initialImageUri != null) onInitialImageConsumed()
@@ -813,6 +872,10 @@ private fun JarvisScreen(
     var ageMenuExpanded by remember { mutableStateOf(false) }
     var speechRate by remember { mutableFloatStateOf(agePrefs.getFloat("speech_rate", 1.0f)) }
     var speechPitch by remember { mutableFloatStateOf(agePrefs.getFloat("speech_pitch", 1.0f)) }
+    var haUrl by remember { mutableStateOf(agePrefs.getString("ha_url_draft", "") ?: "") }
+    var haToken by remember { mutableStateOf("") }
+    var pcUrl by remember { mutableStateOf(agePrefs.getString("pc_url_draft", "") ?: "") }
+    var pcToken by remember { mutableStateOf("") }
     val messages = remember { mutableStateListOf(ChatMessage("JARVIS is online. Ask me anything.", false)) }
 
     fun submitVoicePhrase(phrase: String) {
@@ -947,6 +1010,7 @@ private fun JarvisScreen(
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Start) {
                     TextButton(onClick = { imagePicker.launch("image/*") }) { Text("Attach image") }
+                    TextButton(onClick = { filePicker.launch(arrayOf("text/*", "application/pdf", "application/json", "application/xml", "application/vnd.openxmlformats-officedocument.wordprocessingml.document")) }) { Text("Summarize file") }
                     if (selectedImage != null) TextButton(onClick = { selectedImage = null }) { Text("Remove") }
                 }
                 if (listening) Text("Listening…", color = Color(0xFF54D6FF))
@@ -1044,7 +1108,25 @@ private fun JarvisScreen(
 
                         Text("AUTOMATION COMMANDS", color = Color(0xFF54D6FF), style = MaterialTheme.typography.labelLarge)
                         Text("Create routine morning: open YouTube; search YouTube for news. Run routine morning. List routines. You can also say: open YouTube then search YouTube for music. Routines only allow safe app-opening and search steps.", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
-                        Text("Clipboard reading happens only when you explicitly ask JARVIS to read your clipboard. Daily briefing currently includes time, date, and received notifications. Weather and calendar require integrations.", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
+                        Text("Clipboard reading happens only when you explicitly ask. Daily briefing includes time, date, and notifications. Ask 'weather in [city]' for a live weather report. 'Search for [topic]' now returns an AI summary of Wikipedia search results. File summarizing supports text, Markdown, CSV, JSON, HTML, XML, and DOCX; PDFs are not supported yet.", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
+                        Text("CONNECTED SERVICES", color = Color(0xFF54D6FF), style = MaterialTheme.typography.labelLarge)
+                        Text("Home Assistant URL", color = Color.White)
+                        OutlinedTextField(value = haUrl, onValueChange = { haUrl = it; agePrefs.edit().putString("ha_url_draft", it).apply() }, modifier = Modifier.fillMaxWidth(), singleLine = true, placeholder = { Text("http://homeassistant.local:8123") })
+                        OutlinedTextField(value = haToken, onValueChange = { haToken = it }, modifier = Modifier.fillMaxWidth(), singleLine = true, placeholder = { Text("Long-lived access token") }, visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation())
+                        OutlinedButton(onClick = {
+                            runCatching { JarvisConnections(appContext).saveHomeAssistant(haUrl, haToken); haToken = ""; Toast.makeText(appContext, "Home Assistant connection saved", Toast.LENGTH_SHORT).show() }
+                                .onFailure { Toast.makeText(appContext, "Check the URL and token", Toast.LENGTH_SHORT).show() }
+                        }, modifier = Modifier.fillMaxWidth()) { Text("Save Home Assistant connection") }
+                        Text("PC companion address", color = Color.White)
+                        OutlinedTextField(value = pcUrl, onValueChange = { pcUrl = it; agePrefs.edit().putString("pc_url_draft", it).apply() }, modifier = Modifier.fillMaxWidth(), singleLine = true, placeholder = { Text("http://192.168.1.20:8765") })
+                        OutlinedTextField(value = pcToken, onValueChange = { pcToken = it }, modifier = Modifier.fillMaxWidth(), singleLine = true, placeholder = { Text("Shared secret token") }, visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation())
+                        OutlinedButton(onClick = {
+                            runCatching { JarvisConnections(appContext).savePcCompanion(pcUrl, pcToken); pcToken = ""; Toast.makeText(appContext, "PC companion connection saved", Toast.LENGTH_SHORT).show() }
+                                .onFailure { Toast.makeText(appContext, "Check the address and token", Toast.LENGTH_SHORT).show() }
+                        }, modifier = Modifier.fillMaxWidth()) { Text("Save PC companion connection") }
+                        Text("Tokens are encrypted with Android Keystore. Home Assistant must be reachable on your network. PC control needs the companion program running on your computer. Use HTTPS or a trusted private Wi-Fi network.", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
+                        Text("VOICE PROFILES", color = Color(0xFF54D6FF), style = MaterialTheme.typography.labelLarge)
+                        Text("JARVIS has manual voice presets through speech speed and pitch. Automatic speaker identification is not supported by Android's standard speech recognition service, so it will not guess who is speaking.", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
                         Text("ANDROID ASSISTANT", color = Color(0xFF54D6FF), style = MaterialTheme.typography.labelLarge)
                         OutlinedButton(onClick = onNotifications, modifier = Modifier.fillMaxWidth()) { Text("Notification access") }
                         OutlinedButton(onClick = onRequestNotifications, modifier = Modifier.fillMaxWidth()) { Text("Allow reminders") }
