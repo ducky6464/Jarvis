@@ -772,7 +772,7 @@ private fun JarvisScreen(
                                     Text("CONNECTED", color = Color(0xFF8DEFC2), style = MaterialTheme.typography.labelSmall)
                                 }
                                 Text("Granite 4.0 H Micro", color = Color(0xFF54D6FF), style = MaterialTheme.typography.bodySmall)
-                                Text("No API key is stored in the app. The free account allowance is 10,000 Neurons per day. On the Free plan, requests stop when it runs out; JARVIS has no paid fallback.", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
+                                Text("No API key is stored in the app. The free account allowance is 10,000 Neurons per day. On the Free plan, requests stop when it runs out; JARVIS has no paid fallback. Image questions use a separate vision model and may need one-time license approval in Cloudflare.", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
                             }
                         }
                         Surface(color = Color(0xFF18212D), shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
@@ -811,7 +811,7 @@ private fun JarvisScreen(
                         OutlinedButton(onClick = { showWakeInfo = true; showSettings = false }, modifier = Modifier.fillMaxWidth()) { Text("Hey JARVIS information") }
 
                         Text("PRIVACY", color = Color(0xFF54D6FF), style = MaterialTheme.typography.labelLarge)
-                        Text("Your messages and the recent chat context are sent over HTTPS to Cloudflare Workers AI to generate replies. JARVIS keeps recent turns in memory only and does not save a cloud chat history.", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
+                        Text("Your messages and recent chat context are sent over HTTPS to Cloudflare. Images are sent only when you submit them. Screen text stays in memory and is sent only when you ask about your screen. JARVIS does not save a cloud chat history.", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
                     }
                 },
                 confirmButton = { TextButton(onClick = { showSettings = false }) { Text("Close") } }
