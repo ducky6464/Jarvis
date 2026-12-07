@@ -406,6 +406,11 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             normalized in setOf("stop phone finder", "stop my phone ringing") -> JarvisResponse("Stopping the phone finder sound.", JarvisAction("phone_finder", "stop", false))
             normalized in setOf("emergency help", "open emergency dialer", "call emergency services") -> JarvisResponse("Opening the emergency dialer. Review the number and place the call yourself.", JarvisAction("emergency_dialer", "911", false))
             normalized in setOf("show connections", "connection status", "what is connected") -> JarvisResponse(connections.connectionStatus(), null)
+            normalized in setOf("call my emergency contact", "call emergency contact", "phone my emergency contact") -> {
+                val number = connections.emergencyNumber()
+                if (number.isNullOrBlank()) JarvisResponse("No emergency contact is saved. Add a trusted contact number in JARVIS settings first.", null)
+                else JarvisResponse("Opening the dialer for your saved contact. You must press Call yourself.", JarvisAction("emergency_contact", number, false))
+            }
             normalized.startsWith("search for ") -> {
                 val query = text.substringAfter("search for ").trim()
                 JarvisResponse("Searching for $query and preparing a summary.", JarvisAction("web_ai_search", query, false))
@@ -590,6 +595,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 "read_clipboard" -> return automation.readClipboardOnRequest()
                 "phone_finder" -> return if (action.value == "stop") JarvisPhoneFinder.stop() else JarvisPhoneFinder.start(this)
                 "emergency_dialer" -> startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:911")))
+                "emergency_contact" -> startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:${Uri.encode(action.value)}")))
                 "maps_search" -> {
                     val uri = Uri.parse("https://www.google.com/maps/dir/?api=1&destination=" + Uri.encode(action.value))
                     startActivity(Intent(Intent.ACTION_VIEW, uri))
@@ -876,6 +882,7 @@ private fun JarvisScreen(
     var haToken by remember { mutableStateOf("") }
     var pcUrl by remember { mutableStateOf(agePrefs.getString("pc_url_draft", "") ?: "") }
     var pcToken by remember { mutableStateOf("") }
+    var emergencyNumber by remember { mutableStateOf(agePrefs.getString("emergency_number_draft", "") ?: "") }
     val messages = remember { mutableStateListOf(ChatMessage("JARVIS is online. Ask me anything.", false)) }
 
     fun submitVoicePhrase(phrase: String) {
@@ -1125,7 +1132,19 @@ private fun JarvisScreen(
                                 .onFailure { Toast.makeText(appContext, "Check the address and token", Toast.LENGTH_SHORT).show() }
                         }, modifier = Modifier.fillMaxWidth()) { Text("Save PC companion connection") }
                         Text("Tokens are encrypted with Android Keystore. Home Assistant must be reachable on your network. PC control needs the companion program running on your computer. Use HTTPS or a trusted private Wi-Fi network.", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
+                        Text("TRUSTED EMERGENCY CONTACT", color = Color(0xFF54D6FF), style = MaterialTheme.typography.labelLarge)
+                        OutlinedTextField(value = emergencyNumber, onValueChange = { emergencyNumber = it; agePrefs.edit().putString("emergency_number_draft", it).apply() }, modifier = Modifier.fillMaxWidth(), singleLine = true, placeholder = { Text("Phone number") })
+                        OutlinedButton(onClick = {
+                            runCatching { connections.saveEmergencyNumber(emergencyNumber); Toast.makeText(appContext, "Emergency contact saved", Toast.LENGTH_SHORT).show() }
+                                .onFailure { Toast.makeText(appContext, "Enter a valid phone number", Toast.LENGTH_SHORT).show() }
+                        }, modifier = Modifier.fillMaxWidth()) { Text("Save emergency contact") }
+                        Text("The emergency shortcut only opens the phone dialer. JARVIS never places the call automatically. Use 911 for immediate danger in the United States.", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
                         Text("VOICE PROFILES", color = Color(0xFF54D6FF), style = MaterialTheme.typography.labelLarge)
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            OutlinedButton(onClick = { speechRate = 1.0f; speechPitch = 1.0f; agePrefs.edit().putFloat("speech_rate", 1.0f).putFloat("speech_pitch", 1.0f).apply() }, modifier = Modifier.weight(1f)) { Text("Standard") }
+                            OutlinedButton(onClick = { speechRate = 0.85f; speechPitch = 0.9f; agePrefs.edit().putFloat("speech_rate", 0.85f).putFloat("speech_pitch", 0.9f).apply() }, modifier = Modifier.weight(1f)) { Text("Calm") }
+                            OutlinedButton(onClick = { speechRate = 1.2f; speechPitch = 1.1f; agePrefs.edit().putFloat("speech_rate", 1.2f).putFloat("speech_pitch", 1.1f).apply() }, modifier = Modifier.weight(1f)) { Text("Energetic") }
+                        }
                         Text("JARVIS has manual voice presets through speech speed and pitch. Automatic speaker identification is not supported by Android's standard speech recognition service, so it will not guess who is speaking.", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
                         Text("ANDROID ASSISTANT", color = Color(0xFF54D6FF), style = MaterialTheme.typography.labelLarge)
                         OutlinedButton(onClick = onNotifications, modifier = Modifier.fillMaxWidth()) { Text("Notification access") }
