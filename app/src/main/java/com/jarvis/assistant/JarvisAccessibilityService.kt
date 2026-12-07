@@ -23,7 +23,11 @@ class JarvisAccessibilityService : AccessibilityService() {
         if (packageName == "com.jarvis.assistant") return
         val parts = mutableListOf<String>()
         collectVisibleText(root, parts, 0)
-        JarvisScreenContext.update(packageName, parts.distinct().joinToString(" | ").take(5000))
+        val appLabel = runCatching {
+            val info = packageManager.getApplicationInfo(packageName, 0)
+            packageManager.getApplicationLabel(info).toString()
+        }.getOrDefault(packageName)
+        JarvisScreenContext.update("$appLabel ($packageName)", parts.distinct().joinToString(" | ").take(5000))
         // Keep the most recent non-JARVIS app screenshot so opening JARVIS does not replace it.
         val now = System.currentTimeMillis()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && now - lastScreenshotAt >= 1400L) {
