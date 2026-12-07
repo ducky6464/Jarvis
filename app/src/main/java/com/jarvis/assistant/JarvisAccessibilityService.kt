@@ -2,6 +2,12 @@ package com.jarvis.assistant
 
 import android.accessibilityservice.AccessibilityService
 import android.os.Bundle
+import android.os.Build
+import android.graphics.Bitmap
+import android.view.Display
+import androidx.core.content.ContextCompat
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlin.coroutines.resume
 import android.os.Handler
 import android.os.Looper
 import android.view.accessibility.AccessibilityEvent
@@ -140,6 +146,36 @@ class JarvisAccessibilityService : AccessibilityService() {
         fun isEnabled() = instance != null
         fun execute(command: String, value: String = ""): String =
             instance?.runCommand(command, value) ?: "Screen control is not enabled. Turn on JARVIS in Android Accessibility settings first."
+
+        /** Captures the current display through Android Accessibility, after the user enables this service. */
+        suspend fun captureScreenshot(): Bitmap? {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
+            val service = instance ?: return null
+            return suspendCancellableCoroutine { continuation ->
+                try {
+                    service.takeScreenshot(
+                        Display.DEFAULT_DISPLAY,
+                        ContextCompat.getMainExecutor(service),
+                        object : AccessibilityService.TakeScreenshotCallback {
+                            override fun onSuccess(screenshot: AccessibilityService.ScreenshotResult) {
+                                val bitmap = runCatching {
+                                    Bitmap.wrapHardwareBuffer(screenshot.hardwareBuffer, screenshot.colorSpace)
+                                        ?.copy(Bitmap.Config.ARGB_8888, false)
+                                }.getOrNull()
+                                runCatching { screenshot.hardwareBuffer.close() }
+                                if (continuation.isActive) continuation.resume(bitmap)
+                            }
+
+                            override fun onFailure(errorCode: Int) {
+                                if (continuation.isActive) continuation.resume(null)
+                            }
+                        }
+                    )
+                } catch (_: Exception) {
+                    if (continuation.isActive) continuation.resume(null)
+                }
+            }
+        }
     }
 }
 
