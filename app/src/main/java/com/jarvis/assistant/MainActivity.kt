@@ -423,7 +423,9 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             normalized.startsWith("turn on ") || normalized.startsWith("turn off ") -> {
                 val turnOn = normalized.startsWith("turn on ")
                 val target = text.substringAfter(if (turnOn) "turn on " else "turn off ").trim()
-                val entity = if (target.contains(".")) target else "light." + target.lowercase(Locale.ROOT).replace(Regex("""[^a-z0-9_]+"""), "_").trim('_')
+                val domainHint = if (target.lowercase(Locale.ROOT).endsWith(" switch")) "switch" else "light"
+                val friendlyTarget = target.lowercase(Locale.ROOT).removePrefix("the ").removeSuffix(" lights").removeSuffix(" light").removeSuffix(" switches").removeSuffix(" switch").trim()
+                val entity = if (target.contains(".")) target else domainHint + "." + friendlyTarget.replace(Regex("""[^a-z0-9_]+"""), "_").trim('_')
                 val domain = entity.substringBefore(".")
                 val service = if (turnOn) "$domain/turn_on" else "$domain/turn_off"
                 JarvisResponse("Sending the ${if (turnOn) "turn on" else "turn off"} request to Home Assistant for $entity.", JarvisAction("home_assistant", "$service|$entity", false))
