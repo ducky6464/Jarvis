@@ -60,12 +60,20 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private var pendingAction by mutableStateOf<JarvisAction?>(null)
     private var pendingReply: ((String) -> Unit)? = null
     private var notificationLines by mutableStateOf(emptyList<String>())
+    private var pendingWakeCommand by mutableStateOf<String?>(null)
+    private var startWakeAfterPermission = false
     // Recent turns are held in memory only and discarded when the process ends.
     private val recentConversation = mutableListOf<Pair<String, String>>()
 
     private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
     private val microphonePermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) startSpeechRecognition() else {
+        if (granted) {
+            if (startWakeAfterPermission) {
+                startWakeAfterPermission = false
+                startWakeListeningService()
+            } else startSpeechRecognition()
+        } else {
+            startWakeAfterPermission = false
             speechCallback?.invoke("Microphone permission was denied.")
             speechCallback = null
         }
@@ -73,6 +81,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        pendingWakeCommand = intent?.getStringExtra(JarvisWakeWordService.EXTRA_WAKE_COMMAND)
         tts = TextToSpeech(this, this)
         brain = JarvisBrain(applicationContext)
         if (SpeechRecognizer.isRecognitionAvailable(this)) recognizer = SpeechRecognizer.createSpeechRecognizer(this)
@@ -96,9 +105,37 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
                 },
                 onAssistantRole = { requestAssistantRole() },
-                onAccessibility = { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+                onAccessibility = { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
+                wakeCommand = pendingWakeCommand,
+                onWakeCommandConsumed = { pendingWakeCommand = null },
+                onWakeStart = { startWakeListening() },
+                onWakeStop = { stopWakeListening() }
             )
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        pendingWakeCommand = intent.getStringExtra(JarvisWakeWordService.EXTRA_WAKE_COMMAND)
+    }
+
+    private fun startWakeListening() {
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            startWakeListeningService()
+        } else {
+            startWakeAfterPermission = true
+            microphonePermission.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+
+    private fun startWakeListeningService() {
+        val service = Intent(this, JarvisWakeWordService::class.java)
+        ContextCompat.startForegroundService(this, service)
+    }
+
+    private fun stopWakeListening() {
+        startService(Intent(this, JarvisWakeWordService::class.java).setAction(JarvisWakeWordService.ACTION_STOP))
     }
 
     override fun onResume() {
@@ -548,7 +585,11 @@ private fun JarvisScreen(
     onNotifications: () -> Unit,
     onRequestNotifications: () -> Unit,
     onAssistantRole: () -> Unit,
-    onAccessibility: () -> Unit
+    onAccessibility: () -> Unit,
+    wakeCommand: String?,
+    onWakeCommandConsumed: () -> Unit,
+    onWakeStart: () -> Unit,
+    onWakeStop: () -> Unit
 ) {
     var input by remember { mutableStateOf("") }
     var selectedImage by remember { mutableStateOf<Uri?>(null) }
@@ -561,6 +602,17 @@ private fun JarvisScreen(
     var ageGroup by remember { mutableStateOf(agePrefs.getString("age_group", "under18") ?: "under18") }
     var ageMenuExpanded by remember { mutableStateOf(false) }
     val messages = remember { mutableStateListOf(ChatMessage("JARVIS is online. Ask me anything.", false)) }
+
+    LaunchedEffect(wakeCommand) {
+        val command = wakeCommand?.trim()
+        if (!command.isNullOrBlank()) {
+            messages.add(ChatMessage(command, true))
+            val responseIndex = messages.size
+            messages.add(ChatMessage("Thinking…", false))
+            onSend(command, null) { messages[responseIndex] = ChatMessage(it, false) }
+        }
+        if (wakeCommand != null) onWakeCommandConsumed()
+    }
 
     MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xFF54D6FF), background = Color(0xFF080D14), surface = Color(0xFF111B27))) {
         Scaffold(
@@ -735,6 +787,9 @@ private fun JarvisScreen(
                         OutlinedButton(onClick = onAccessibility, modifier = Modifier.fillMaxWidth()) { Text("Enable screen control (Accessibility)") }
                         Text("Screen control is optional. When enabled, JARVIS can perform only the actions you explicitly request, such as tapping visible text, entering text, scrolling, and system navigation. Android displays this permission separately and you can turn it off at any time.", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
                         OutlinedButton(onClick = onAssistantRole, modifier = Modifier.fillMaxWidth()) { Text("Set as default assistant") }
+                        OutlinedButton(onClick = onWakeStart, modifier = Modifier.fillMaxWidth()) { Text("Start Hey JARVIS listening") }
+                        OutlinedButton(onClick = onWakeStop, modifier = Modifier.fillMaxWidth()) { Text("Stop Hey JARVIS listening") }
+                        Text("Hands-free listening uses the phone's speech recognition service and keeps a microphone notification visible. It can use battery and may depend on your speech provider.", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
                         OutlinedButton(onClick = { showWakeInfo = true; showSettings = false }, modifier = Modifier.fillMaxWidth()) { Text("Hey JARVIS information") }
 
                         Text("PRIVACY", color = Color(0xFF54D6FF), style = MaterialTheme.typography.labelLarge)
@@ -748,7 +803,7 @@ private fun JarvisScreen(
             AlertDialog(
                 onDismissRequest = { showWakeInfo = false },
                 title = { Text("Hey JARVIS") },
-                text = { Text("A real offline Hey JARVIS wake-word engine is not included yet. Android requires a dedicated wake-word model and a foreground microphone service. The regular speech recognizer is not a reliable always-on wake-word detector. Push-to-talk works now; the default assistant can open JARVIS chat.") },
+                text = { Text("Start hands-free listening in Settings. JARVIS keeps a visible microphone notification while listening. Say “Hey JARVIS” followed by a command. Listening can use battery and depends on the speech recognition service installed on your phone. You can stop it from Settings or the notification.") },
                 confirmButton = { TextButton(onClick = { showWakeInfo = false }) { Text("OK") } }
             )
         }
