@@ -344,7 +344,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 else -> executeAction(action)
             }
             results.add((index + 1).toString() + ". " + reply)
-            if (action?.needsConfirmation == true || action?.type in setOf("screen_control", "set_alarm", "set_timer", "set_reminder", "set_brightness", "send_sms", "power_menu", "emergency_dialer", "emergency_contact", "home_assistant", "pc_command", "phone_finder")) break
+            val blockedAction = action?.type?.let { it in setOf("screen_control", "set_alarm", "set_timer", "set_reminder", "set_brightness", "send_sms", "power_menu", "emergency_dialer", "emergency_contact", "home_assistant", "pc_command", "phone_finder") } == true
+            if (action?.needsConfirmation == true || blockedAction) break
         }
         return results.joinToString("\n")
     }
