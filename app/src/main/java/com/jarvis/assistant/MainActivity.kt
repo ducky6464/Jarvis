@@ -230,7 +230,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         val skillSteps = brain.resolveSkill(text)
         if (skillSteps != null) {
             if (skillSteps.isEmpty()) callback("I couldn't find that skill, or it no longer passes the safe-command checks.")
-            else scope.launch { callback("Running your saved skill.\\n" + executeSafeSteps(skillSteps)) }
+            else scope.launch { callback("Running your saved skill.\n" + executeSafeSteps(skillSteps)) }
             return
         }
         val skillSteps = brain.resolveSkill(text)
@@ -243,17 +243,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         if (automationResult.handled) {
             if (automationResult.steps.isEmpty()) callback(automationResult.reply)
             else scope.launch {
-                val results = mutableListOf<String>()
-                for (step in automationResult.steps) {
-                    val stepResult = localResponse(step, JarvisScreenContext.snapshot())
-                    val action = stepResult.action
-                    if (action == null) results.add(stepResult.reply)
-                    else if (action.needsConfirmation || action.type in setOf("screen_control", "set_alarm", "set_timer", "set_reminder", "set_brightness", "send_sms", "power_menu")) {
-                        results.add("Stopped before a sensitive action: $step")
-                        break
-                    } else results.add(executeAction(action))
-                }
-                callback(automationResult.reply + "\n" + results.mapIndexed { i, value -> "${i + 1}. $value" }.joinToString("\n"))
+                callback(automationResult.reply + "\n" + executeSafeSteps(automationResult.steps))
             }
             return
         }
@@ -349,25 +339,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             results.add((index + 1).toString() + ". " + reply)
             if (action?.needsConfirmation == true || action?.type in setOf("screen_control", "set_alarm", "set_timer", "set_reminder", "set_brightness", "send_sms", "power_menu", "emergency_dialer", "emergency_contact", "home_assistant", "pc_command", "phone_finder")) break
         }
-        return results.joinToString("\\n")
-    }
-
-    private suspend fun executeSafeSteps(steps: List<String>): String {
-        val results = mutableListOf<String>()
-        for ((index, step) in steps.withIndex()) {
-            val result = localResponse(step, JarvisScreenContext.snapshot())
-            val action = result.action
-            val reply = when {
-                action == null -> result.reply
-                action.needsConfirmation || action.type in setOf("screen_control", "set_alarm", "set_timer", "set_reminder", "set_brightness", "send_sms", "power_menu", "emergency_dialer", "emergency_contact", "home_assistant", "pc_command", "phone_finder") ->
-                    "Stopped before a sensitive or connected action: $step"
-                action.type in setOf("web_ai_search", "weather") -> runConnectedAction(action)
-                else -> executeAction(action)
-            }
-            results.add((index + 1).toString() + ". " + reply)
-            if (action?.needsConfirmation == true || action?.type in setOf("screen_control", "set_alarm", "set_timer", "set_reminder", "set_brightness", "send_sms", "power_menu", "emergency_dialer", "emergency_contact", "home_assistant", "pc_command", "phone_finder")) break
-        }
-        return results.joinToString("\\n")
+        return results.joinToString("\n")
     }
 
     private fun summarizeDocument(uri: Uri, callback: (String) -> Unit) {
