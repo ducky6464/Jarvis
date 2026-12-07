@@ -331,11 +331,11 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
 
     private fun localResponse(text: String, activeScreenContext: String = ""): JarvisResponse {
         val normalized = text.lowercase(Locale.ROOT)
-        val latestVideoMatch = Regex("""^(?:please\s+)?(?:(?:search|find)(?:\s+for)?\s+)?(.+?)\s+and\s+(?:open|play)\s+(?:(?:his|her|their|the)\s+)?(?:most\s+recent|latest|newest)\s+video[?.!]*$""", RegexOption.IGNORE_CASE).matchEntire(text.trim())
+        val latestVideoMatch = Regex("""^(?:please\s+)?(?:(?:(?:search|find)(?:\s+for)?\s+)?(.+?)\s+and\s+(?:open|play)\s+(?:(?:his|her|their|the)\s+)?(?:most\s+recent|latest|newest|recent)\s+video|(?:open|play|find|search(?:\s+for)?)\s+(.+?)(?:'s)?\s+(?:most\s+recent|recent|latest|newest)\s+video|(?:open|play)\s+(?:the\s+)?(?:most\s+recent|recent|latest|newest)\s+video\s+from\s+(.+?))[?.!]*$""", RegexOption.IGNORE_CASE).matchEntire(text.trim())
         val youtubeContext = activeScreenContext.contains("com.google.android.youtube", ignoreCase = true)
         return when {
             latestVideoMatch != null -> {
-                val creator = latestVideoMatch.groupValues[1].trim()
+                val creator = latestVideoMatch.groupValues.drop(1).firstOrNull { it.isNotBlank() }?.trim().orEmpty()
                 JarvisResponse("Finding the newest public upload from $creator.", JarvisAction("youtube_latest_video", creator, false))
             }
             normalized.matches(Regex("""^(what'?s|what is|tell me)\s+(your|ur)\s+name\??$""")) ||
