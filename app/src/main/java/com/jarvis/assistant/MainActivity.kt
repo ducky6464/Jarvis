@@ -541,7 +541,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 "open_settings" -> startActivity(Intent(Settings.ACTION_SETTINGS))
                 "read_clipboard" -> return automation.readClipboardOnRequest()
                 "maps_search" -> {
-                    val uri = Uri.parse("https://www.google.com/maps/search/?api=1&query=" + Uri.encode(action.value))
+                    val uri = Uri.parse("https://www.google.com/maps/dir/?api=1&destination=" + Uri.encode(action.value))
                     startActivity(Intent(Intent.ACTION_VIEW, uri))
                 }
                 "open_accessibility_settings" -> startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
