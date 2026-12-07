@@ -1,1 +1,2 @@
-JARVIS 0.12.0 final source verification trigger. All current Android and Worker changes are committed.
+JARVIS 0.12.0 latest source head: db458b9cd5025d62b4e06a0eb08d2cfa92102e18
+Trigger Android CI verification for the complete feature set.
