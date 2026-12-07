@@ -61,6 +61,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private var pendingReply: ((String) -> Unit)? = null
     private var notificationLines by mutableStateOf(emptyList<String>())
     private var pendingWakeCommand by mutableStateOf<String?>(null)
+    private var pendingScreenImageUri by mutableStateOf<Uri?>(null)
     private var startWakeAfterPermission = false
     // Recent turns are held in memory only and discarded when the process ends.
     private val recentConversation = mutableListOf<Pair<String, String>>()
@@ -82,6 +83,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         pendingWakeCommand = intent?.getStringExtra(JarvisWakeWordService.EXTRA_WAKE_COMMAND)
+        pendingScreenImageUri = intent?.getStringExtra(JarvisVoiceSession.EXTRA_SCREENSHOT_PATH)?.let { Uri.fromFile(java.io.File(it)) }
         tts = TextToSpeech(this, this)
         brain = JarvisBrain(applicationContext)
         if (SpeechRecognizer.isRecognitionAvailable(this)) recognizer = SpeechRecognizer.createSpeechRecognizer(this)
@@ -108,6 +110,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 onAccessibility = { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
                 wakeCommand = pendingWakeCommand,
                 onWakeCommandConsumed = { pendingWakeCommand = null },
+                initialImageUri = pendingScreenImageUri,
+                onInitialImageConsumed = { pendingScreenImageUri = null },
                 onWakeStart = { startWakeListening() },
                 onWakeStop = { stopWakeListening() }
             )
@@ -118,6 +122,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         super.onNewIntent(intent)
         setIntent(intent)
         pendingWakeCommand = intent.getStringExtra(JarvisWakeWordService.EXTRA_WAKE_COMMAND)
+        pendingScreenImageUri = intent.getStringExtra(JarvisVoiceSession.EXTRA_SCREENSHOT_PATH)?.let { Uri.fromFile(java.io.File(it)) }
     }
 
     private fun startWakeListening() {
@@ -588,12 +593,18 @@ private fun JarvisScreen(
     onAccessibility: () -> Unit,
     wakeCommand: String?,
     onWakeCommandConsumed: () -> Unit,
+    initialImageUri: Uri?,
+    onInitialImageConsumed: () -> Unit,
     onWakeStart: () -> Unit,
     onWakeStop: () -> Unit
 ) {
     var input by remember { mutableStateOf("") }
     var selectedImage by remember { mutableStateOf<Uri?>(null) }
     val imagePicker = androidx.activity.compose.rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { selectedImage = it }
+    LaunchedEffect(initialImageUri) {
+        if (initialImageUri != null) selectedImage = initialImageUri
+        if (initialImageUri != null) onInitialImageConsumed()
+    }
     var listening by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     var showWakeInfo by remember { mutableStateOf(false) }
