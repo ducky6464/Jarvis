@@ -95,7 +95,7 @@ export default {
       const result = await env.AI.run(model, { messages, max_tokens: 420, temperature: 0.55, top_p: 0.9 });
       const reply = extractReply(result);
       if (!reply) return json({ error: "The AI service returned no text. Please try again." }, 502);
-      return json({ reply, provider: "Cloudflare Workers AI", model: MODEL, usage: result?.usage || null });
+      return json({ reply, provider: "Cloudflare Workers AI", model, usage: result?.usage || null });
     } catch (error) {
       const detail = String(error?.message || error || "");
       if (/quota|limit|neuron|billing/i.test(detail)) return json({ error: "JARVIS has reached the free AI allowance for today. It will be available again after the daily reset. No paid fallback is enabled." }, 429);
