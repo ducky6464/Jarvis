@@ -909,7 +909,7 @@ private fun JarvisScreen(
     var haToken by remember { mutableStateOf("") }
     var pcUrl by remember { mutableStateOf(agePrefs.getString("pc_url_draft", "") ?: "") }
     var pcToken by remember { mutableStateOf("") }
-    var emergencyNumber by remember { mutableStateOf(agePrefs.getString("emergency_number_draft", "") ?: "") }
+    var emergencyNumber by remember { mutableStateOf(JarvisConnections(appContext).emergencyNumber() ?: "") }
     val messages = remember { mutableStateListOf(ChatMessage("JARVIS is online. Ask me anything.", false)) }
 
     fun submitVoicePhrase(phrase: String) {
@@ -1160,7 +1160,7 @@ private fun JarvisScreen(
                         }, modifier = Modifier.fillMaxWidth()) { Text("Save PC companion connection") }
                         Text("Tokens are encrypted with Android Keystore. Home Assistant must be reachable on your network. PC control needs the companion program running on your computer. Use HTTPS or a trusted private Wi-Fi network.", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
                         Text("TRUSTED EMERGENCY CONTACT", color = Color(0xFF54D6FF), style = MaterialTheme.typography.labelLarge)
-                        OutlinedTextField(value = emergencyNumber, onValueChange = { emergencyNumber = it; agePrefs.edit().putString("emergency_number_draft", it).apply() }, modifier = Modifier.fillMaxWidth(), singleLine = true, placeholder = { Text("Phone number") })
+                        OutlinedTextField(value = emergencyNumber, onValueChange = { emergencyNumber = it }, modifier = Modifier.fillMaxWidth(), singleLine = true, placeholder = { Text("Phone number") })
                         OutlinedButton(onClick = {
                             runCatching { connections.saveEmergencyNumber(emergencyNumber); Toast.makeText(appContext, "Emergency contact saved", Toast.LENGTH_SHORT).show() }
                                 .onFailure { Toast.makeText(appContext, "Enter a valid phone number", Toast.LENGTH_SHORT).show() }
