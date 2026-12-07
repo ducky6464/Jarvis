@@ -1168,7 +1168,7 @@ private fun JarvisScreen(
                         Text("TRUSTED EMERGENCY CONTACT", color = Color(0xFF54D6FF), style = MaterialTheme.typography.labelLarge)
                         OutlinedTextField(value = emergencyNumber, onValueChange = { emergencyNumber = it }, modifier = Modifier.fillMaxWidth(), singleLine = true, placeholder = { Text("Phone number") })
                         OutlinedButton(onClick = {
-                            runCatching { connections.saveEmergencyNumber(emergencyNumber); Toast.makeText(appContext, "Emergency contact saved", Toast.LENGTH_SHORT).show() }
+                            runCatching { JarvisConnections(appContext).saveEmergencyNumber(emergencyNumber); Toast.makeText(appContext, "Emergency contact saved", Toast.LENGTH_SHORT).show() }
                                 .onFailure { Toast.makeText(appContext, "Enter a valid phone number", Toast.LENGTH_SHORT).show() }
                         }, modifier = Modifier.fillMaxWidth()) { Text("Save emergency contact") }
                         Text("The emergency shortcut only opens the phone dialer. JARVIS never places the call automatically. Use 911 for immediate danger in the United States.", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
