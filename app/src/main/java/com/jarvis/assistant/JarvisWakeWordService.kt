@@ -51,7 +51,9 @@ class JarvisWakeWordService : Service() {
             stopSelf()
             return
         }
-        recognizer = SpeechRecognizer.createSpeechRecognizer(this)
+        recognizer = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && SpeechRecognizer.isOnDeviceRecognitionAvailable(this))
+            SpeechRecognizer.createOnDeviceSpeechRecognizer(this)
+        else SpeechRecognizer.createSpeechRecognizer(this)
         listenAgain()
     }
 
@@ -71,6 +73,9 @@ class JarvisWakeWordService : Service() {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault())
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+            putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 900L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 650L)
         }
         recognizer?.setRecognitionListener(object : RecognitionListener {
             override fun onReadyForSpeech(params: android.os.Bundle?) {}
@@ -102,15 +107,19 @@ class JarvisWakeWordService : Service() {
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
                         .putExtra(EXTRA_WAKE_COMMAND, command)
                     startActivity(launch)
-                    // Give JARVIS time to speak its wake response before listening again.
-                    handler.postDelayed({ listenAgain() }, if (command.isNotBlank()) 2600 else 3800)
+                    if (command.isNotBlank()) {
+                        stopSelf()
+                    } else {
+                        // Listen for one follow-up command, then release the microphone.
+                        handler.postDelayed({ listenAgain() }, 3200)
+                    }
                 } else if (awaitingCommand && heard.isNotBlank()) {
                     awaitingCommand = false
                     val launch = Intent(this@JarvisWakeWordService, MainActivity::class.java)
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
                         .putExtra(EXTRA_WAKE_COMMAND, heard)
                     startActivity(launch)
-                    handler.postDelayed({ listenAgain() }, 2600)
+                    stopSelf()
                 } else {
                     handler.postDelayed({ listenAgain() }, 350)
                 }
