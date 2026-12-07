@@ -887,6 +887,7 @@ private fun JarvisScreen(
 ) {
     var input by remember { mutableStateOf("") }
     var selectedImage by remember { mutableStateOf<Uri?>(null) }
+    val messages = remember { mutableStateListOf(ChatMessage("JARVIS is online. Ask me anything.", false)) }
     val imagePicker = androidx.activity.compose.rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { selectedImage = it }
     val filePicker = androidx.activity.compose.rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
@@ -914,7 +915,6 @@ private fun JarvisScreen(
     var pcUrl by remember { mutableStateOf(agePrefs.getString("pc_url_draft", "") ?: "") }
     var pcToken by remember { mutableStateOf("") }
     var emergencyNumber by remember { mutableStateOf(JarvisConnections(appContext).emergencyNumber() ?: "") }
-    val messages = remember { mutableStateListOf(ChatMessage("JARVIS is online. Ask me anything.", false)) }
 
     fun submitVoicePhrase(phrase: String) {
         if (phrase.isBlank()) return
