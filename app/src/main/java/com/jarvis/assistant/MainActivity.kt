@@ -1190,7 +1190,7 @@ private fun JarvisScreen(
                         OutlinedButton(onClick = { showWakeInfo = true; showSettings = false }, modifier = Modifier.fillMaxWidth()) { Text("Hey JARVIS information") }
 
                         Text("PRIVACY", color = Color(0xFF54D6FF), style = MaterialTheme.typography.labelLarge)
-                        Text("Your messages and recent chat context are sent over HTTPS to Cloudflare. Images and the cached app screenshot are sent only when you submit a question about them. Screen text and the latest screenshot stay in memory. JARVIS does not save a cloud chat history.", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
+                        Text("Your messages and recent chat context are sent over HTTPS to Cloudflare. Images, selected document text, and the cached app screenshot are sent only when you submit a request that uses them. Screen text and the latest screenshot stay in memory. JARVIS does not save a cloud chat history. Home Assistant and PC tokens, plus the saved emergency number, are encrypted with Android Keystore.", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
                     }
                 },
                 confirmButton = { TextButton(onClick = { showSettings = false }) { Text("Close") } }
