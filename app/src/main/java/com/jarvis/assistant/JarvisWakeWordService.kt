@@ -7,6 +7,8 @@ import android.app.NotificationManager
 import android.app.Service
 import android.app.PendingIntent
 import android.content.Intent
+import android.media.AudioManager
+import android.media.AudioPlaybackConfiguration
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Handler
@@ -20,14 +22,33 @@ import androidx.core.content.ContextCompat
 import java.util.Locale
 
 /**
- * Opt-in hands-free wake phrase listener. It runs only after the user starts it
- * from JARVIS while the app is visible, and shows a permanent microphone notice.
+ * Opt-in wake phrase listener. It pauses microphone capture while another app
+ * plays audio, and releases the microphone after handling one command.
  */
 class JarvisWakeWordService : Service() {
     private val handler = Handler(Looper.getMainLooper())
     private var recognizer: SpeechRecognizer? = null
     private var listening = false
     private var awaitingCommand = false
+    private var pausedForMedia = false
+    private var audioManager: AudioManager? = null
+    private val playbackCallback = object : AudioManager.AudioPlaybackCallback() {
+        override fun onPlaybackConfigChanged(configs: MutableList<AudioPlaybackConfiguration>?) {
+            val mediaIsPlaying = configs.orEmpty().any {
+                it.playerState == AudioPlaybackConfiguration.PLAYER_STATE_STARTED
+            }
+            if (mediaIsPlaying) {
+                pausedForMedia = true
+                if (listening) {
+                    listening = false
+                    runCatching { recognizer?.cancel() }
+                }
+            } else {
+                pausedForMedia = false
+                listenAgain()
+            }
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -40,7 +61,7 @@ class JarvisWakeWordService : Service() {
         val notification = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_jarvis)
             .setContentTitle("JARVIS is listening")
-            .setContentText("Say “Hey JARVIS” followed by a command.")
+            .setContentText("Say “Hey JARVIS” while media is paused. Listening pauses during playback.")
             .addAction(R.drawable.ic_jarvis, "Stop", stopIntent)
             .setOngoing(true)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
@@ -54,7 +75,11 @@ class JarvisWakeWordService : Service() {
         recognizer = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && SpeechRecognizer.isOnDeviceRecognitionAvailable(this))
             SpeechRecognizer.createOnDeviceSpeechRecognizer(this)
         else SpeechRecognizer.createSpeechRecognizer(this)
-        listenAgain()
+        audioManager = getSystemService(AudioManager::class.java)
+        audioManager?.registerAudioPlaybackCallback(playbackCallback, handler)
+        val activePlayback = audioManager?.activePlaybackConfigurations.orEmpty()
+        pausedForMedia = activePlayback.any { it.playerState == AudioPlaybackConfiguration.PLAYER_STATE_STARTED }
+        if (!pausedForMedia) listenAgain()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -66,7 +91,7 @@ class JarvisWakeWordService : Service() {
     }
 
     private fun listenAgain() {
-        if (listening || recognizer == null) return
+        if (listening || recognizer == null || pausedForMedia) return
         listening = true
         val speechIntent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
@@ -87,7 +112,7 @@ class JarvisWakeWordService : Service() {
                 listening = false
                 if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
                     stopSelf()
-                } else {
+                } else if (!pausedForMedia) {
                     handler.postDelayed({ listenAgain() }, if (error == SpeechRecognizer.ERROR_CLIENT) 1500 else 900)
                 }
             }
@@ -120,7 +145,7 @@ class JarvisWakeWordService : Service() {
                         .putExtra(EXTRA_WAKE_COMMAND, heard)
                     startActivity(launch)
                     stopSelf()
-                } else {
+                } else if (!pausedForMedia) {
                     handler.postDelayed({ listenAgain() }, 350)
                 }
             }
@@ -142,6 +167,8 @@ class JarvisWakeWordService : Service() {
 
     override fun onDestroy() {
         handler.removeCallbacksAndMessages(null)
+        runCatching { audioManager?.unregisterAudioPlaybackCallback(playbackCallback) }
+        audioManager = null
         runCatching { recognizer?.cancel() }
         recognizer?.destroy()
         recognizer = null
