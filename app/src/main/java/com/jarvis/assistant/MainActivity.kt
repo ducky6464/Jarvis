@@ -25,6 +25,12 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -670,20 +676,38 @@ private fun JarvisScreen(
         Scaffold(
             topBar = {
                 TopAppBar(
-                    title = { Text("JARVIS", color = Color(0xFF54D6FF)) },
+                    title = {
+                        Column {
+                            Text("J.A.R.V.I.S", color = Color(0xFF65E4FF), fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
+                            Text("PERSONAL AI SYSTEM", color = Color(0xFF6F8FA5), style = MaterialTheme.typography.labelSmall, letterSpacing = 1.5.sp)
+                        }
+                    },
                     actions = { TextButton(onClick = { showSettings = true }) { Text("Settings") } },
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = Color(0xFF080D14))
                 )
             },
             containerColor = Color(0xFF080D14)
         ) { padding ->
-            Column(Modifier.fillMaxSize().padding(padding).padding(12.dp)) {
-                Row(Modifier.fillMaxWidth().padding(bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Surface(color = Color(0xFF102638), shape = RoundedCornerShape(50.dp)) {
-                        Text("  CLOUD AI CONNECTED  ", color = Color(0xFF8DEFC2), style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(vertical = 7.dp))
+            Column(Modifier.fillMaxSize().background(
+                androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color(0xFF07131F), Color(0xFF050A11), Color(0xFF0A1722)))
+            ).padding(padding).padding(12.dp)) {
+                Surface(
+                    color = Color(0xFF0B1C2A),
+                    shape = RoundedCornerShape(18.dp),
+                    border = BorderStroke(1.dp, Color(0xFF1B6682).copy(alpha = 0.65f)),
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp)
+                ) {
+                    Row(Modifier.padding(horizontal = 13.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Image(painter = painterResource(R.drawable.ic_jarvis), contentDescription = "JARVIS reactor logo", modifier = Modifier.size(54.dp))
+                        Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                            Text("J.A.R.V.I.S", color = Color(0xFF75E8FF), fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
+                            Text("STARK INDUSTRIES  /  AI CORE", color = Color(0xFF7896AC), style = MaterialTheme.typography.labelSmall, letterSpacing = 1.sp)
+                            Text("SYSTEM ONLINE  •  GRANITE 4.0", color = Color(0xFF8DEFC2), style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(top = 4.dp))
+                        }
+                        Surface(color = Color(0xFF103849), shape = RoundedCornerShape(50.dp)) {
+                            Text("LIVE", color = Color(0xFF79E8FF), style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp))
+                        }
                     }
-                    Spacer(Modifier.weight(1f))
-                    Text("GRANITE 4.0", color = Color(0xFF7896AC), style = MaterialTheme.typography.labelSmall)
                 }
 
                 LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(top = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -694,16 +718,20 @@ private fun JarvisScreen(
                             horizontalArrangement = if (message.fromUser) Arrangement.End else Arrangement.Start
                         ) {
                             Surface(
-                                color = if (message.fromUser) Color(0xFF123B50) else Color(0xFF202A3A),
+                                color = if (message.fromUser) Color(0xFF102C40) else Color(0xFF0D1B29),
                                 shape = RoundedCornerShape(
-                                    topStart = 18.dp, topEnd = 18.dp,
-                                    bottomEnd = if (message.fromUser) 5.dp else 18.dp,
-                                    bottomStart = if (message.fromUser) 18.dp else 5.dp
+                                    topStart = 16.dp, topEnd = 16.dp,
+                                    bottomEnd = if (message.fromUser) 5.dp else 16.dp,
+                                    bottomStart = if (message.fromUser) 16.dp else 5.dp
                                 ),
-                                tonalElevation = 2.dp,
-                                modifier = Modifier.widthIn(max = 300.dp)
+                                border = BorderStroke(1.dp, if (message.fromUser) Color(0xFF26799A).copy(alpha = 0.75f) else Color(0xFF1A526B).copy(alpha = 0.75f)),
+                                tonalElevation = 3.dp,
+                                modifier = Modifier.widthIn(max = 310.dp)
                             ) {
-                                Text(message.text, Modifier.padding(horizontal = 15.dp, vertical = 12.dp), color = Color(0xFFEAF4FF))
+                                Column(Modifier.padding(horizontal = 15.dp, vertical = 11.dp)) {
+                                    Text(if (message.fromUser) "YOU" else "J.A.R.V.I.S", color = if (message.fromUser) Color(0xFF75B8D3) else Color(0xFF5DDFFF), style = MaterialTheme.typography.labelSmall, letterSpacing = 1.5.sp)
+                                    Text(message.text, Modifier.padding(top = 5.dp), color = Color(0xFFEAF4FF))
+                                }
                             }
                             if (!message.fromUser && message.text != "Thinking…") {
                                 IconButton(onClick = { onSpeak(message.text) }) {
