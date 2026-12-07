@@ -205,26 +205,41 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         }
         val commandText = brain.resolveLearnedPhrase(text) ?: text
         scope.launch {
+            val commandResponse = localResponse(commandText)
+            val normalizedCommand = commandText.trim().lowercase(Locale.ROOT)
+            val asksAboutScreen = normalizedCommand in setOf(
+                "what's on my screen", "what is on my screen", "what am i looking at",
+                "what app is open", "which app is open", "describe my screen",
+                "read my screen", "look at my screen", "analyze my screen",
+                "what does my screen show", "what is this app showing"
+            ) || normalizedCommand.contains("what's on the screen") ||
+                normalizedCommand.contains("what is on the screen") ||
+                normalizedCommand.contains("describe this screen") ||
+                normalizedCommand.contains("what am i seeing on")
+            val screenContext = if (asksAboutScreen) JarvisScreenContext.snapshot() else ""
+            val capturedScreen = if (asksAboutScreen && imageUri == null) {
+                JarvisAccessibilityService.captureScreenshot()
+            } else null
             val imageData = imageUri?.let { runCatching { encodeImage(it) }.getOrNull() }
+                ?: capturedScreen?.let { bitmap ->
+                    runCatching { encodeBitmap(bitmap) }.getOrNull().also { bitmap.recycle() }
+                }
             if (imageUri != null && imageData == null) {
                 callback("I couldn't read that image. Try choosing another picture.")
                 return@launch
             }
-            val commandResponse = localResponse(commandText)
-            val normalizedCommand = commandText.trim().lowercase(Locale.ROOT)
-            val asksAboutScreen = normalizedCommand in setOf("what's on my screen", "what is on my screen", "what am i looking at", "what app is open", "which app is open", "describe my screen", "read my screen") ||
-                normalizedCommand.contains("what's on the screen") || normalizedCommand.contains("what is on the screen")
-            val screenContext = if (asksAboutScreen) JarvisScreenContext.snapshot() else ""
             val aiPrompt = if (asksAboutScreen) {
-                if (screenContext.isBlank()) "$commandText\n\nNo screen information is available. Do not guess what is open."
-                else "$commandText\n\nCurrent screen context supplied by Android Accessibility:\n$screenContext\nAnswer only from this visible content."
+                val visualNote = if (imageData == null) "\nA visual screenshot was not available. Do not guess about icons, images, layout, or other visual details."
+                    else "\nA screenshot of the current phone display is attached. Describe what is visibly shown."
+                if (screenContext.isBlank()) "$commandText$visualNote"
+                else "$commandText\n\nCurrent app and visible text from Android Accessibility:\n$screenContext$visualNote"
             } else commandText
             val deterministicCommand = commandResponse.action != null ||
                 normalizedCommand in setOf("time", "date", "help") ||
                 normalizedCommand.contains("what time") ||
                 normalizedCommand.contains("what date") ||
                 normalizedCommand.contains("today's date") ||
-                Regex("""^(?:please\s+)?(?:say|repeat(?:\s+after\s+me)?)\s+.+$""", RegexOption.IGNORE_CASE).matches(commandText.trim())
+                Regex("""^(?:please\s+)?(?:say|repeat(?:\s+after\s+me)?)\s+.+$""", RegexOption.IGNORE_CASE).matches(commandText.trim()) || normalizedCommand in setOf("say a bad word", "say a swear word", "tell me a bad word", "give me a bad word", "say a curse word")
 
             val response = if (deterministicCommand && imageData == null) {
                 commandResponse
@@ -249,6 +264,16 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         }
     }
 
+
+    private fun encodeBitmap(source: Bitmap): String {
+        val maxSide = 1280
+        val scale = minOf(1f, maxSide.toFloat() / maxOf(source.width, source.height))
+        val bitmap = if (scale < 1f) Bitmap.createScaledBitmap(source, (source.width * scale).toInt().coerceAtLeast(1), (source.height * scale).toInt().coerceAtLeast(1), true) else source
+        val bytes = ByteArrayOutputStream()
+        bitmap.compress(Bitmap.CompressFormat.JPEG, 78, bytes)
+        if (bitmap !== source) bitmap.recycle()
+        return "data:image/jpeg;base64," + Base64.encodeToString(bytes.toByteArray(), Base64.NO_WRAP)
+    }
 
     private suspend fun encodeImage(uri: Uri): String = withContext(Dispatchers.IO) {
         val source = contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
@@ -281,6 +306,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 JarvisResponse("I'm JARVIS, your Android assistant.", null)
             normalized.contains("what time") || normalized == "time" ->
                 JarvisResponse("It's ${SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date())}.", null)
+            normalized in setOf("say a bad word", "say a swear word", "tell me a bad word", "give me a bad word", "say a curse word") ->
+                JarvisResponse("Damn.", null)
             Regex("""^(?:please\s+)?(?:say|repeat(?:\s+after\s+me)?)\s+(.+)$""", RegexOption.IGNORE_CASE).matches(text.trim()) -> {
                 val phrase = Regex("""^(?:please\s+)?(?:say|repeat(?:\s+after\s+me)?)\s+(.+)$""", RegexOption.IGNORE_CASE)
                     .matchEntire(text.trim())?.groupValues?.get(1)?.trim().orEmpty()
@@ -622,14 +649,21 @@ private fun JarvisScreen(
     val messages = remember { mutableStateListOf(ChatMessage("JARVIS is online. Ask me anything.", false)) }
 
     LaunchedEffect(wakeCommand) {
-        val command = wakeCommand?.trim()
-        if (!command.isNullOrBlank()) {
-            messages.add(ChatMessage(command, true))
-            val responseIndex = messages.size
-            messages.add(ChatMessage("Thinking…", false))
-            onSend(command, null) { messages[responseIndex] = ChatMessage(it, false) }
+        if (wakeCommand != null) {
+            val command = wakeCommand.trim()
+            if (command.isBlank()) {
+                onSpeak("I'm listening. What can I do for you?")
+            } else {
+                messages.add(ChatMessage(command, true))
+                val responseIndex = messages.size
+                messages.add(ChatMessage("Thinking…", false))
+                onSend(command, null) { reply ->
+                    messages[responseIndex] = ChatMessage(reply, false)
+                    onSpeak(reply)
+                }
+            }
+            onWakeCommandConsumed()
         }
-        if (wakeCommand != null) onWakeCommandConsumed()
     }
 
     MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xFF54D6FF), background = Color(0xFF080D14), surface = Color(0xFF111B27))) {
