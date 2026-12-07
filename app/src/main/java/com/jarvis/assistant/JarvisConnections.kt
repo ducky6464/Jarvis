@@ -193,7 +193,7 @@ class JarvisConnections(private val context: Context) {
         if (uri.scheme == "http") {
             val privateIpv4 = host.startsWith("10.") || host.startsWith("192.168.") ||
                 host == "127.0.0.1" || host.startsWith("127.") ||
-                Regex("""^172\\.(1[6-9]|2[0-9]|3[0-1])\\.""").containsMatchIn(host)
+                Regex("""^172\.(1[6-9]|2[0-9]|3[0-1])\.""").containsMatchIn(host)
             require(privateIpv4 || host == "localhost" || host.endsWith(".local")) {
                 "Plain HTTP is only allowed for local network devices. Use HTTPS for remote servers."
             }
