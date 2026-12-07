@@ -712,7 +712,7 @@ private fun JarvisScreen(
                         }
                     }) { Icon(Icons.Default.Mic, contentDescription = "Speak", tint = Color(0xFF54D6FF)) }
                     IconButton(onClick = {
-                        val phrase = input.trim()
+                        val phrase = input.trim().ifBlank { if (selectedImage != null) "Describe this image." else "" }
                         if (phrase.isNotEmpty()) {
                             messages.add(ChatMessage(phrase, true))
                             input = ""
@@ -796,7 +796,7 @@ private fun JarvisScreen(
                         OutlinedButton(onClick = onNotifications, modifier = Modifier.fillMaxWidth()) { Text("Notification access") }
                         OutlinedButton(onClick = onRequestNotifications, modifier = Modifier.fillMaxWidth()) { Text("Allow reminders") }
                         OutlinedButton(onClick = onAccessibility, modifier = Modifier.fillMaxWidth()) { Text("Enable screen control (Accessibility)") }
-                        Text("Screen control is optional. When enabled, JARVIS can perform only the actions you explicitly request, such as tapping visible text, entering text, scrolling, and system navigation. Android displays this permission separately and you can turn it off at any time.", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
+                        Text("Screen control is optional. When enabled, JARVIS can perform only the actions you explicitly request, such as tapping visible text, entering text, scrolling, and system navigation. When Android shares a screenshot during an assistant request, it appears as an attachment; it is sent to image AI only when you submit a message.", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
                         OutlinedButton(onClick = onAssistantRole, modifier = Modifier.fillMaxWidth()) { Text("Set as default assistant") }
                         OutlinedButton(onClick = onWakeStart, modifier = Modifier.fillMaxWidth()) { Text("Start Hey JARVIS listening") }
                         OutlinedButton(onClick = onWakeStop, modifier = Modifier.fillMaxWidth()) { Text("Stop Hey JARVIS listening") }
