@@ -15,6 +15,7 @@ import android.view.accessibility.AccessibilityNodeInfo
 
 /** Optional bridge for user-requested actions and temporary screen context. */
 class JarvisAccessibilityService : AccessibilityService() {
+    private var lastScreenshotAt = 0L
     override fun onServiceConnected() { super.onServiceConnected(); instance = this }
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         val root = rootInActiveWindow ?: return
@@ -23,6 +24,41 @@ class JarvisAccessibilityService : AccessibilityService() {
         val parts = mutableListOf<String>()
         collectVisibleText(root, parts, 0)
         JarvisScreenContext.update(packageName, parts.distinct().joinToString(" | ").take(5000))
+        // Keep the most recent non-JARVIS app screenshot so opening JARVIS does not replace it.
+        val now = System.currentTimeMillis()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && now - lastScreenshotAt >= 1400L) {
+            lastScreenshotAt = now
+            captureExternalAppScreenshot()
+        }
+    }
+
+    private fun captureExternalAppScreenshot() {
+        runCatching {
+            takeScreenshot(
+                Display.DEFAULT_DISPLAY,
+                ContextCompat.getMainExecutor(this),
+                object : AccessibilityService.TakeScreenshotCallback {
+                    override fun onSuccess(screenshot: AccessibilityService.ScreenshotResult) {
+                        val captured = runCatching {
+                            Bitmap.wrapHardwareBuffer(screenshot.hardwareBuffer, screenshot.colorSpace)
+                                ?.copy(Bitmap.Config.ARGB_8888, false)
+                        }.getOrNull()
+                        runCatching { screenshot.hardwareBuffer.close() }
+                        if (captured != null) {
+                            val maxSide = 960
+                            val scale = minOf(1f, maxSide.toFloat() / maxOf(captured.width, captured.height))
+                            val saved = if (scale < 1f) Bitmap.createScaledBitmap(
+                                captured, (captured.width * scale).toInt().coerceAtLeast(1),
+                                (captured.height * scale).toInt().coerceAtLeast(1), true
+                            ) else captured
+                            if (saved !== captured) captured.recycle()
+                            JarvisScreenContext.updateScreenshot(saved)
+                        }
+                    }
+                    override fun onFailure(errorCode: Int) = Unit
+                }
+            )
+        }
     }
 
     private fun collectVisibleText(node: AccessibilityNodeInfo, output: MutableList<String>, depth: Int) {
@@ -147,35 +183,9 @@ class JarvisAccessibilityService : AccessibilityService() {
         fun execute(command: String, value: String = ""): String =
             instance?.runCommand(command, value) ?: "Screen control is not enabled. Turn on JARVIS in Android Accessibility settings first."
 
-        /** Captures the current display through Android Accessibility, after the user enables this service. */
-        suspend fun captureScreenshot(): Bitmap? {
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
-            val service = instance ?: return null
-            return suspendCancellableCoroutine { continuation ->
-                try {
-                    service.takeScreenshot(
-                        Display.DEFAULT_DISPLAY,
-                        ContextCompat.getMainExecutor(service),
-                        object : AccessibilityService.TakeScreenshotCallback {
-                            override fun onSuccess(screenshot: AccessibilityService.ScreenshotResult) {
-                                val bitmap = runCatching {
-                                    Bitmap.wrapHardwareBuffer(screenshot.hardwareBuffer, screenshot.colorSpace)
-                                        ?.copy(Bitmap.Config.ARGB_8888, false)
-                                }.getOrNull()
-                                runCatching { screenshot.hardwareBuffer.close() }
-                                if (continuation.isActive) continuation.resume(bitmap)
-                            }
-
-                            override fun onFailure(errorCode: Int) {
-                                if (continuation.isActive) continuation.resume(null)
-                            }
-                        }
-                    )
-                } catch (_: Exception) {
-                    if (continuation.isActive) continuation.resume(null)
-                }
-            }
-        }
+        /** Returns the last captured non-JARVIS app screen, never a screenshot of the chat itself. */
+        suspend fun captureScreenshot(): Bitmap? =
+            if (instance == null) null else JarvisScreenContext.screenshotCopy()
     }
 }
 
@@ -183,13 +193,26 @@ class JarvisAccessibilityService : AccessibilityService() {
 /** In-memory screen context from accessibility events. It is sent to AI only when the user asks about the screen. */
 object JarvisScreenContext {
     @Volatile private var latest = ""
+    @Volatile private var latestScreenshot: Bitmap? = null
 
     fun update(packageName: String, visibleText: String) {
         if (packageName.isBlank() && visibleText.isBlank()) return
         latest = "App package: $packageName\nVisible screen text: $visibleText".take(5500)
     }
 
+    @Synchronized fun updateScreenshot(bitmap: Bitmap) {
+        latestScreenshot?.recycle()
+        latestScreenshot = bitmap
+    }
+
+    @Synchronized fun screenshotCopy(): Bitmap? =
+        latestScreenshot?.let { runCatching { it.copy(Bitmap.Config.ARGB_8888, false) }.getOrNull() }
+
     fun snapshot(): String = latest
 
-    fun clear() { latest = "" }
+    @Synchronized fun clear() {
+        latest = ""
+        latestScreenshot?.recycle()
+        latestScreenshot = null
+    }
 }
