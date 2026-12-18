@@ -57,10 +57,11 @@ test("vision requests send the image and short-answer instructions to xKiro", as
   assert.equal(data.provider, "xKiro");
   assert.equal(data.model, "qwen/qwen3.8-omni-flash:free");
   const userMessage = received.messages.at(-1);
-  assert.equal(userMessage.content[1].type, "image_url");
-  assert.equal(userMessage.content[1].image_url.url, image);
-  assert.match(userMessage.content[0].text, /one or two short sentences/);
-  assert.match(userMessage.content[0].text, /Android is an operating system/);
+  assert.equal(userMessage.content[0].type, "image_url");
+  assert.equal(userMessage.content[0].image_url.url, image);
+  assert.equal(userMessage.content[1].type, "text");
+  assert.match(userMessage.content[1].text, /one or two short sentences/);
+  assert.match(userMessage.content[1].text, /Android is an operating system/);
 });
 
 test("missing xKiro secret fails clearly without calling the API", async () => {
@@ -152,6 +153,8 @@ test("health reports xKiro and whether its secret is configured without exposing
   assert.equal(data.xKiroConfigured, true);
   assert.equal(data.voiceTranscriptionProvider, "cloudflare-workers-ai");
   assert.equal(data.voiceTranscriptionModel, "@cf/openai/whisper-large-v3-turbo");
+  assert.equal(data.imageGenerationProvider, "cloudflare-workers-ai");
+  assert.equal(data.imageGenerationModel, "@cf/black-forest-labs/flux-1-schnell");
 });
 
 test("invalid image data is rejected before calling xKiro", async () => {
@@ -237,3 +240,104 @@ test("privacy-safe diagnostic reports are accepted without chat or image fields"
     console.error = originalError;
   }
 });
+
+test("voice mode uses a shorter answer budget", async () => {
+  let received;
+  const response = await worker.fetch(new Request("https://jarvis.example/command", {
+    method: "POST",
+    headers: { "content-type": "application/json", "CF-Connecting-IP": "voice-mode-" + (++requestId) },
+    body: JSON.stringify({ message: "Explain gravity.", responseMode: "voice" })
+  }), xkiroEnv("Gravity pulls objects toward each other.", (url, init) => {
+    received = JSON.parse(init.body);
+  }));
+  assert.equal(response.status, 200);
+  assert.equal(received.max_tokens, 150);
+  assert.match(received.messages[0].content, /easy to speak aloud/);
+});
+
+test("translation mode requires translation-only output", async () => {
+  let received;
+  const response = await worker.fetch(new Request("https://jarvis.example/command", {
+    method: "POST",
+    headers: { "content-type": "application/json", "CF-Connecting-IP": "translation-mode-" + (++requestId) },
+    body: JSON.stringify({ message: "Translate the phrase 'your name' into Farsi.", responseMode: "translation" })
+  }), xkiroEnv("اسم شما", (url, init) => {
+    received = JSON.parse(init.body);
+  }));
+  assert.equal(response.status, 200);
+  assert.equal(received.max_tokens, 220);
+  assert.match(received.messages[0].content, /Return only the translation/);
+});
+
+test("image generation uses the Cloudflare Flux model and returns JPEG bytes", async () => {
+  let receivedModel = "";
+  let receivedInput;
+  const expectedBytes = new TextEncoder().encode("JARVIS generated image bytes");
+  const encoded = btoa(String.fromCharCode(...expectedBytes));
+  const response = await worker.fetch(new Request("https://jarvis.example/image/generate", {
+    method: "POST",
+    headers: { "content-type": "application/json", "CF-Connecting-IP": "image-" + (++requestId) },
+    body: JSON.stringify({ prompt: "A blue moon over a quiet futuristic city." })
+  }), {
+    AI: {
+      async run(model, input) {
+        receivedModel = model;
+        receivedInput = input;
+        return { image: encoded };
+      }
+    }
+  });
+  assert.equal(response.status, 200);
+  assert.equal(receivedModel, "@cf/black-forest-labs/flux-1-schnell");
+  assert.equal(receivedInput.prompt, "A blue moon over a quiet futuristic city.");
+  assert.equal(receivedInput.steps, 4);
+  assert.equal(response.headers.get("content-type"), "image/jpeg");
+  assert.deepEqual(new Uint8Array(await response.arrayBuffer()), expectedBytes);
+});
+
+test("image generation rejects restricted prompts before model inference", async () => {
+  let called = false;
+  const response = await worker.fetch(new Request("https://jarvis.example/image/generate", {
+    method: "POST",
+    headers: { "content-type": "application/json", "CF-Connecting-IP": "image-safe-" + (++requestId) },
+    body: JSON.stringify({ prompt: "graphic violence scene" })
+  }), {
+    AI: { async run() { called = true; return { image: btoa("bad") }; } }
+  });
+  assert.equal(response.status, 400);
+  assert.equal(called, false);
+});
+
+test("image generation reports free allowance exhaustion without trying another model", async () => {
+  const models = [];
+  const response = await worker.fetch(new Request("https://jarvis.example/image/generate", {
+    method: "POST",
+    headers: { "content-type": "application/json", "CF-Connecting-IP": "image-quota-" + (++requestId) },
+    body: JSON.stringify({ prompt: "A glass greenhouse in a forest." })
+  }), {
+    AI: {
+      async run(model) {
+        models.push(model);
+        throw new Error("Daily neuron quota limit reached");
+      }
+    }
+  });
+  assert.equal(response.status, 429);
+  assert.equal(models.length, 1);
+  assert.equal(models[0], "@cf/black-forest-labs/flux-1-schnell");
+  assert.match((await response.json()).error, /will not switch to a paid image model/i);
+});
+
+test("image generation rejects missing prompts", async () => {
+  let called = false;
+  const response = await worker.fetch(new Request("https://jarvis.example/image/generate", {
+    method: "POST",
+    headers: { "content-type": "application/json", "CF-Connecting-IP": "image-empty-" + (++requestId) },
+    body: JSON.stringify({ prompt: "  " })
+  }), {
+    AI: { async run() { called = true; return { image: "x" }; } }
+  });
+  assert.equal(response.status, 400);
+  assert.equal(called, false);
+});
+
