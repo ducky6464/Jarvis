@@ -377,11 +377,16 @@ class JarvisWakeWordService : Service() {
                 }.onFailure {
                     android.util.Log.w("JARVIS_WAKE", "Background wake command transcription failed", it)
                 }.getOrNull()
-                if (transcript != null && isDirectScreenCaptureCommand(transcript)) {
+                val directAction = transcript?.let(::resolveBackgroundPhoneCommand)
+                if (directAction != null) {
                     audioFile.delete()
                     val result = runCatching {
-                        JarvisAccessibilityService.captureCurrentScreenAndSave()
-                    }.getOrElse { "Screenshot failed: " + (it.message ?: "unknown error") }
+                        if (directAction.first == "screenshot") {
+                            JarvisAccessibilityService.captureCurrentScreenAndSave()
+                        } else {
+                            JarvisAccessibilityService.execute(directAction.first, directAction.second)
+                        }
+                    }.getOrElse { "Phone action failed: " + (it.message ?: "unknown error") }
                     showBackgroundCaptureNotification(result)
                     withContext(Dispatchers.Main.immediate) {
                         commandInProgress = false
@@ -409,7 +414,7 @@ class JarvisWakeWordService : Service() {
         handoffWakeAudioToApp(commandAudioPath)
     }
 
-    private fun isDirectScreenCaptureCommand(transcript: String): Boolean {
+    private fun resolveBackgroundPhoneCommand(transcript: String): Pair<String, String>? {
         val normalized = transcript.lowercase(java.util.Locale.ROOT)
             .replace(Regex("""[.,!?]"""), " ")
             .replace(Regex("""\s+"""), " ")
@@ -420,12 +425,20 @@ class JarvisWakeWordService : Service() {
             .removeSuffix(" please")
             .removeSuffix(" now")
             .trim()
-        return normalized in setOf(
+        return when (normalized) {
             "take a screenshot", "take screenshot", "screenshot",
             "capture the screen", "capture screen", "capture this screen",
             "take a picture of the screen", "save a screenshot",
-            "clip this", "clip the screen", "clip this screen", "save this screen"
-        )
+            "clip this", "clip the screen", "clip this screen", "save this screen" -> "screenshot" to ""
+            "go back", "back", "press back" -> "back" to ""
+            "go home", "go to home screen", "home screen" -> "home" to ""
+            "open recent apps", "show recent apps", "recent apps" -> "recents" to ""
+            "open notifications", "show notifications", "notification shade" -> "notifications" to ""
+            "open quick settings", "show quick settings" -> "quick_settings" to ""
+            "scroll down", "scroll the screen down" -> "scroll_down" to ""
+            "scroll up", "scroll the screen up" -> "scroll_up" to ""
+            else -> null
+        }
     }
 
     private fun handoffWakeAudioToApp(commandAudioPath: String?) {
