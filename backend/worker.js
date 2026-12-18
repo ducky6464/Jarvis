@@ -122,15 +122,26 @@ export default {
         for (let offset = 0; offset < bytes.length; offset += 0x8000) {
           binary += String.fromCharCode(...bytes.subarray(offset, Math.min(offset + 0x8000, bytes.length)));
         }
+        const supportedSpeechLanguages = new Set([
+          "en", "fa", "es", "ar", "ur", "hi", "ps", "fr", "de", "ru",
+          "zh", "ja", "tr", "it", "pt", "nl", "pl", "sv", "uk", "id",
+          "ko", "vi", "th", "bn", "ta", "te", "mr", "gu", "ne", "el",
+          "he", "fi", "da", "no", "cs", "ro", "hu", "ms", "sw", "ca"
+        ]);
+        const requestedLanguage = String(request.headers.get("X-Jarvis-Language") || "en")
+          .trim().toLowerCase().replace(/[^a-z]/g, "").slice(0, 3);
+        const speechLanguage = supportedSpeechLanguages.has(requestedLanguage) ? requestedLanguage : "en";
         const result = await env.AI.run("@cf/openai/whisper-large-v3-turbo", {
           audio: btoa(binary),
           task: "transcribe",
-          language: "en",
-          initial_prompt: "The assistant is called JARVIS. Preserve the words exactly as spoken."
+          language: speechLanguage,
+          initial_prompt: speechLanguage === "fa"
+            ? "این یک گفتگوی فارسی است. نام‌ها و کلمات را دقیقاً همان‌طور که گفته می‌شوند حفظ کن."
+            : "The assistant is called JARVIS. Preserve the words exactly as spoken."
         });
         const transcript = String(result?.text || result?.transcription_info?.text || "").trim();
         if (!transcript) return json({ error: "No clear speech was detected. Please try speaking again.", code: "VOICE_EMPTY_TRANSCRIPT" }, 422);
-        return json({ text: transcript, provider: "Cloudflare Workers AI", model: "@cf/openai/whisper-large-v3-turbo" });
+        return json({ text: transcript, language: speechLanguage, provider: "Cloudflare Workers AI", model: "@cf/openai/whisper-large-v3-turbo" });
       } catch (error) {
         const detail = String(error?.message || error || "");
         console.error("JARVIS voice transcription failed", detail.slice(0, 800));
