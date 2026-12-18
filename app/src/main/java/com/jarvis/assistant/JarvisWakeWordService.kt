@@ -31,10 +31,68 @@ class JarvisWakeWordService : Service() {
     private var listening = false
     private var awaitingCommand = false
     private var pausedForMedia = false
+    private var wakeTriggeredForUtterance = false
+    private var retryDelayMs = 700L
     private var audioManager: AudioManager? = null
+
+    private fun isMediaPlaying(): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val active = runCatching {
+                audioManager?.activePlaybackConfigurations?.any { it.isActive } == true
+            }.getOrDefault(false)
+            if (active) return true
+        }
+        return audioManager?.isMusicActive == true
+    }
+
+    private fun normalizedWords(value: String): List<String> =
+        value.lowercase(Locale.ROOT).replace(Regex("[^a-z0-9 ]"), " ")
+            .trim().split(Regex("\\s+")).filter { it.isNotBlank() }
+
+    private fun isJarvisWord(word: String): Boolean =
+        word == "jarvis" || word == "travis" || editDistanceAtMostOne(word, "jarvis")
+
+    private fun editDistanceAtMostOne(a: String, b: String): Boolean {
+        if (kotlin.math.abs(a.length - b.length) > 1) return false
+        var i = 0
+        var j = 0
+        var edits = 0
+        while (i < a.length && j < b.length) {
+            if (a[i] == b[j]) { i++; j++; continue }
+            edits++
+            if (edits > 1) return false
+            if (a.length > b.length) i++ else if (b.length > a.length) j++ else { i++; j++ }
+        }
+        if (i < a.length || j < b.length) edits++
+        return edits <= 1
+    }
+
+    private fun wakeCommandFrom(transcript: String): String? {
+        val words = normalizedWords(transcript)
+        if (words.isEmpty()) return null
+        val wakeLength = when {
+            words.size >= 2 && words[0] == "hey" && isJarvisWord(words[1]) -> 2
+            isJarvisWord(words[0]) -> 1
+            else -> return null
+        }
+        return words.drop(wakeLength).joinToString(" ").trim()
+    }
+
+    private fun handleWakeTranscript(transcript: String) {
+        if (wakeTriggeredForUtterance || pausedForMedia) return
+        val command = wakeCommandFrom(transcript) ?: return
+        wakeTriggeredForUtterance = true
+        awaitingCommand = command.isBlank()
+        val launch = Intent(this@JarvisWakeWordService, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            .putExtra(EXTRA_WAKE_COMMAND, command)
+        runCatching { startActivity(launch) }
+        if (command.isNotBlank()) stopSelf()
+        else handler.postDelayed({ listenAgain() }, 1800)
+    }
     private val playbackCallback = object : AudioManager.AudioPlaybackCallback() {
         override fun onPlaybackConfigChanged(configs: MutableList<AudioPlaybackConfiguration>?) {
-            val mediaIsPlaying = audioManager?.isMusicActive == true
+            val mediaIsPlaying = isMediaPlaying()
             if (mediaIsPlaying) {
                 pausedForMedia = true
                 if (listening) {
@@ -75,7 +133,7 @@ class JarvisWakeWordService : Service() {
         else SpeechRecognizer.createSpeechRecognizer(this)
         audioManager = getSystemService(AudioManager::class.java)
         audioManager?.registerAudioPlaybackCallback(playbackCallback, handler)
-        pausedForMedia = audioManager?.isMusicActive == true
+        pausedForMedia = isMediaPlaying()
         if (!pausedForMedia) listenAgain()
     }
 
@@ -89,15 +147,21 @@ class JarvisWakeWordService : Service() {
 
     private fun listenAgain() {
         if (listening || recognizer == null || pausedForMedia) return
+        if (isMediaPlaying()) {
+            pausedForMedia = true
+            return
+        }
         listening = true
+        wakeTriggeredForUtterance = false
         val speechIntent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault())
-            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
-            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
             putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 900L)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 650L)
+            // Longer silence windows reduce rapid recognizer restarts and mic-indicator flicker.
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 3500L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 2200L)
         }
         recognizer?.setRecognitionListener(object : RecognitionListener {
             override fun onReadyForSpeech(params: android.os.Bundle?) {}
@@ -109,49 +173,38 @@ class JarvisWakeWordService : Service() {
                 listening = false
                 if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
                     stopSelf()
-                } else if (!pausedForMedia) {
-                    handler.postDelayed({ listenAgain() }, if (error == SpeechRecognizer.ERROR_CLIENT) 1500 else 900)
+                } else if (!pausedForMedia && !isMediaPlaying()) {
+                    val delay = retryDelayMs
+                    retryDelayMs = (retryDelayMs * 2).coerceAtMost(5000L)
+                    handler.postDelayed({ listenAgain() }, delay)
                 }
             }
             override fun onResults(results: android.os.Bundle?) {
                 listening = false
-                val heard = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty().trim()
-                val normalized = heard.lowercase(Locale.ROOT)
-                val wakePrefix = when {
-                    normalized.startsWith("hey jarvis") -> "hey jarvis"
-                    normalized.startsWith("jarvis") -> "jarvis"
-                    else -> null
-                }
-                if (wakePrefix != null) {
-                    val command = heard.substring(wakePrefix.length).trim().trimStart(',', ':')
-                    awaitingCommand = command.isBlank()
-                    val launch = Intent(this@JarvisWakeWordService, MainActivity::class.java)
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                        .putExtra(EXTRA_WAKE_COMMAND, command)
-                    startActivity(launch)
-                    if (command.isNotBlank()) {
-                        stopSelf()
-                    } else {
-                        // Listen for one follow-up command, then release the microphone.
-                        handler.postDelayed({ listenAgain() }, 3200)
+                retryDelayMs = 700L
+                if (!wakeTriggeredForUtterance) {
+                    val candidates = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
+                    candidates.firstNotNullOfOrNull { wakeCommandFrom(it) }?.let { command ->
+                        handleWakeTranscript(if (command.isBlank()) "jarvis" else "jarvis $command")
                     }
-                } else if (awaitingCommand && heard.isNotBlank()) {
-                    awaitingCommand = false
-                    val launch = Intent(this@JarvisWakeWordService, MainActivity::class.java)
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                        .putExtra(EXTRA_WAKE_COMMAND, heard)
-                    startActivity(launch)
-                    stopSelf()
-                } else if (!pausedForMedia) {
-                    handler.postDelayed({ listenAgain() }, 350)
+                }
+                if (!awaitingCommand && !wakeTriggeredForUtterance && !pausedForMedia && !isMediaPlaying()) {
+                    handler.postDelayed({ listenAgain() }, 250)
                 }
             }
-            override fun onPartialResults(partialResults: android.os.Bundle?) {}
+            override fun onPartialResults(partialResults: android.os.Bundle?) {
+                val candidates = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
+                candidates.firstOrNull { wakeCommandFrom(it) != null }?.let { handleWakeTranscript(it) }
+            }
             override fun onEvent(eventType: Int, params: android.os.Bundle?) {}
         })
         runCatching { recognizer?.startListening(speechIntent) }.onFailure {
             listening = false
-            handler.postDelayed({ listenAgain() }, 1200)
+            if (!isMediaPlaying()) {
+                val delay = retryDelayMs
+                retryDelayMs = (retryDelayMs * 2).coerceAtMost(5000L)
+                handler.postDelayed({ listenAgain() }, delay)
+            }
         }
     }
 
