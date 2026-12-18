@@ -1625,6 +1625,7 @@ private fun JarvisScreen(
         ) { padding ->
             if (voiceOnlyMode) {
                 JarvisVoiceChatPanel(
+                    modifier = Modifier.padding(padding),
                     speaking = speaking,
                     listening = listening,
                     thinking = thinking,
@@ -2086,5 +2087,156 @@ private fun JarvisRemoteThumbnail(imageUrl: String) {
         ) {
             Text("LOADING VISUAL", color = Color(0xFF5CCCEB), style = MaterialTheme.typography.labelSmall)
         }
+    }
+}
+
+
+@Composable
+private fun JarvisVoiceChatPanel(
+    speaking: Boolean,
+    listening: Boolean,
+    thinking: Boolean,
+    sessionActive: Boolean,
+    onInterrupt: () -> Unit,
+    onListen: () -> Unit,
+    onEnd: () -> Unit,
+    onBackToChat: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val status = when {
+        speaking -> "J.A.R.V.I.S IS SPEAKING"
+        listening -> "LISTENING • SPEAK NATURALLY"
+        thinking -> "THINKING • PREPARING A RESPONSE"
+        sessionActive -> "VOICE CHANNEL READY"
+        else -> "VOICE CHAT ENDED"
+    }
+    val detail = when {
+        speaking -> "Tap Interrupt & Speak whenever you want to cut in."
+        listening -> "JARVIS is listening to your next question."
+        thinking -> "Your question is being processed."
+        sessionActive -> "Start listening again or finish the conversation."
+        else -> "Your voice conversation has ended."
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(
+                androidx.compose.ui.graphics.Brush.verticalGradient(
+                    listOf(Color(0xFF071725), Color(0xFF050A11), Color(0xFF0A1926))
+                )
+            )
+            .padding(horizontal = 22.dp, vertical = 18.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.SpaceEvenly
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(
+                "J.A.R.V.I.S",
+                color = Color(0xFF75E8FF),
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 3.sp
+            )
+            Text(
+                "VOICE INTERFACE",
+                color = Color(0xFF7198AE),
+                style = MaterialTheme.typography.labelMedium,
+                letterSpacing = 2.sp
+            )
+        }
+
+        ReactorCore(modifier = Modifier.size(216.dp))
+
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(
+                status,
+                color = if (listening) Color(0xFF8DEFC2) else Color(0xFF69DFFF),
+                style = MaterialTheme.typography.titleMedium,
+                letterSpacing = 1.4.sp
+            )
+            Text(
+                detail,
+                color = Color(0xFFADC4D2),
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.padding(top = 9.dp)
+            )
+        }
+
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            if (speaking) {
+                Button(
+                    onClick = onInterrupt,
+                    modifier = Modifier.fillMaxWidth().height(54.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color(0xFF14516A),
+                        contentColor = Color.White
+                    )
+                ) {
+                    Icon(Icons.Default.Mic, contentDescription = null)
+                    Text("  INTERRUPT & SPEAK", letterSpacing = 1.sp)
+                }
+            } else if (sessionActive && !listening && !thinking) {
+                Button(
+                    onClick = onListen,
+                    modifier = Modifier.fillMaxWidth().height(54.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color(0xFF14516A),
+                        contentColor = Color.White
+                    )
+                ) {
+                    Icon(Icons.Default.Mic, contentDescription = null)
+                    Text("  START LISTENING", letterSpacing = 1.sp)
+                }
+            } else if (listening) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth().height(54.dp),
+                    color = Color(0xFF0D392F),
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, Color(0xFF3CA889))
+                ) {
+                    Row(
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Default.Mic, contentDescription = null, tint = Color(0xFF8DEFC2))
+                        Text("  I'M LISTENING", color = Color(0xFF8DEFC2), letterSpacing = 1.sp)
+                    }
+                }
+            } else if (thinking) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth().height(54.dp),
+                    color = Color(0xFF102A3B),
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, Color(0xFF28627C))
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text("PROCESSING YOUR QUESTION…", color = Color(0xFF80DFFF), letterSpacing = 1.sp)
+                    }
+                }
+            }
+
+            if (sessionActive) {
+                OutlinedButton(
+                    onClick = onEnd,
+                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                    border = BorderStroke(1.dp, Color(0xFF31556A))
+                ) {
+                    Text("End voice chat", color = Color(0xFFC5D8E3))
+                }
+            }
+            TextButton(onClick = onBackToChat) {
+                Text("Return to text chat", color = Color(0xFF71DDF7))
+            }
+        }
+        Text(
+            "VOICE CHAT • Tap Interrupt & Speak to stop JARVIS mid-answer and take over.",
+            color = Color(0xFF6E8B9E),
+            style = MaterialTheme.typography.labelSmall
+        )
     }
 }
