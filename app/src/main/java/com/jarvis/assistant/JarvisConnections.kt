@@ -77,9 +77,16 @@ class JarvisConnections(private val context: Context) {
     suspend fun pcCommand(command: String): String = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
         val base = prefs.getString("pc_url", null) ?: return@withContext "PC companion is not connected. Set its local network address and shared token in JARVIS settings."
         val token = decrypt(prefs.getString("pc_token", null)) ?: return@withContext "PC companion token is missing."
-        if (command !in setOf("lock", "volume_up", "volume_down", "mute", "unmute", "show_status")) return@withContext "That PC command is not on the safe command list."
+        val openUrl = command.startsWith("open_url:")
+        val url = if (openUrl) command.removePrefix("open_url:") else ""
+        if (command !in setOf("lock", "volume_up", "volume_down", "mute", "unmute", "show_status") &&
+            (!openUrl || url.length > 2000 || !url.startsWith("https://", true) || Uri.parse(url).host.isNullOrBlank())) {
+            return@withContext "That PC command is not on the safe command list. Website opening only accepts HTTPS links."
+        }
         try {
-            val result = request("$base/jarvis/command", "POST", JSONObject().put("command", command).toString(), mapOf("X-Jarvis-Token" to token))
+            val body = if (openUrl) JSONObject().put("command", "open_url").put("url", url)
+                else JSONObject().put("command", command)
+            val result = request("$base/jarvis/command", "POST", body.toString(), mapOf("X-Jarvis-Token" to token))
             if (result.first in 200..299) JSONObject(result.second).optString("message").ifBlank { "PC companion completed the request." }
             else "PC companion returned HTTP ${result.first}. Check that it is running on the same network."
         } catch (_: Exception) { "Couldn't reach the PC companion. Check its address, firewall, and that it is running." }
