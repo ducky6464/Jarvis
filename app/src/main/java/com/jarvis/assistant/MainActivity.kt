@@ -1410,6 +1410,7 @@ private fun JarvisScreen(
     onSpeak: (String) -> Unit,
     onSpeakAndThen: (String, () -> Unit) -> Unit,
     onStopSpeaking: () -> Unit,
+    onCancelListening: () -> Unit,
     onMic: ((String) -> Unit) -> Unit,
     onSessionMic: ((String) -> Unit) -> Unit,
     onConfirm: () -> Unit,
@@ -1498,6 +1499,7 @@ private fun JarvisScreen(
         if (!voiceSessionActive) return
         voiceSessionActive = false
         listening = false
+        onCancelListening()
         thinking = false
         speaking = true
         onSpeakAndThen("Understood, sire. I'll be standing by.") {
