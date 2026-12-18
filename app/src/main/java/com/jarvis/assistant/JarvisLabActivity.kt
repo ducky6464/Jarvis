@@ -50,6 +50,10 @@ class JarvisLabActivity : ComponentActivity() {
                 JarvisLabScreen(
                     appVersion = appVersion,
                     onOpenChat = { startActivity(Intent(this, MainActivity::class.java)) },
+                    onOpenVisualMode = {
+                        startActivity(Intent(this, MainActivity::class.java)
+                            .putExtra(MainActivity.EXTRA_START_VISUAL_MODE, true))
+                    },
                     onOpenInterpreter = { startActivity(Intent(this, InterpreterActivity::class.java)) },
                     onOpenVision = { startActivity(Intent(this, LiveVisionActivity::class.java)) }
                 )
@@ -59,7 +63,7 @@ class JarvisLabActivity : ComponentActivity() {
 }
 
 @Composable
-private fun JarvisLabScreen(appVersion: String, onOpenChat: () -> Unit, onOpenInterpreter: () -> Unit, onOpenVision: () -> Unit) {
+private fun JarvisLabScreen(appVersion: String, onOpenChat: () -> Unit, onOpenVisualMode: () -> Unit, onOpenInterpreter: () -> Unit, onOpenVision: () -> Unit) {
     val motion = rememberInfiniteTransition(label = "reactor")
     val rotation by motion.animateFloat(0f, 360f, infiniteRepeatable(tween(18000, easing = LinearEasing)), label = "rotation")
     val pulse by motion.animateFloat(.72f, 1f, infiniteRepeatable(tween(1600), RepeatMode.Reverse), label = "pulse")
@@ -129,13 +133,16 @@ private fun JarvisLabScreen(appVersion: String, onOpenChat: () -> Unit, onOpenIn
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text("SYSTEM MODULES", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
             Spacer(Modifier.weight(1f))
-            Text("3 AVAILABLE", color = Muted, fontSize = 9.sp, letterSpacing = 1.sp)
+            Text("4 AVAILABLE", color = Muted, fontSize = 9.sp, letterSpacing = 1.sp)
         }
         Spacer(Modifier.height(10.dp))
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             ModuleCard("AI ASSISTANT", "Chat, voice conversations and phone commands",
                 "Granite AI • Hey JARVIS • Hands-free sessions",
                 { Icon(Icons.Filled.Chat, null, tint = Cyan) }, Modifier.fillMaxWidth(), onOpenChat)
+            ModuleCard("VISUAL ASSISTANT", "Text-first control with a living particle core",
+                "Screen context • photos • files • visual search • phone tools",
+                { Icon(Icons.Filled.CameraAlt, null, tint = Color(0xFF80E8A6)) }, Modifier.fillMaxWidth(), onOpenVisualMode)
             ModuleCard("LIVE TRANSLATOR", "Two-way voice translation",
                 "Type language names • Farsi and English voices included",
                 { Icon(Icons.Filled.Translate, null, tint = Cyan) }, Modifier.fillMaxWidth(), onOpenInterpreter)
