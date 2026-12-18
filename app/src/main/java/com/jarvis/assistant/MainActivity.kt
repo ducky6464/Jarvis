@@ -1288,7 +1288,10 @@ private fun JarvisScreen(
         messages.add(ChatMessage("Thinking…", false))
         val image = selectedImage
         selectedImage = null
-        onSend(phrase, image) { messages[responseIndex] = ChatMessage(it, false) }
+        onSend(phrase, image) { reply ->
+            messages[responseIndex] = ChatMessage(reply, false)
+            onSpeak(reply)
+        }
     }
 
     fun startVoiceInput() {
