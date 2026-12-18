@@ -54,6 +54,11 @@ jobs:
             console.log("Model reply:", data.reply);
           }
           NODE
+      - name: Read JARVIS app version
+        run: |
+          VERSION_NAME=$(sed -n 's/.*versionName = "\([^"]*\)".*/\1/p' app/build.gradle.kts | head -n 1)
+          test -n "$VERSION_NAME"
+          echo "VERSION_NAME=$VERSION_NAME" >> "$GITHUB_ENV"
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
@@ -121,7 +126,7 @@ jobs:
       - name: Upload APK build artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Jarvis-v0.18.0-build-${{ github.run_number }}
+          name: Jarvis-v${{ env.VERSION_NAME }}-build-${{ github.run_number }}
           path: app/build/outputs/apk/debug/Jarvis.apk
           if-no-files-found: error
           retention-days: 30
@@ -130,11 +135,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_NUMBER: ${{ github.run_number }}
-          VERSION_NAME: 0.18.0
         run: |
           TAG="jarvis-v${VERSION_NAME}-build-${RUN_NUMBER}"
           gh release create "$TAG" app/build/outputs/apk/debug/Jarvis.apk \
             --target "$GITHUB_SHA" \
             --title "JARVIS v${VERSION_NAME} build ${RUN_NUMBER}" \
-            --notes "JARVIS 0.18.0 adds local JARVIS wake-word detection, Cloudflare Whisper transcription, a bundled British English voice, and multi-turn voice conversations. Debug-signed." \
+            --notes "JARVIS $VERSION_NAME includes the current Android assistant features and improvements. Debug-signed." \\
             --prerelease
