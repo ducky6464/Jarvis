@@ -236,6 +236,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         ttsReady = status == TextToSpeech.SUCCESS
         ttsFailed = !ttsReady
         if (ttsReady) {
+            applyBritishVoiceIfAvailable()
             tts?.setOnUtteranceProgressListener(object : android.speech.tts.UtteranceProgressListener() {
                 private fun complete(utteranceId: String?) {
                     if (utteranceId == "jarvis-reply") {
@@ -1190,15 +1191,25 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         }
     }
 
+    private fun applyBritishVoiceIfAvailable() {
+        val engine = tts ?: return
+        val britishVoice = engine.voices
+            ?.filter { it.locale.language == "en" && it.locale.country == "GB" }
+            ?.maxByOrNull { it.quality }
+        if (britishVoice != null) engine.voice = britishVoice
+    }
+
     private fun speakNow(text: String, utteranceId: String = "jarvis-reply"): Int {
         val engine = tts ?: return TextToSpeech.ERROR
         val voicePrefs = getSharedPreferences("jarvis_settings", MODE_PRIVATE)
-        engine.setSpeechRate(voicePrefs.getFloat("speech_rate", 1.0f))
-        engine.setPitch(voicePrefs.getFloat("speech_pitch", 1.0f))
-        val tag = voicePrefs.getString("speech_language", Locale.getDefault().toLanguageTag()) ?: Locale.getDefault().toLanguageTag()
+        engine.setSpeechRate(voicePrefs.getFloat("speech_rate", 0.92f))
+        engine.setPitch(voicePrefs.getFloat("speech_pitch", 0.95f))
+        val tag = voicePrefs.getString("speech_language", "en-GB") ?: "en-GB"
         val locale = Locale.forLanguageTag(tag)
         if (engine.isLanguageAvailable(locale) >= TextToSpeech.LANG_AVAILABLE) engine.language = locale
-        return engine.speak(text.take(3000), TextToSpeech.QUEUE_FLUSH, null, utteranceId)
+        if (locale.language == "en") applyBritishVoiceIfAvailable()
+        val volume = Bundle().apply { putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1.0f) }
+        return engine.speak(text.take(3000), TextToSpeech.QUEUE_FLUSH, volume, utteranceId)
     }
     override fun onDestroy() {
         scope.cancel()
@@ -1331,8 +1342,8 @@ private fun JarvisScreen(
     val agePrefs = remember { appContext.getSharedPreferences("jarvis_settings", android.content.Context.MODE_PRIVATE) }
     var ageGroup by remember { mutableStateOf(agePrefs.getString("age_group", "under18") ?: "under18") }
     var ageMenuExpanded by remember { mutableStateOf(false) }
-    var speechRate by remember { mutableFloatStateOf(agePrefs.getFloat("speech_rate", 1.0f)) }
-    var speechPitch by remember { mutableFloatStateOf(agePrefs.getFloat("speech_pitch", 1.0f)) }
+    var speechRate by remember { mutableFloatStateOf(agePrefs.getFloat("speech_rate", 0.92f)) }
+    var speechPitch by remember { mutableFloatStateOf(agePrefs.getFloat("speech_pitch", 0.95f)) }
     var haUrl by remember { mutableStateOf(agePrefs.getString("ha_url_draft", "") ?: "") }
     var haToken by remember { mutableStateOf("") }
     var pcUrl by remember { mutableStateOf(agePrefs.getString("pc_url_draft", "") ?: "") }
@@ -1606,7 +1617,7 @@ private fun JarvisScreen(
                         Text("VOICE PROFILES", color = Color(0xFF54D6FF), style = MaterialTheme.typography.labelLarge)
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             OutlinedButton(onClick = { speechRate = 1.0f; speechPitch = 1.0f; agePrefs.edit().putFloat("speech_rate", 1.0f).putFloat("speech_pitch", 1.0f).apply() }, modifier = Modifier.weight(1f)) { Text("Standard") }
-                            OutlinedButton(onClick = { speechRate = 0.85f; speechPitch = 0.9f; agePrefs.edit().putFloat("speech_rate", 0.85f).putFloat("speech_pitch", 0.9f).apply() }, modifier = Modifier.weight(1f)) { Text("Calm") }
+                            OutlinedButton(onClick = { speechRate = 0.92f; speechPitch = 0.95f; agePrefs.edit().putFloat("speech_rate", 0.92f).putFloat("speech_pitch", 0.95f).apply() }, modifier = Modifier.weight(1f)) { Text("Calm British") }
                             OutlinedButton(onClick = { speechRate = 1.2f; speechPitch = 1.1f; agePrefs.edit().putFloat("speech_rate", 1.2f).putFloat("speech_pitch", 1.1f).apply() }, modifier = Modifier.weight(1f)) { Text("Energetic") }
                         }
                         Text("JARVIS has manual voice presets through speech speed and pitch. Automatic speaker identification is not supported by Android's standard speech recognition service, so it will not guess who is speaking.", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
