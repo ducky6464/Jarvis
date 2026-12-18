@@ -2357,7 +2357,7 @@ private fun JarvisVisualModePanel(
             ) {
                 Column(Modifier.padding(11.dp)) {
                     Text("ACTION NEEDS APPROVAL", color = Color(0xFF9BF2BD), style = MaterialTheme.typography.labelMedium)
-                    Text("§{action.type}: §{action.value}", color = Color.White, modifier = Modifier.padding(vertical = 5.dp))
+                    Text("${action.type}: ${action.value}", color = Color.White, modifier = Modifier.padding(vertical = 5.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(onClick = onConfirm) { Text("Confirm") }
                         OutlinedButton(onClick = onCancel) { Text("Cancel") }
@@ -2435,7 +2435,7 @@ private fun JarvisVisualModeGallery(payload: JarvisVisualPayload, onHide: () -> 
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("PHOTO RESULTS", color = Color(0xFF99F2BB), style = MaterialTheme.typography.labelMedium, letterSpacing = 1.sp)
-                Text("§{payload.images.size} images • §{payload.articles.size} references",
+                Text("${payload.images.size} images • ${payload.articles.size} references",
                     color = Color(0xFF789F89), style = MaterialTheme.typography.labelSmall)
             }
             TextButton(onClick = onHide) { Text("Close", color = Color(0xFF8AD9A9)) }
@@ -2506,7 +2506,7 @@ private fun JarvisLivingCore(
         )
         drawCircle(Color(0x2228D98B), radius * 1.16f * pulse, center, style = Stroke(size.minDimension * 0.009f))
         drawCircle(Color(0x5538EFA4), radius * 0.86f, center, style = Stroke(size.minDimension * 0.006f))
-        val points = 112
+        val points = 88
         for (i in 0 until points) {
             val t = i.toFloat() / points
             val angle = i * 2.3999632f + rotation * (if (i % 2 == 0) 0.010f else -0.007f)
