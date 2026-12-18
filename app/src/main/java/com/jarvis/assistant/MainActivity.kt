@@ -1836,12 +1836,6 @@ object JarvisNotificationStore {
 @Composable
 private fun JarvisVisualResultsPanel(payload: JarvisVisualPayload) {
     val context = LocalContext.current
-    val googleSearch = remember(payload.query) {
-        Uri.parse("https://www.google.com/search?q=" + Uri.encode(payload.query))
-    }
-    val googleImages = remember(payload.query) {
-        Uri.parse("https://www.google.com/search?tbm=isch&q=" + Uri.encode(payload.query))
-    }
     Column(
         modifier = Modifier
             .width(278.dp)
@@ -1884,10 +1878,26 @@ private fun JarvisVisualResultsPanel(payload: JarvisVisualPayload) {
         }
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             TextButton(
-                onClick = { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, googleSearch)) } }
+                onClick = {
+                    runCatching {
+                        context.startActivity(
+                            Intent(context, JarvisGoogleSearchActivity::class.java)
+                                .putExtra(JarvisGoogleSearchActivity.EXTRA_QUERY, payload.query)
+                                .putExtra(JarvisGoogleSearchActivity.EXTRA_IMAGE_SEARCH, false)
+                        )
+                    }
+                }
             ) { Text("Google Search", color = Color(0xFF70DFFF), style = MaterialTheme.typography.labelSmall) }
             TextButton(
-                onClick = { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, googleImages)) } }
+                onClick = {
+                    runCatching {
+                        context.startActivity(
+                            Intent(context, JarvisGoogleSearchActivity::class.java)
+                                .putExtra(JarvisGoogleSearchActivity.EXTRA_QUERY, payload.query)
+                                .putExtra(JarvisGoogleSearchActivity.EXTRA_IMAGE_SEARCH, true)
+                        )
+                    }
+                }
             ) { Text("Google Images", color = Color(0xFF70DFFF), style = MaterialTheme.typography.labelSmall) }
         }
         Text(
