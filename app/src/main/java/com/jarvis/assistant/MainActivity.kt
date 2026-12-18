@@ -104,8 +104,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 startWakeAfterPermission = false
                 startWakeListeningService()
             } else {
-                pauseWakeListenerForManualSpeech()
-                startSpeechRecognition()
+                pauseWakeListenerForManualSpeech { startSpeechRecognition() }
             }
         } else {
             startWakeAfterPermission = false
@@ -137,8 +136,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 onMic = { callback ->
                     speechCallback = callback
                     if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-                        pauseWakeListenerForManualSpeech()
-                        startSpeechRecognition()
+                        pauseWakeListenerForManualSpeech { startSpeechRecognition() }
                     } else microphonePermission.launch(Manifest.permission.RECORD_AUDIO)
                 },
                 onConfirm = { runPendingAction() },
@@ -194,13 +192,18 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         startService(Intent(this, JarvisWakeWordService::class.java).setAction(JarvisWakeWordService.ACTION_STOP))
     }
 
-    private fun pauseWakeListenerForManualSpeech() {
+    private fun pauseWakeListenerForManualSpeech(onPaused: () -> Unit) {
         val enabled = getSharedPreferences("jarvis_settings", MODE_PRIVATE).getBoolean("wake_enabled", false)
-        if (!enabled) return
+        if (!enabled) {
+            onPaused()
+            return
+        }
         wakeResumePending = true
         runCatching {
             startService(Intent(this, JarvisWakeWordService::class.java).setAction(JarvisWakeWordService.ACTION_PAUSE))
         }
+        // Let the service cancel its recognizer before MainActivity claims the microphone.
+        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(onPaused, 300)
     }
 
     private fun resumeWakeListenerIfNeeded() {
