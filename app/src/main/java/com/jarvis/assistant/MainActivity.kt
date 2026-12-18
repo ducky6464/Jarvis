@@ -273,21 +273,46 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             callback(if (voiceAvailable) "Speech input and spoken replies set to $tag, when supported by your Android speech provider." else "Speech input language set to $tag. Android does not currently have a matching TTS voice, so replies may remain text-only until you install one.")
             return
         }
-        if (text.trim().equals("run diagnostics", true) || text.trim().equals("self diagnostic", true) || text.trim().equals("check jarvis system", true)) {
+        val normalizedLocalRequest = text.trim().lowercase(Locale.ROOT)
+        val diagnosticRequest = normalizedLocalRequest in setOf(
+            "run diagnostics", "run diagnostic", "self diagnostic", "self diagnostics",
+            "check jarvis system", "diagnose jarvis", "diagnose yourself",
+            "check yourself", "check your systems", "check your system",
+            "test your systems", "test your system", "run a system check",
+            "run a self check", "check if you are working", "check if everything is working",
+            "check your abilities", "check your capabilities", "what is wrong with jarvis",
+            "is jarvis working", "are you working properly"
+        ) || Regex("""(?i)^(?:please\\s+)?(?:run|do|perform)\\s+(?:a\\s+)?(?:full\\s+)?(?:self[- ]?)?(?:diagnostic|diagnostics|system check|system test)[?.!]*$""").matches(text.trim())
+        if (diagnosticRequest) {
             callback(JarvisDiagnostics.report(this, ttsReady))
             return
         }
-        val deviceStatusRequest = text.trim().lowercase(Locale.ROOT) in setOf(
+        val deviceStatusRequest = normalizedLocalRequest in setOf(
             "device status", "system status", "phone status", "check device health",
             "check phone resources", "how much ram is available", "how much storage is free",
-            "check my battery", "check battery and storage"
+            "check my battery", "check battery and storage", "check my phone",
+            "analyze my phone", "check phone health", "how is my phone doing"
         )
         if (deviceStatusRequest) {
             callback(JarvisSystemIntelligence.snapshot(this))
             return
         }
-        if (text.trim().equals("what should i do now", true) || text.trim().equals("predict my next action", true)) {
+        if (normalizedLocalRequest in setOf("what should i do now", "predict my next action")) {
             callback(predictor.suggestion())
+            return
+        }
+        if (normalizedLocalRequest in setOf("what can you do", "what are your abilities", "what are your capabilities", "list your abilities", "list your capabilities", "show me your features")) {
+            callback(
+                "JARVIS APP CAPABILITIES (from the installed Android code)\\n" +
+                "• Local phone commands: app launching, navigation controls, alarms, timers, reminders and supported settings actions.\\n" +
+                "• Device diagnostics: Android version, network, speech provider, microphone permission, text-to-speech, accessibility and notification access.\\n" +
+                "• Device status: RAM, storage, battery and network snapshot.\\n" +
+                "• Screen awareness and visual app guidance: requires Accessibility permission and may be blocked by secure apps.\\n" +
+                "• Live Vision: camera preview and user-triggered still-frame analysis, when the Live Vision screen is installed and camera permission is granted.\\n" +
+                "• Routines, notification reading, clipboard reading and daily briefing: require their relevant setup or permissions.\\n" +
+                "• Optional integrations: Home Assistant and PC companion require user configuration.\\n" +
+                "Cloud AI is used for open-ended language, explanations, image interpretation and research. It does not determine which Android actions are implemented."
+            )
             return
         }
         predictor.record(text.trim().lowercase(Locale.ROOT))
