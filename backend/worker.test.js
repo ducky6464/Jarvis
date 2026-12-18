@@ -117,29 +117,49 @@ test("health endpoint identifies the active model without an API key", async () 
   assert.equal(data.status, "ok");
   assert.equal(data.provider, "cloudflare-workers-ai");
   assert.equal(data.model, "@cf/ibm-granite/granite-4.0-h-micro");
-  assert.equal(data.visionModel, "@cf/qwen/qwen3.8-27b");
+  assert.equal(data.visionModel, "@cf/moondream/moondream3.1-9B-A2B");
+  assert.equal(data.visionFallbackModel, "@cf/qwen/qwen3.8-27b");
 });
 
-test("camera and gallery images use Qwen multimodal chat input", async () => {
+test("camera and gallery images use a concise Moondream visual query", async () => {
   const image = "data:image/jpeg;base64,ZmFrZQ==";
   let calledModel = "";
   let received;
   const response = await worker.fetch(new Request("https://jarvis.example/command", {
     method: "POST", headers: { "content-type": "application/json", "CF-Connecting-IP": "vision-" + (++requestId) },
-    body: JSON.stringify({ message: "What is in this picture?", image })
+    body: JSON.stringify({ message: "What phone is this?", image })
   }), { AI: { async run(model, input) {
     calledModel = model;
     received = input;
-    return { answer: "It is a test image.", metrics: { inputTokens: 1 } };
+    return { answer: "It appears to be a Samsung Galaxy S25." };
   } } });
   assert.equal(response.status, 200);
   const data = await response.json();
-  assert.equal(data.reply, "It is a test image.");
-  assert.equal(data.model, "@cf/qwen/qwen3.8-27b");
-  assert.equal(calledModel, "@cf/qwen/qwen3.8-27b");
-  assert.equal(received.messages.at(-1).content[0].text.includes("What is in this picture?"), true);
-  assert.deepEqual(received.messages.at(-1).content[1], { type: "image_url", image_url: { url: image } });
-  assert.equal(received.reasoning_effort, "low");
+  assert.equal(data.reply, "It appears to be a Samsung Galaxy S25.");
+  assert.equal(data.model, "@cf/moondream/moondream3.1-9B-A2B");
+  assert.equal(calledModel, "@cf/moondream/moondream3.1-9B-A2B");
+  assert.equal(received.task, "query");
+  assert.equal(received.image, image);
+  assert.match(received.question, /Android is an operating system, not a phone brand/);
+  assert.match(received.question, /one or two short sentences/);
+  assert.equal(received.reasoning, false);
+  assert.equal(received.max_tokens, 150);
+});
+
+test("vision falls back to Qwen if the fast vision model fails", async () => {
+  const image = "data:image/jpeg;base64,ZmFrZQ==";
+  const called = [];
+  const response = await worker.fetch(new Request("https://jarvis.example/command", {
+    method: "POST", headers: { "content-type": "application/json", "CF-Connecting-IP": "vision-fallback-" + (++requestId) },
+    body: JSON.stringify({ message: "What phone is this?", image })
+  }), { AI: { async run(model, input) {
+    called.push(model);
+    if (model === "@cf/moondream/moondream3.1-9B-A2B") throw new Error("temporary model error");
+    return { choices: [{ message: { content: "It appears to be a Samsung Galaxy S25." } }] };
+  } } });
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).reply, "It appears to be a Samsung Galaxy S25.");
+  assert.deepEqual(called, ["@cf/moondream/moondream3.1-9B-A2B", "@cf/qwen/qwen3.8-27b"]);
 });
 
 test("invalid image data is rejected before inference", async () => {
