@@ -17,9 +17,6 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.provider.AlarmClock
-import android.speech.RecognitionListener
-import android.speech.RecognizerIntent
-import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -89,13 +86,17 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private var pendingSpeech: String? = null
     private var pendingSpeechUtteranceId: String = "jarvis-reply"
     private var wakeResumePending = false
-    private var recognizer: SpeechRecognizer? = null
     private var speechCallback: ((String) -> Unit)? = null
+    private var speechEngine: JarvisSpeechEngine? = null
+    private val speechEngineReady = CompletableDeferred<JarvisSpeechEngine?>()
+    private val pendingSpeechCallbacks = mutableMapOf<String, () -> Unit>()
+    private var speechUtteranceSequence = 0
     private var pendingAction by mutableStateOf<JarvisAction?>(null)
     private var pendingReply: ((String) -> Unit)? = null
     private var notificationLines by mutableStateOf(emptyList<String>())
     private var pendingWakeCommand by mutableStateOf<String?>(null)
     private var pendingStartMic by mutableStateOf(false)
+    private var pendingStartVoiceSession by mutableStateOf(false)
     private var pendingScreenImageUri by mutableStateOf<Uri?>(null)
     private var startWakeAfterPermission = false
     // Recent turns are held in memory only and discarded when the process ends.
@@ -125,13 +126,23 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         pendingWakeCommand = intent?.getStringExtra(JarvisWakeWordService.EXTRA_WAKE_COMMAND)
         wakeResumePending = !pendingWakeCommand.isNullOrBlank()
         pendingStartMic = intent?.getBooleanExtra(EXTRA_START_MIC, false) == true
+        pendingStartVoiceSession = intent?.getBooleanExtra(JarvisWakeWordService.EXTRA_START_VOICE_SESSION, false) == true
+        wakeResumePending = !pendingStartVoiceSession && !pendingWakeCommand.isNullOrBlank()
         pendingScreenImageUri = intent?.getStringExtra(JarvisVoiceSession.EXTRA_SCREENSHOT_PATH)?.let { Uri.fromFile(java.io.File(it)) }
         tts = TextToSpeech(this, this)
+        scope.launch {
+            val initialized = withContext(Dispatchers.IO) {
+                runCatching { JarvisSpeechEngine(applicationContext).also { it.initialize() } }
+                    .onFailure { android.util.Log.e("JARVIS", "Bundled British voice failed to initialize", it) }
+                    .getOrNull()
+            }
+            speechEngine = initialized
+            speechEngineReady.complete(initialized)
+        }
         brain = JarvisBrain(applicationContext)
         automation = JarvisAutomation(applicationContext)
         connections = JarvisConnections(applicationContext)
         predictor = JarvisPredictor(applicationContext)
-        if (SpeechRecognizer.isRecognitionAvailable(this)) recognizer = SpeechRecognizer.createSpeechRecognizer(this)
         refreshNotifications()
         setContent {
             JarvisScreen(
@@ -140,11 +151,16 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 onSend = { text, imageUri, callback -> handleMessage(text, imageUri, callback) },
                 onFileSelected = { uri, callback -> summarizeDocument(uri, callback) },
                 onSpeak = { text -> speak(text) },
+                onSpeakAndThen = { text, after -> speak(text, after) },
                 onMic = { callback ->
                     speechCallback = callback
                     if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
                         pauseWakeListenerForManualSpeech { startSpeechRecognition() }
                     } else microphonePermission.launch(Manifest.permission.RECORD_AUDIO)
+                },
+                onSessionMic = { callback ->
+                    speechCallback = callback
+                    startSpeechRecognition()
                 },
                 onConfirm = { runPendingAction() },
                 onCancel = { pendingAction = null; pendingReply = null },
@@ -160,6 +176,9 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 onAccessibility = { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
                 wakeCommand = pendingWakeCommand,
                 onWakeCommandConsumed = { pendingWakeCommand = null },
+                voiceSessionStart = pendingStartVoiceSession,
+                onVoiceSessionConsumed = { pendingStartVoiceSession = false },
+                onVoiceSessionEnd = { resumeWakeListenerAfterVoiceSession() },
                 startMic = pendingStartMic,
                 onStartMicConsumed = { pendingStartMic = false },
                 initialImageUri = pendingScreenImageUri,
@@ -174,7 +193,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         super.onNewIntent(intent)
         setIntent(intent)
         pendingWakeCommand = intent.getStringExtra(JarvisWakeWordService.EXTRA_WAKE_COMMAND)
-        wakeResumePending = !pendingWakeCommand.isNullOrBlank()
+        pendingStartVoiceSession = intent.getBooleanExtra(JarvisWakeWordService.EXTRA_START_VOICE_SESSION, false)
+        wakeResumePending = !pendingStartVoiceSession && !pendingWakeCommand.isNullOrBlank()
         pendingStartMic = intent.getBooleanExtra(EXTRA_START_MIC, false)
         pendingScreenImageUri = intent.getStringExtra(JarvisVoiceSession.EXTRA_SCREENSHOT_PATH)?.let { Uri.fromFile(java.io.File(it)) }
     }
@@ -223,6 +243,15 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         }
     }
 
+    private fun resumeWakeListenerAfterVoiceSession() {
+        wakeResumePending = false
+        val enabled = getSharedPreferences("jarvis_settings", MODE_PRIVATE).getBoolean("wake_enabled", false)
+        if (!enabled) return
+        runCatching {
+            startService(Intent(this, JarvisWakeWordService::class.java).setAction(JarvisWakeWordService.ACTION_RESUME))
+        }
+    }
+
     override fun onResume() {
         super.onResume()
         refreshNotifications()
@@ -239,8 +268,10 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             applyBritishVoiceIfAvailable()
             tts?.setOnUtteranceProgressListener(object : android.speech.tts.UtteranceProgressListener() {
                 private fun complete(utteranceId: String?) {
-                    if (utteranceId == "jarvis-reply") {
-                        android.os.Handler(android.os.Looper.getMainLooper()).post { resumeWakeListenerIfNeeded() }
+                    android.os.Handler(android.os.Looper.getMainLooper()).post {
+                        val callback = utteranceId?.let { pendingSpeechCallbacks.remove(it) }
+                        callback?.invoke()
+                        if (utteranceId == "jarvis-reply") resumeWakeListenerIfNeeded()
                     }
                 }
                 override fun onStart(utteranceId: String?) {}
@@ -250,58 +281,36 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             pendingSpeech?.let { queued ->
                 val queuedId = pendingSpeechUtteranceId
                 pendingSpeech = null
-                speakNow(queued, queuedId)
+                if (speakNow(queued, queuedId) != TextToSpeech.SUCCESS) {
+                    pendingSpeechCallbacks.remove(queuedId)?.invoke()
+                }
             }
         } else {
-            val speechWasQueued = pendingSpeech != null
             pendingSpeech = null
-            if (speechWasQueued) resumeWakeListenerIfNeeded()
+            val callbacks = pendingSpeechCallbacks.values.toList()
+            pendingSpeechCallbacks.clear()
+            callbacks.forEach { it() }
+            resumeWakeListenerIfNeeded()
         }
     }
     private fun startSpeechRecognition() {
-        val speech = recognizer
-        if (speech == null) {
-            Toast.makeText(this, "Speech recognition is unavailable on this device.", Toast.LENGTH_SHORT).show()
-            speechCallback?.invoke("")
-            speechCallback = null
-            resumeWakeListenerIfNeeded()
-            return
-        }
-        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            val speechTag = getSharedPreferences("jarvis_settings", MODE_PRIVATE).getString("speech_language", Locale.getDefault().toLanguageTag()) ?: Locale.getDefault().toLanguageTag()
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, speechTag)
-        }
-        speech.setRecognitionListener(object : RecognitionListener {
-            override fun onReadyForSpeech(params: Bundle?) {}
-            override fun onBeginningOfSpeech() {}
-            override fun onRmsChanged(rmsdB: Float) {}
-            override fun onBufferReceived(buffer: ByteArray?) {}
-            override fun onEndOfSpeech() {}
-            override fun onError(error: Int) {
-                Toast.makeText(this@MainActivity, "I couldn't hear that. Please try again.", Toast.LENGTH_SHORT).show()
-                speechCallback?.invoke("")
-                speechCallback = null
-                resumeWakeListenerIfNeeded()
+        val callback = speechCallback ?: return
+        speechCallback = null
+        scope.launch {
+            var phrase = ""
+            try {
+                val wav = JarvisAudioCapture.captureTurn(this@MainActivity)
+                    ?: throw IllegalStateException("I didn't hear speech. Please try again.")
+                phrase = CloudAiClient.transcribeWav(wav)
+            } catch (error: Exception) {
+                Toast.makeText(
+                    this@MainActivity,
+                    error.message?.take(140) ?: "JARVIS couldn't understand that recording.",
+                    Toast.LENGTH_SHORT
+                ).show()
             }
-            override fun onResults(results: Bundle?) {
-                val phrase = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
-                if (phrase.isBlank()) {
-                    Toast.makeText(this@MainActivity, "No speech was recognized. Try again.", Toast.LENGTH_SHORT).show()
-                    resumeWakeListenerIfNeeded()
-                } else {
-                    speechCallback?.invoke(phrase)
-                }
-                speechCallback = null
-            }
-            override fun onPartialResults(partialResults: Bundle?) {}
-            override fun onEvent(eventType: Int, params: Bundle?) {}
-        })
-        runCatching { speech.startListening(intent) }.onFailure { failure ->
-            Toast.makeText(this, "Couldn't start speech recognition: ${failure.message ?: "try again"}", Toast.LENGTH_SHORT).show()
-            speechCallback?.invoke("")
-            speechCallback = null
-            resumeWakeListenerIfNeeded()
+            callback(phrase)
+            if (phrase.isBlank()) resumeWakeListenerIfNeeded()
         }
     }
 
@@ -1162,33 +1171,44 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         "chinese", "mandarin" -> "zh-CN"; "japanese" -> "ja-JP"; "turkish" -> "tr-TR"
         else -> value.trim()
     }
-    private fun speak(text: String) {
-        if (!ttsReady) {
-            if (!ttsFailed) {
-                pendingSpeech = text
-                pendingSpeechUtteranceId = "jarvis-reply"
-            } else {
-                resumeWakeListenerIfNeeded()
-            }
-            return
+    private fun speak(text: String, afterSpeech: (() -> Unit)? = null) {
+        speakWithCallback(text) {
+            if (afterSpeech != null) afterSpeech() else resumeWakeListenerIfNeeded()
         }
-        if (speakNow(text, "jarvis-reply") != TextToSpeech.SUCCESS) resumeWakeListenerIfNeeded()
+    }
+
+    private fun speakWithCallback(text: String, onComplete: () -> Unit) {
+        scope.launch {
+            val engine = withTimeoutOrNull(30_000L) { speechEngineReady.await() }
+            if (engine != null) {
+                val spoken = runCatching { engine.speak(text) }
+                    .onFailure { android.util.Log.e("JARVIS", "Bundled voice playback failed", it) }
+                    .isSuccess
+                if (spoken) {
+                    onComplete()
+                    return@launch
+                }
+            }
+            val utteranceId = "jarvis-voice-fallback-${++speechUtteranceSequence}"
+            if (!ttsReady && !ttsFailed) {
+                pendingSpeech = text
+                pendingSpeechUtteranceId = utteranceId
+                pendingSpeechCallbacks[utteranceId] = onComplete
+            } else if (ttsReady) {
+                pendingSpeechCallbacks[utteranceId] = onComplete
+                if (speakNow(text, utteranceId) != TextToSpeech.SUCCESS) {
+                    pendingSpeechCallbacks.remove(utteranceId)
+                    onComplete()
+                }
+            } else {
+                onComplete()
+            }
+        }
     }
 
     private fun speakRequestedPhrase(text: String): String {
-        if (ttsFailed || tts == null) {
-            return "JARVIS could not start Android text-to-speech. Check Settings > Text-to-speech output."
-        }
-        if (!ttsReady) {
-            pendingSpeech = text
-            pendingSpeechUtteranceId = "jarvis-internal"
-            return "Speech queued. Android voice is still starting."
-        }
-        return if (speakNow(text, "jarvis-internal") == TextToSpeech.SUCCESS) {
-            "Speaking: $text"
-        } else {
-            "Android text-to-speech could not start speaking. Check Settings > Text-to-speech output."
-        }
+        speakWithCallback(text) { }
+        return "Speaking: $text"
     }
 
     private fun applyBritishVoiceIfAvailable() {
@@ -1213,7 +1233,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     }
     override fun onDestroy() {
         scope.cancel()
-        recognizer?.destroy()
+        speechEngine?.close()
+        speechEngine = null
         tts?.shutdown()
         super.onDestroy()
     }
