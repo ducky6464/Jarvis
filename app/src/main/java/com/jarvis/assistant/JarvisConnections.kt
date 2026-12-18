@@ -157,6 +157,27 @@ class JarvisConnections(private val context: Context) {
         } catch (_: Exception) { "Live search failed. Check your internet connection and try again." }
     }
 
+    /** Searches Wikipedia's public API and gives traceable source links to the research workflow. */
+    suspend fun researchAndSummarize(query: String, ai: suspend (String) -> String): String {
+        val q = query.trim()
+        if (q.isBlank() || q.length > 180) return "Tell me what topic to research."
+        return try {
+            val url = "https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=" + enc(q) + "&srlimit=7&format=json&utf8=1"
+            val json = getJson(url)
+            val results = json.optJSONObject("query")?.optJSONArray("search")
+            if (results == null || results.length() == 0) return "No research sources found for: $q"
+            val sources = (0 until results.length()).mapNotNull { i ->
+                results.optJSONObject(i)?.let { item ->
+                    val title = item.optString("title")
+                    val snippet = android.text.Html.fromHtml(item.optString("snippet"), android.text.Html.FROM_HTML_MODE_LEGACY).toString()
+                    val page = "https://en.wikipedia.org/wiki/" + URLEncoder.encode(title.replace(" ", "_"), "UTF-8").replace("%2F", "/")
+                    "Source: $title\nURL: $page\nSearch excerpt: $snippet"
+                }
+            }
+            ai("Research question: $q\nUse only the source excerpts below. Provide key findings, source links, evidence limits, and unanswered questions. Do not claim you read full articles; these are search excerpts.\n\n" + sources.joinToString("\n\n"))
+        } catch (_: Exception) { "Research search failed. Check your internet connection and try again." }
+    }
+
     fun readTextDocument(resolver: ContentResolver, uri: Uri): String {
         val mime = resolver.getType(uri).orEmpty().lowercase()
         val name = uri.lastPathSegment.orEmpty().lowercase()
