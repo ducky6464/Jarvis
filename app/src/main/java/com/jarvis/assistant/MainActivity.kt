@@ -1086,6 +1086,7 @@ private fun ReactorCore(modifier: Modifier = Modifier) {
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun JarvisScreen(
     notifications: List<String>,
