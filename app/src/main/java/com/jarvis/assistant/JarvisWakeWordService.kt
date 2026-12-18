@@ -419,7 +419,10 @@ class JarvisWakeWordService : Service() {
         val notification = NotificationCompat.Builder(this, RESULT_CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_jarvis)
             .setContentTitle("JARVIS heard you")
-            .setContentText("Tap to continue your voice conversation.")
+            .setContentText(
+                if (commandAudioPath.isNullOrBlank()) "Tap and repeat your command."
+                else "Tap to continue your voice conversation."
+            )
             .setContentIntent(openPendingIntent)
             .setAutoCancel(true)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
