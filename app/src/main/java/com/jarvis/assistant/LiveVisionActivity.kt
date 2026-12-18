@@ -3,6 +3,8 @@ package com.jarvis.assistant
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Bundle
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.util.Base64
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -32,8 +34,42 @@ import androidx.lifecycle.LifecycleOwner
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.IOException
 
+private fun encodeVisionFrame(file: File): String {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeFile(file.absolutePath, bounds)
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) throw IOException("The camera produced an unreadable image.")
+
+    var sampleSize = 1
+    val largestSide = maxOf(bounds.outWidth, bounds.outHeight)
+    while (largestSide / sampleSize > 1280) sampleSize *= 2
+    val options = BitmapFactory.Options().apply {
+        inSampleSize = sampleSize
+        inPreferredConfig = Bitmap.Config.RGB_565
+    }
+    val decoded = BitmapFactory.decodeFile(file.absolutePath, options)
+        ?: throw IOException("The camera frame could not be decoded.")
+    val scale = minOf(1f, 1280f / maxOf(decoded.width, decoded.height))
+    val resized = if (scale < 1f) {
+        Bitmap.createScaledBitmap(decoded, (decoded.width * scale).toInt().coerceAtLeast(1),
+            (decoded.height * scale).toInt().coerceAtLeast(1), true)
+    } else decoded
+    try {
+        val bytes = ByteArrayOutputStream()
+        if (!resized.compress(Bitmap.CompressFormat.JPEG, 68, bytes)) {
+            throw IOException("The camera frame could not be compressed.")
+        }
+        val encoded = Base64.encodeToString(bytes.toByteArray(), Base64.NO_WRAP)
+        if (encoded.length > 5_500_000) throw IOException("The camera frame is still too large. Try moving closer to the subject.")
+        return "data:image/jpeg;base64,$encoded"
+    } finally {
+        if (resized !== decoded) resized.recycle()
+        decoded.recycle()
+    }
+}
 class LiveVisionActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -79,7 +115,7 @@ private fun LiveVisionScreen(onClose: () -> Unit) {
                     val preview = Preview.Builder().build().also { it.surfaceProvider = previewView.surfaceProvider }
                     val capture = ImageCapture.Builder()
                         .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
-                        .setJpegQuality(75)
+                        .setJpegQuality(68)
                         .build()
                     provider.unbindAll()
                     provider.bindToLifecycle(activity as LifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA, preview, capture)
@@ -148,8 +184,7 @@ private fun LiveVisionScreen(onClose: () -> Unit) {
                             scope.launch {
                                 try {
                                     val imageData = withContext(Dispatchers.IO) {
-                                        val bytes = photoFile.readBytes()
-                                        "data:image/jpeg;base64," + Base64.encodeToString(bytes, Base64.NO_WRAP)
+                                        encodeVisionFrame(photoFile)
                                     }
                                     val prompt = question.trim().ifBlank { "Describe what you can see in this camera image." }
                                     answer = CloudAiClient.reply(prompt, emptyList(), "under18", imageData)
