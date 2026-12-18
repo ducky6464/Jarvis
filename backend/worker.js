@@ -141,7 +141,7 @@ export default {
       const detail = String(error?.message || error || "");
       console.error("JARVIS Workers AI inference failed", detail.slice(0, 800));
       if (/quota|limit|neuron|billing/i.test(detail)) return json({ error: "JARVIS has reached the free AI allowance for today. It will be available again after the daily reset. No paid fallback is enabled." }, 429);
-      if (/license|acceptable use|terms|agree/i.test(detail)) return json({ error: "Image AI needs its one-time model license approval in your Cloudflare AI settings before it can read images." }, 403);
+      if (/license|acceptable use|terms|agree/i.test(detail)) return json({ error: "Cloudflare rejected the vision request because the selected model has a Terms or license requirement. Review Moondream 3.1 Terms and License in Cloudflare Workers AI." }, 403);
       return json({ error: "JARVIS could not process that AI request. Check the free AI allowance and try again. The failure has been recorded in Cloudflare logs." }, 502);
     }
   }
