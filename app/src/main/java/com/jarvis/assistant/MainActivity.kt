@@ -181,7 +181,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
 
     private fun startWakeListeningService() {
         getSharedPreferences("jarvis_settings", MODE_PRIVATE).edit().putBoolean("wake_enabled", true).apply()
-        val service = Intent(this, JarvisWakeWordService::class.java)
+        val service = Intent(this, JarvisWakeWordService::class.java).setAction(JarvisWakeWordService.ACTION_RESUME)
         ContextCompat.startForegroundService(this, service)
     }
 
