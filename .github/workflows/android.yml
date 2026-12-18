@@ -99,6 +99,18 @@ jobs:
             mkdir -p "$(dirname "$EXPECTED_KWS_DIR")"
             mv "$KWS_DIR" "$EXPECTED_KWS_DIR"
           fi
+          # These are all required by getKwsModelConfig() and getKeywordsFile().
+          for KWS_FILE in \
+            encoder-epoch-12-avg-2-chunk-16-left-64.onnx \
+            decoder-epoch-12-avg-2-chunk-16-left-64.onnx \
+            joiner-epoch-12-avg-2-chunk-16-left-64.onnx \
+            tokens.txt \
+            keywords.txt; do
+            test -s "$EXPECTED_KWS_DIR/$KWS_FILE" || {
+              echo "Missing required Hey JARVIS model asset: $EXPECTED_KWS_DIR/$KWS_FILE"
+              exit 1
+            }
+          done
           curl --fail --location --retry 5 --retry-all-errors --retry-delay 2 \
             https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-en_GB-southern_english_male-medium-int8.tar.bz2 \
             --output /tmp/jarvis-british-voice.tar.bz2
