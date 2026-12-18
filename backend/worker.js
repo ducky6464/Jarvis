@@ -205,7 +205,7 @@ export default {
       const ageGuidance = ageGroup === "adult"
         ? "The user selected the 18-or-older age group. Mature non-explicit discussion is allowed, but do not generate explicit sexual content or bypass other safety requirements."
         : "The user selected the under-18 age group. Keep responses age-appropriate and do not generate explicit sexual content.";
-      let model = MODEL;
+      let model = XKIRO_MODEL;
       let result;
       if (image) {
         const recentContext = history.slice(-2).map(turn => {
