@@ -35,9 +35,9 @@ internal class JarvisUtilities(context: Context) {
                 "${index + 1}. [${if (item.optBoolean("done")) "x" else " "}] ${item.optString("title")}"
             }
         }
-        val complete = Regex("""^(?:complete|finish|done with) task (\\d+)$""", RegexOption.IGNORE_CASE).matchEntire(text)
+        val complete = Regex("""^(?:complete|finish|done with) task (\d+)$""", RegexOption.IGNORE_CASE).matchEntire(text)
         if (complete != null) return updateTask(complete.groupValues[1].toInt(), true)
-        val remove = Regex("""^(?:remove|delete) task (\\d+)$""", RegexOption.IGNORE_CASE).matchEntire(text)
+        val remove = Regex("""^(?:remove|delete) task (\d+)$""", RegexOption.IGNORE_CASE).matchEntire(text)
         if (remove != null) {
             val tasks = readTasks()
             val index = remove.groupValues[1].toInt() - 1
@@ -82,22 +82,22 @@ internal class JarvisUtilities(context: Context) {
 
     private fun extractExpression(text: String): String? {
         val clean = text.trim().trimEnd('?', '.', '!')
-        val percentOf = Regex("""^(?:what is |calculate )?(-?\\d+(?:\\.\\d+)?)\\s*%\\s+of\\s+(-?\\d+(?:\\.\\d+)?)$""", RegexOption.IGNORE_CASE).matchEntire(clean)
+        val percentOf = Regex("""^(?:what is |calculate )?(-?\d+(?:\.\d+)?)\s*%\s+of\s+(-?\d+(?:\.\d+)?)$""", RegexOption.IGNORE_CASE).matchEntire(clean)
         if (percentOf != null) {
             val a = percentOf.groupValues[1].toDouble()
             val b = percentOf.groupValues[2].toDouble()
             return "(${a}/100)*${b}"
         }
-        val prefix = Regex("""^(?:calculate|solve|what is|what's)\\s+(.+)$""", RegexOption.IGNORE_CASE).matchEntire(clean)
+        val prefix = Regex("""^(?:calculate|solve|what is|what's)\s+(.+)$""", RegexOption.IGNORE_CASE).matchEntire(clean)
         val candidate = prefix?.groupValues?.get(1) ?: clean
-        if (!candidate.matches(Regex("""[0-9+*/().^%\\s-]{1,100}"""))) return null
+        if (!candidate.matches(Regex("""[0-9+*/().^%\s-]{1,100}"""))) return null
         if (!candidate.any { it.isDigit() } || !candidate.any { it in "+-*/^%" }) return null
         return candidate
     }
 
     private fun parseConversion(text: String): String? {
         val match = Regex(
-            """^(?:convert\\s+|how many\\s+|what is\\s+)?(-?\\d+(?:\\.\\d+)?)\\s*(km|kilometers?|mi|miles?|m|meters?|cm|centimeters?|ft|feet|in|inches?|kg|kilograms?|lb|pounds?|g|grams?|c|°c|celsius|f|°f|fahrenheit|l|liters?|gal|gallons?)\\s+(?:to|in)\\s+(km|kilometers?|mi|miles?|m|meters?|cm|centimeters?|ft|feet|in|inches?|kg|kilograms?|lb|pounds?|g|grams?|c|°c|celsius|f|°f|fahrenheit|l|liters?|gal|gallons?)$""",
+            """^(?:convert\s+|how many\s+|what is\s+)?(-?\d+(?:\.\d+)?)\s*(km|kilometers?|mi|miles?|m|meters?|cm|centimeters?|ft|feet|in|inches?|kg|kilograms?|lb|pounds?|g|grams?|c|°c|celsius|f|°f|fahrenheit|l|liters?|gal|gallons?)\s+(?:to|in)\s+(km|kilometers?|mi|miles?|m|meters?|cm|centimeters?|ft|feet|in|inches?|kg|kilograms?|lb|pounds?|g|grams?|c|°c|celsius|f|°f|fahrenheit|l|liters?|gal|gallons?)$""",
             RegexOption.IGNORE_CASE
         ).matchEntire(text.trim().trimEnd('?', '.', '!')) ?: return null
         val amount = match.groupValues[1].toDoubleOrNull() ?: return "That amount was not a valid number."
@@ -166,6 +166,11 @@ internal class JarvisUtilities(context: Context) {
                         val divisor = power()
                         require(divisor != 0.0) { "Division by zero" }
                         value / divisor
+                    }
+                    take('%') -> {
+                        val divisor = power()
+                        require(divisor != 0.0) { "Division by zero" }
+                        value % divisor
                     }
                     else -> return value
                 }
