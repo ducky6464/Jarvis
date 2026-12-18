@@ -68,7 +68,7 @@ class JarvisWakeWordService : Service() {
         val notification = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_jarvis)
             .setContentTitle("JARVIS is on standby")
-            .setContentText("Say “JARVIS” to start a voice conversation.")
+            .setContentText("Say “Hey JARVIS” to start a voice conversation.")
             .addAction(R.drawable.ic_jarvis, "Stop", stopIntent)
             .setOngoing(true)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
@@ -208,8 +208,20 @@ class JarvisWakeWordService : Service() {
                         }
                     }
                 }
-            } catch (_: Exception) {
-                // The listener is restarted by the normal service state handler.
+            } catch (error: Exception) {
+                android.util.Log.w("JARVIS_WAKE", "Wake-word audio loop stopped", error)
+            } finally {
+                // AudioRecord can stop unexpectedly on some Android builds. Do not
+                // leave listening=true with a dead thread; restart the listener.
+                handler.post {
+                    if (!commandInProgress && !pausedForMedia &&
+                        getSharedPreferences("jarvis_settings", MODE_PRIVATE)
+                            .getBoolean("wake_enabled", false)
+                    ) {
+                        stopCapture()
+                        handler.postDelayed({ startCaptureWhenReady() }, 700)
+                    }
+                }
             }
         }
     }
@@ -223,21 +235,18 @@ class JarvisWakeWordService : Service() {
         }
         preWakeFrames.forEach { writeFrame(it) }
         val frame = ShortArray(FRAME_SAMPLES)
-        var speechSeen = preWakeFrames.any { previous ->
-            var energy = 0.0
-            for (sample in previous) {
-                val value = sample.toDouble()
-                energy += value * value
-            }
-            previous.isNotEmpty() && sqrt(energy / previous.size) >= 85.0
-        }
+        // Do not count the wake phrase itself as the user's command. The previous
+        // implementation treated the buffered "Hey JARVIS" audio as command speech,
+        // then stopped after the first short pause and often clipped the actual request.
+        var speechSeen = false
         var quietMs = 0
         var noSpeechMs = 0
         var totalMs = 0
         var noiseFloor = 24.0
-        while (totalMs < 7_000 && (if (speechSeen) quietMs < 900 else noSpeechMs < 1_500)) {
+        while (totalMs < 8_000 && (if (speechSeen) quietMs < 1_200 else noSpeechMs < 2_500)) {
             val count = audio.read(frame, 0, frame.size, AudioRecord.READ_BLOCKING)
-            if (count <= 0) continue
+            if (count < 0) break
+            if (count == 0) continue
             totalMs += count * 1000 / SAMPLE_RATE
             var sumSquares = 0.0
             for (index in 0 until count) {
