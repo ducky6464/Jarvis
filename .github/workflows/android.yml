@@ -97,11 +97,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_NUMBER: ${{ github.run_number }}
-          VERSION_NAME: 0.15.2
+          VERSION_NAME: 0.16.0
         run: |
           TAG="jarvis-v${VERSION_NAME}-build-${RUN_NUMBER}"
           gh release create "$TAG" app/build/outputs/apk/debug/Jarvis.apk \
             --target "$GITHUB_SHA" \
             --title "JARVIS v${VERSION_NAME} build ${RUN_NUMBER}" \
-            --notes "JARVIS 0.15.2 uses the verified Qwen multimodal vision model, improves wake phrase partial-result handling, speaks requested phrases through Android TTS, and sends privacy-safe technical diagnostic reports for AI and Live Vision failures. Live model smoke testing is deferred only when the Cloudflare daily free allowance is exhausted. Debug-signed." \
+            --notes "JARVIS 0.16.0 adds Interpreter Mode with two-way voice translation, local opt-in transcripts, and translation context. Android call-audio capture is not included; interpretation uses the phone microphone and speaker. Debug-signed." \
             --prerelease
