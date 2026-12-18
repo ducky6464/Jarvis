@@ -1321,21 +1321,46 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         }
     }
 
-    private fun languageTagFor(value: String): String = when (value.trim().lowercase(Locale.ROOT)) {
-        "english" -> "en-US"
-        "farsi", "persian", "iranian farsi" -> "fa-IR"
-        "dari", "afghan dari", "afghan persian" -> "fa-AF"
-        "spanish" -> "es-ES"; "arabic" -> "ar-SA"; "urdu" -> "ur-PK"
-        "hindi" -> "hi-IN"; "pashto" -> "ps-AF"; "french" -> "fr-FR"
-        "german" -> "de-DE"; "russian" -> "ru-RU"; "chinese", "mandarin" -> "zh-CN"
-        "japanese" -> "ja-JP"; "turkish" -> "tr-TR"; "italian" -> "it-IT"
-        "portuguese" -> "pt-PT"; "bengali" -> "bn-BD"; "punjabi" -> "pa-IN"
-        "tamil" -> "ta-IN"; "telugu" -> "te-IN"; "korean" -> "ko-KR"
-        "vietnamese" -> "vi-VN"; "thai" -> "th-TH"; "indonesian" -> "id-ID"
-        "malay" -> "ms-MY"; "swahili" -> "sw-KE"; "dutch" -> "nl-NL"
-        "polish" -> "pl-PL"; "ukrainian" -> "uk-UA"; "greek" -> "el-GR"
-        "hebrew" -> "he-IL"; "persian (general)" -> "fa"
-        else -> value.trim()
+    private fun languageTagFor(value: String): String {
+        val normalized = value.trim().lowercase(Locale.ROOT)
+        val names = mapOf(
+            "english" to "en-US", "farsi" to "fa-IR", "persian" to "fa-IR",
+            "iranian farsi" to "fa-IR", "dari" to "fa-AF", "afghan dari" to "fa-AF",
+            "afghan persian" to "fa-AF", "spanish" to "es-ES", "arabic" to "ar-SA",
+            "urdu" to "ur-PK", "hindi" to "hi-IN", "pashto" to "ps-AF",
+            "french" to "fr-FR", "german" to "de-DE", "russian" to "ru-RU",
+            "chinese" to "zh-CN", "mandarin" to "zh-CN", "japanese" to "ja-JP",
+            "turkish" to "tr-TR", "italian" to "it-IT", "portuguese" to "pt-PT",
+            "dutch" to "nl-NL", "polish" to "pl-PL", "swedish" to "sv-SE",
+            "ukrainian" to "uk-UA", "indonesian" to "id-ID", "korean" to "ko-KR",
+            "vietnamese" to "vi-VN", "thai" to "th-TH", "bengali" to "bn-BD",
+            "tamil" to "ta-IN", "telugu" to "te-IN", "marathi" to "mr-IN",
+            "gujarati" to "gu-IN", "nepali" to "ne-NP", "greek" to "el-GR",
+            "hebrew" to "he-IL", "finnish" to "fi-FI", "danish" to "da-DK",
+            "norwegian" to "no-NO", "czech" to "cs-CZ", "romanian" to "ro-RO",
+            "hungarian" to "hu-HU", "malay" to "ms-MY", "swahili" to "sw-KE",
+            "catalan" to "ca-ES", "afrikaans" to "af-ZA", "amharic" to "am-ET",
+            "assamese" to "as-IN", "azerbaijani" to "az-AZ", "bashkir" to "ba",
+            "belarusian" to "be-BY", "bulgarian" to "bg-BG", "tibetan" to "bo-CN",
+            "breton" to "br", "bosnian" to "bs-BA", "welsh" to "cy-GB",
+            "estonian" to "et-EE", "basque" to "eu-ES", "faroese" to "fo-FO",
+            "galician" to "gl-ES", "hausa" to "ha-NG", "hawaiian" to "haw",
+            "croatian" to "hr-HR", "haitian creole" to "ht-HT", "armenian" to "hy-AM",
+            "icelandic" to "is-IS", "javanese" to "jw-ID", "georgian" to "ka-GE",
+            "kazakh" to "kk-KZ", "khmer" to "km-KH", "kannada" to "kn-IN",
+            "latin" to "la", "luxembourgish" to "lb-LU", "lingala" to "ln",
+            "lao" to "lo-LA", "lithuanian" to "lt-LT", "latvian" to "lv-LV",
+            "malagasy" to "mg-MG", "maori" to "mi-NZ", "macedonian" to "mk-MK",
+            "malayalam" to "ml-IN", "mongolian" to "mn-MN", "maltese" to "mt-MT",
+            "burmese" to "my-MM", "norwegian nynorsk" to "nn-NO", "occitan" to "oc",
+            "punjabi" to "pa-IN", "sanskrit" to "sa-IN", "sindhi" to "sd",
+            "sinhala" to "si-LK", "slovak" to "sk-SK", "slovenian" to "sl-SI",
+            "shona" to "sn-ZW", "somali" to "so-SO", "albanian" to "sq-AL",
+            "serbian" to "sr-RS", "sundanese" to "su-ID", "tajik" to "tg-TJ",
+            "turkmen" to "tk-TM", "tagalog" to "tl-PH", "tatar" to "tt-RU",
+            "uzbek" to "uz-UZ", "yiddish" to "yi", "yoruba" to "yo-NG"
+        )
+        return names[normalized] ?: value.trim()
     }
     private fun speak(text: String, afterSpeech: (() -> Unit)? = null) {
         speakWithCallback(text) {
