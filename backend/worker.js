@@ -46,9 +46,9 @@ STYLE (IMPORTANT):
 - Be natural, respectful, and clear. Avoid robotic disclaimers and repeated apologies.
 
 `;
-const MODEL = "@cf/ibm-granite/granite-4.0-h-micro";
-const VISION_MODEL = "@cf/moondream/moondream3.1-9B-A2B";
-const VISION_FALLBACK_MODEL = "@cf/qwen/qwen3.8-27b";
+const XKIRO_MODEL = "qwen/qwen3.8-omni-flash:free";
+const XKIRO_ENDPOINT = "https://api.xkiro.com/v1/chat/completions";
+const SPEECH_MODEL = "@cf/openai/whisper-large-v3-turbo";
 const buckets = new Map();
 function json(data, status = 200) {
   return new Response(JSON.stringify(data), { status, headers: {
@@ -73,14 +73,42 @@ function extractReply(result) {
   ];
   return String(candidates.find(value => typeof value === "string" && value.trim()) || "").trim();
 }
+async function requestXKiro(env, payload) {
+  const apiKey = String(env.XKIRO_API_KEY || "").trim();
+  if (!apiKey) {
+    const error = new Error("The XKIRO_API_KEY Worker Secret is missing.");
+    error.code = "XKIRO_KEY_MISSING";
+    throw error;
+  }
+  const fetcher = typeof env.XKIRO_FETCH === "function" ? env.XKIRO_FETCH : fetch;
+  const response = await fetcher(XKIRO_ENDPOINT, {
+    method: "POST",
+    headers: {
+      "authorization": "Bearer " + apiKey,
+      "content-type": "application/json",
+      "accept": "application/json"
+    },
+    body: JSON.stringify(payload)
+  });
+  const raw = await response.text();
+  let data = {};
+  try { data = raw ? JSON.parse(raw) : {}; } catch { data = {}; }
+  if (!response.ok || data?.error) {
+    const message = String(data?.error?.message || data?.message || "xKiro request failed.");
+    const error = new Error(message.slice(0, 500));
+    error.status = response.ok ? 502 : response.status;
+    throw error;
+  }
+  return data;
+}
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (request.method === "OPTIONS") return json({ ok: true });
     if (request.method === "GET" && url.pathname === "/health") return json({
-      status: "ok", service: "jarvis-backend", provider: "cloudflare-workers-ai", model: MODEL,
-      visionModel: VISION_MODEL, visionFallbackModel: VISION_FALLBACK_MODEL, version: "0.20.0",
-      freeDailyLimit: "10,000 neurons; requests stop at the limit on Workers Free"
+      status: "ok", service: "jarvis-backend", provider: "xKiro", model: XKIRO_MODEL,
+      visionModel: XKIRO_MODEL, voiceTranscriptionProvider: "cloudflare-workers-ai",
+      voiceTranscriptionModel: SPEECH_MODEL, version: "0.21.0"
     });
     if (request.method === "POST" && url.pathname === "/report") {
       try {
@@ -132,7 +160,7 @@ export default {
         const requestedLanguage = String(request.headers.get("X-Jarvis-Language") || "en")
           .trim().toLowerCase().replace(/[^a-z]/g, "").slice(0, 3);
         const speechLanguage = supportedSpeechLanguages.has(requestedLanguage) ? requestedLanguage : "en";
-        const result = await env.AI.run("@cf/openai/whisper-large-v3-turbo", {
+        const result = await env.AI.run(SPEECH_MODEL, {
           audio: btoa(binary),
           task: "transcribe",
           language: speechLanguage,
@@ -142,7 +170,7 @@ export default {
         });
         const transcript = String(result?.text || result?.transcription_info?.text || "").trim();
         if (!transcript) return json({ error: "No clear speech was detected. Please try speaking again.", code: "VOICE_EMPTY_TRANSCRIPT" }, 422);
-        return json({ text: transcript, language: speechLanguage, provider: "Cloudflare Workers AI", model: "@cf/openai/whisper-large-v3-turbo" });
+        return json({ text: transcript, language: speechLanguage, provider: "Cloudflare Workers AI", model: SPEECH_MODEL });
       } catch (error) {
         const detail = String(error?.message || error || "");
         console.error("JARVIS voice transcription failed", detail.slice(0, 800));
@@ -180,9 +208,6 @@ export default {
       let model = MODEL;
       let result;
       if (image) {
-        // Use Moondream's direct image-query task for fast, focused answers.
-        // Qwen remains the fallback for an error or empty primary result.
-        model = VISION_MODEL;
         const recentContext = history.slice(-2).map(turn => {
           const user = String(turn?.user || "").slice(0, 500);
           const assistant = String(turn?.assistant || "").slice(0, 500);
@@ -197,36 +222,20 @@ export default {
           "Do not replace the answer with a generic description. Mention only details that help answer the question.",
           "User question: " + (message || "What is the main object in this image?")
         ].filter(Boolean).join("\n\n");
-        try {
-          result = await env.AI.run(VISION_MODEL, {
-            task: "query",
-            image,
-            question: visualPrompt,
-            reasoning: false,
-            temperature: 0.1,
-            max_tokens: 150
-          });
-          if (!extractReply(result)) throw new Error("Moondream returned an empty vision answer.");
-          model = VISION_MODEL;
-        } catch (primaryVisionError) {
-          const primaryDetail = String(primaryVisionError?.message || primaryVisionError);
-          if (/quota|limit|neuron|billing/i.test(primaryDetail)) throw primaryVisionError;
-          console.warn("JARVIS primary vision model failed; trying the vision fallback.", primaryDetail.slice(0, 300));
-          model = VISION_FALLBACK_MODEL;
-          result = await env.AI.run(model, {
-            messages: [
-              { role: "system", content: "You are JARVIS. Answer the exact visual question in one or two short sentences. Identify brands and models accurately; Android is an operating system, not a phone brand. Do not guess an exact model without clear visual evidence. " + ageGuidance },
-              { role: "user", content: [
-                { type: "text", text: visualPrompt },
-                { type: "image_url", image_url: { url: image } }
-              ] }
-            ],
-            max_completion_tokens: 150,
-            reasoning_effort: "low",
-            temperature: 0.1,
-            top_p: 0.9
-          });
-        }
+        const messages = [
+          { role: "system", content: "You are JARVIS. Answer the exact visual question in one or two short sentences. Be accurate and do not guess an exact model without clear visual evidence. " + ageGuidance },
+          { role: "user", content: [
+            { type: "text", text: visualPrompt },
+            { type: "image_url", image_url: { url: image } }
+          ] }
+        ];
+        result = await requestXKiro(env, {
+          model: XKIRO_MODEL,
+          messages,
+          max_tokens: 180,
+          temperature: 0.1,
+          top_p: 0.9
+        });
       } else {
         const messages = [{ role: "system", content: SYSTEM + "\nAGE CONTEXT (self-declared, not verified): " + ageGuidance }];
         for (const turn of history) {
@@ -238,7 +247,7 @@ export default {
         const appBuilderMode = message.startsWith("JARVIS_APP_BUILDER:");
         const advancedMode = /^(JARVIS_MULTI_AGENT:|JARVIS_RESEARCH:|JARVIS_SIMULATION:|JARVIS_CODE_DEBUGGER:|JARVIS_REALITY_CHECK:)/.test(message);
         const maxTokens = appBuilderMode ? 1400 : advancedMode ? 1800 : 420;
-        result = await env.AI.run(model, { messages, max_tokens: maxTokens, temperature: 0.55, top_p: 0.9 });
+        result = await requestXKiro(env, { model: XKIRO_MODEL, messages, max_tokens: maxTokens, temperature: 0.55, top_p: 0.9 });
       }
       const reply = extractReply(result);
       if (!reply) {
@@ -246,13 +255,24 @@ export default {
         console.error("JARVIS AI returned an unsupported/empty output shape", JSON.stringify({ model, outputKeys }));
         return json({ error: "The AI service returned an empty or unsupported response. The failure details were recorded in JARVIS diagnostics.", code: "AI_EMPTY_RESPONSE", model, outputKeys }, 502);
       }
-      return json({ reply, provider: "Cloudflare Workers AI", model, usage: result?.usage || result?.metrics || null });
+      return json({ reply, provider: "xKiro", model: XKIRO_MODEL, usage: result?.usage || null });
     } catch (error) {
       const detail = String(error?.message || error || "");
-      console.error("JARVIS Workers AI inference failed", detail.slice(0, 800));
-      if (/quota|limit|neuron|billing/i.test(detail)) return json({ error: "JARVIS has reached the free AI allowance for today. It will be available again after the daily reset. No paid fallback is enabled." }, 429);
-      if (/license|acceptable use|terms|agree/i.test(detail)) return json({ error: "Cloudflare rejected the vision request because the configured vision model has a Terms or license requirement. Review that model’s Terms and License in Cloudflare Workers AI." }, 403);
-      return json({ error: "JARVIS could not process that AI request. Check the free AI allowance and try again. The failure has been recorded in Cloudflare logs." }, 502);
+      console.error("JARVIS xKiro inference failed", JSON.stringify({
+        code: error?.code || null,
+        status: error?.status || null,
+        detail: detail.slice(0, 300)
+      }));
+      if (error?.code === "XKIRO_KEY_MISSING") {
+        return json({ error: "JARVIS is not connected to xKiro yet. Add the XKIRO_API_KEY Worker Secret.", code: "XKIRO_KEY_MISSING" }, 503);
+      }
+      if (error?.status === 401) {
+        return json({ error: "The xKiro API key was rejected. Replace the XKIRO_API_KEY Worker Secret." }, 503);
+      }
+      if (error?.status === 402 || error?.status === 429) {
+        return json({ error: "The xKiro free-model allowance is unavailable right now. Try again after it resets. No paid-model fallback is enabled." }, 429);
+      }
+      return json({ error: "JARVIS could not reach xKiro. Please try again shortly." }, 502);
     }
   }
 };
