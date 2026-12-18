@@ -10,8 +10,9 @@ android {
         applicationId = "com.jarvis.assistant"
         minSdk = 30
         targetSdk = 35
-        versionCode = 42
-        versionName = "0.17.2"
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
+        versionCode = 43
+        versionName = "0.18.0"
     }
     buildFeatures { compose = true }
     compileOptions {
@@ -25,6 +26,8 @@ android {
     }
 }
 dependencies {
+    implementation(files("libs/sherpa-onnx-2.0.4.aar"))
+    implementation("com.github.csukuangfj.piper-phonemize:piper-phonemize:v1.6.1")
     implementation(platform("androidx.compose:compose-bom:2024.12.01"))
     implementation("androidx.activity:activity-compose:1.10.0")
     implementation("androidx.camera:camera-core:1.4.1")
