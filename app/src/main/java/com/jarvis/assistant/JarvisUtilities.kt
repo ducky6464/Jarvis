@@ -4,6 +4,7 @@ import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Locale
+import java.math.BigDecimal
 import kotlin.math.pow
 
 /**
@@ -133,8 +134,7 @@ internal class JarvisUtilities(context: Context) {
     }
 
     private fun format(value: Double): String =
-        if (value % 1.0 == 0.0 && kotlin.math.abs(value) < 1.0e12) value.toLong().toString()
-        else String.format(Locale.US, "%.6f", value).trimEnd('0').trimEnd('.')
+        BigDecimal.valueOf(value).stripTrailingZeros().toPlainString()
 
     private class ArithmeticParser(private val source: String) {
         private var index = 0
