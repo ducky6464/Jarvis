@@ -134,14 +134,21 @@ jobs:
           echo "APK size: $(stat -c%s "$APK") bytes"
           echo "Native libraries packaged:"
           unzip -Z1 "$APK" | grep '^lib/' || true
-      - name: Rename APK for release
-        run: cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/Jarvis.apk
+      - name: Rename APK and create download checksum
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/Jarvis.apk
+          cd app/build/outputs/apk/debug
+          sha256sum Jarvis.apk > Jarvis.apk.sha256
+          echo "APK SHA-256:"
+          cat Jarvis.apk.sha256
       - name: Upload APK build artifact (optional; release asset is the primary download)
         continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: Jarvis-v${{ env.VERSION_NAME }}-build-${{ github.run_number }}
-          path: app/build/outputs/apk/debug/Jarvis.apk
+          path: |
+            app/build/outputs/apk/debug/Jarvis.apk
+            app/build/outputs/apk/debug/Jarvis.apk.sha256
           if-no-files-found: error
           retention-days: 30
       - name: Publish APK as a GitHub release asset
@@ -151,7 +158,9 @@ jobs:
           RUN_NUMBER: ${{ github.run_number }}
         run: |
           TAG="jarvis-v${VERSION_NAME}-build-${RUN_NUMBER}"
-          gh release create "$TAG" app/build/outputs/apk/debug/Jarvis.apk \
+          gh release create "$TAG" \
+            app/build/outputs/apk/debug/Jarvis.apk \
+            app/build/outputs/apk/debug/Jarvis.apk.sha256 \
             --target "$GITHUB_SHA" \
             --title "JARVIS v${VERSION_NAME} build ${RUN_NUMBER}" \
             --notes "JARVIS $VERSION_NAME includes the current Android assistant features and improvements. Debug-signed." \
