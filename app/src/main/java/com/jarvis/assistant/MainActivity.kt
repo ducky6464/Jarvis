@@ -258,7 +258,15 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private fun startWakeListeningService() {
         getSharedPreferences("jarvis_settings", MODE_PRIVATE).edit().putBoolean("wake_enabled", true).apply()
         val service = Intent(this, JarvisWakeWordService::class.java).setAction(JarvisWakeWordService.ACTION_RESUME)
-        ContextCompat.startForegroundService(this, service)
+        runCatching {
+            ContextCompat.startForegroundService(this, service)
+        }.onSuccess {
+            Toast.makeText(this, "Hey JARVIS listening is starting. Keep the JARVIS notification visible.", Toast.LENGTH_LONG).show()
+        }.onFailure { error ->
+            getSharedPreferences("jarvis_settings", MODE_PRIVATE).edit().putBoolean("wake_enabled", false).apply()
+            Toast.makeText(this, "Couldn't start Hey JARVIS listening: ${error.message ?: "Android blocked the microphone service"}.", Toast.LENGTH_LONG).show()
+            android.util.Log.e("JARVIS_WAKE", "Could not start wake-word service", error)
+        }
     }
 
     private fun stopWakeListening() {
@@ -2193,7 +2201,7 @@ private fun JarvisScreen(
                         OutlinedButton(onClick = onAssistantRole, modifier = Modifier.fillMaxWidth()) { Text("Set as default assistant") }
                         OutlinedButton(onClick = onWakeStart, modifier = Modifier.fillMaxWidth()) { Text("Start Hey JARVIS listening") }
                         OutlinedButton(onClick = onWakeStop, modifier = Modifier.fillMaxWidth()) { Text("Stop Hey JARVIS listening") }
-                        Text("Hey JARVIS uses Android speech recognition, not a dedicated low-power wake-word chip. When enabled, it resumes listening after JARVIS finishes each reply. It pauses while JARVIS is processing or speaking and while media is playing, then resumes when those tasks finish. Android shows its microphone privacy indicator while listening; this cannot be hidden. Continuous listening can use battery and depends on the speech recognition service installed on your phone.", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
+                        Text("Hey JARVIS uses an on-device English wake-word model. It listens for the word JARVIS, then captures your spoken command and sends it for multilingual transcription. It pauses while JARVIS is handling a request or media is playing. Keep the ongoing JARVIS microphone notification visible. Android shows its microphone privacy indicator while listening; this cannot be hidden. Continuous listening uses battery.", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
                         OutlinedButton(onClick = { showWakeInfo = true; showSettings = false }, modifier = Modifier.fillMaxWidth()) { Text("Hey JARVIS information") }
 
                         
