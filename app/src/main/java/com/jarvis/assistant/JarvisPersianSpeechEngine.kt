@@ -24,7 +24,7 @@ internal class JarvisPersianSpeechEngine(context: Context) {
         if (engine != null) return@withContext
         piperPhonemizeInitialize(appContext)
         val config = getOfflineTtsConfig(
-            modelDir = "vits-piper-fa_IR-amir-medium",
+            modelDir = "vits-piper-fa_IR-amir-medium-int8",
             modelName = "fa_IR-amir-medium.onnx",
             numThreads = 1
         )
