@@ -14,6 +14,8 @@ import os
 import platform
 import shutil
 import subprocess
+import webbrowser
+from urllib.parse import urlparse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HOST = os.environ.get("JARVIS_HOST", "0.0.0.0")
@@ -26,6 +28,13 @@ def run_command(command):
     system = platform.system()
     if command == "show_status":
         return True, f"Connected to {platform.node()} ({system})."
+    if command == "open_url":
+        url = str(body.get("url", "")).strip()
+        parsed = urlparse(url)
+        if parsed.scheme != "https" or not parsed.netloc or parsed.username or parsed.password or len(url) > 2000:
+            return False, "Only valid HTTPS website links can be opened."
+        opened = webbrowser.open(url, new=2)
+        return bool(opened), "Opened the website on your computer." if opened else "Could not open a browser on this computer."
     if command == "lock":
         if system == "Windows":
             return bool(ctypes.windll.user32.LockWorkStation()), "Lock request sent."
@@ -90,7 +99,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(400, {"error": "Invalid request size"})
             body = json.loads(self.rfile.read(size))
             command = body.get("command")
-            if command not in {"lock", "volume_up", "volume_down", "mute", "unmute", "show_status"}:
+            if command not in {"lock", "volume_up", "volume_down", "mute", "unmute", "show_status", "open_url"}:
                 return self.send_json(400, {"error": "Command is not allowed"})
             ok, message = run_command(command)
             return self.send_json(200 if ok else 501, {"ok": ok, "message": message})
