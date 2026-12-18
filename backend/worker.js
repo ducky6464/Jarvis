@@ -97,7 +97,9 @@ export default {
       }
       const model = image ? "@cf/meta/llama-3.2-11b-vision-instruct" : MODEL;
       const appBuilderMode = !image && message.startsWith("JARVIS_APP_BUILDER:");
-      const result = await env.AI.run(model, { messages, max_tokens: appBuilderMode ? 1400 : 420, temperature: 0.55, top_p: 0.9 });
+      const advancedMode = !image && /^(JARVIS_MULTI_AGENT:|JARVIS_RESEARCH:|JARVIS_SIMULATION:|JARVIS_CODE_DEBUGGER:)/.test(message);
+      const maxTokens = appBuilderMode ? 1400 : advancedMode ? 1800 : 420;
+      const result = await env.AI.run(model, { messages, max_tokens: maxTokens, temperature: 0.55, top_p: 0.9 });
       const reply = extractReply(result);
       if (!reply) return json({ error: "The AI service returned no text. Please try again." }, 502);
       return json({ reply, provider: "Cloudflare Workers AI", model, usage: result?.usage || null });
