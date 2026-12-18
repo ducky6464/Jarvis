@@ -1963,15 +1963,45 @@ private fun JarvisRemoteThumbnail(imageUrl: String) {
                     connection.connectTimeout = 6000
                     connection.readTimeout = 7000
                     connection.setRequestProperty("User-Agent", "JARVIS-Android/0.18.2")
-                    val size = connection.contentLength
-                    if (size > 2_000_000) null
-                    else connection.inputStream.use { BitmapFactory.decodeStream(it) }
+                    val bytes = connection.inputStream.use { stream ->
+                        val output = ByteArrayOutputStream()
+                        val buffer = ByteArray(8192)
+                        var total = 0
+                        while (true) {
+                            val count = stream.read(buffer)
+                            if (count < 0) break
+                            total += count
+                            require(total <= 1_500_000) { "Image download exceeded the thumbnail limit." }
+                            output.write(buffer, 0, count)
+                        }
+                        output.toByteArray()
+                    }
+                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+                        null
+                    } else {
+                        var sampleSize = 1
+                        while (maxOf(bounds.outWidth, bounds.outHeight) / sampleSize > 480) {
+                            sampleSize *= 2
+                        }
+                        val options = BitmapFactory.Options().apply {
+                            inSampleSize = sampleSize
+                            inPreferredConfig = Bitmap.Config.RGB_565
+                        }
+                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+                    }
                 } finally {
                     connection.disconnect()
                 }
             }.getOrNull()
         }
     }.value
+    DisposableEffect(bitmap) {
+        onDispose {
+            if (bitmap != null && !bitmap.isRecycled) bitmap.recycle()
+        }
+    }
     if (bitmap != null) {
         Image(
             bitmap = bitmap.asImageBitmap(),
