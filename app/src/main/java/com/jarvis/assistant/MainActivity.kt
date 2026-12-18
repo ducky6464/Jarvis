@@ -279,12 +279,23 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 callback("I couldn't read that image. Try choosing another picture.")
                 return@launch
             }
-            val aiPrompt = if (asksAboutScreen) {
-                val visualNote = if (imageData == null) "\nA visual screenshot was not available. Do not guess about icons, images, layout, or other visual details."
-                    else "\nA screenshot of the current phone display is attached. Describe what is visibly shown."
-                if (screenContext.isBlank()) "$commandText$visualNote"
-                else "$commandText\n\nCurrent app and visible text from Android Accessibility:\n$screenContext$visualNote"
-            } else commandText
+            val aiPrompt = when {
+                asksAboutScreen -> {
+                    val visualNote = if (imageData == null) "\nA visual screenshot was not available. Do not guess about icons, images, layout, or other visual details."
+                        else "\nA screenshot of the current phone display is attached. Describe what is visibly shown."
+                    if (screenContext.isBlank()) "$commandText$visualNote"
+                    else "$commandText\n\nCurrent app and visible text from Android Accessibility:\n$screenContext$visualNote"
+                }
+                Regex("""(?i)^(?:translate|what is .+ in)\\b.*""").matches(commandText.trim()) ->
+                    "Act as JARVIS translator. Translate the user request accurately. Preserve names and meaning. If no target language is given, ask which language. Request: $commandText"
+                Regex("""(?i)^(?:teach me|explain to me|help me learn|learning mode)\\b.*""").matches(commandText.trim()) ->
+                    "Act as JARVIS Learning Mode. Teach the requested topic in small steps using simple explanations, examples, and a short check for understanding. Avoid giving a huge lecture. Request: $commandText"
+                Regex("""(?i)^(?:plan|start|create|build|organize) (?:a )?(?:project|mission)\\b.*""").matches(commandText.trim()) ->
+                    "Act as JARVIS Mission Control. Turn the goal into a practical numbered plan, identify the first action, track constraints, and do not claim to execute tasks that the app cannot actually perform. Goal: $commandText"
+                commandText.contains("this app", ignoreCase = true) || commandText.contains("current app", ignoreCase = true) || commandText.contains("what am I doing", ignoreCase = true) ->
+                    "$commandText\\n\\nCurrent Android app context (may be incomplete):\\n${JarvisScreenContext.snapshot()}\\nUse only the supplied context and say when it is unavailable."
+                else -> commandText
+            }
             val deterministicCommand = commandResponse.action != null ||
                 normalizedCommand in setOf("time", "date", "help") ||
                 normalizedCommand.contains("what time") ||
