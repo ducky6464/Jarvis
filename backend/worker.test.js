@@ -109,3 +109,12 @@ test("document mode rejects text beyond 24,000 characters before inference", asy
   assert.equal(response.status, 400);
   assert.equal(called, false);
 });
+
+test("advanced JARVIS modes receive a larger response budget", async () => {
+  let received;
+  const response = await worker.fetch(request("JARVIS_MULTI_AGENT: Plan a project"), {
+    AI: { async run(model, input) { received = input; return { response: "Agent report." }; } }
+  });
+  assert.equal(response.status, 200);
+  assert.equal(received.max_tokens, 1800);
+});
