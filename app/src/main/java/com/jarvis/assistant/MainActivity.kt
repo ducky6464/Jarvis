@@ -1769,6 +1769,7 @@ private fun JarvisScreen(
         ) { padding ->
             if (voiceOnlyMode) {
                 JarvisVoiceChatPanel(
+                    messages = messages,
                     modifier = Modifier.padding(padding),
                     speaking = speaking,
                     listening = listening,
@@ -2739,6 +2740,7 @@ private fun JarvisRemoteThumbnail(imageUrl: String) {
 
 @Composable
 private fun JarvisVoiceChatPanel(
+    messages: List<ChatMessage>,
     speaking: Boolean,
     listening: Boolean,
     thinking: Boolean,
@@ -2756,134 +2758,137 @@ private fun JarvisVoiceChatPanel(
         sessionActive -> "VOICE CHANNEL READY"
         else -> "VOICE CHAT ENDED"
     }
+    val accent = Color(0xFF75E8B2)
+    val panel = Color(0xFF0C1B1A)
     val detail = when {
-        speaking && sessionActive -> "Tap Interrupt & Speak whenever you want to cut in."
+        speaking && sessionActive -> "Interrupt at any time to speak over JARVIS."
         speaking -> "JARVIS is finishing the voice session."
-        listening -> "JARVIS is listening to your next question."
-        thinking -> "Your question is being processed."
-        sessionActive -> "Start listening again or finish the conversation."
+        listening -> "Speak normally. JARVIS will respond when you finish."
+        thinking -> "Your request is being processed."
+        sessionActive -> "The voice channel is ready for your next request."
         else -> "Your voice conversation has ended."
     }
 
     Column(
-        modifier = modifier
-            .fillMaxSize()
-            .background(
-                androidx.compose.ui.graphics.Brush.verticalGradient(
-                    listOf(Color(0xFF071725), Color(0xFF050A11), Color(0xFF0A1926))
-                )
-            )
-            .padding(horizontal = 22.dp, vertical = 18.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.SpaceEvenly
+        modifier = modifier.fillMaxSize()
+            .background(androidx.compose.ui.graphics.Brush.verticalGradient(
+                listOf(Color(0xFF071512), Color(0xFF050A0B), Color(0xFF0A1718))
+            ))
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(
-                "J.A.R.V.I.S",
-                color = Color(0xFF75E8FF),
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 3.sp
-            )
-            Text(
-                "VOICE INTERFACE",
-                color = Color(0xFF7198AE),
-                style = MaterialTheme.typography.labelMedium,
-                letterSpacing = 2.sp
-            )
-        }
-
-        ReactorCore(modifier = Modifier.size(216.dp))
-
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(
-                status,
-                color = if (listening) Color(0xFF8DEFC2) else Color(0xFF69DFFF),
-                style = MaterialTheme.typography.titleMedium,
-                letterSpacing = 1.4.sp
-            )
-            Text(
-                detail,
-                color = Color(0xFFADC4D2),
-                style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.padding(top = 9.dp)
-            )
-        }
-
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+        Row(
+            Modifier.fillMaxWidth().background(panel, RoundedCornerShape(18.dp))
+                .border(1.dp, Color(0xFF28634D), RoundedCornerShape(18.dp))
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            if (speaking && sessionActive) {
-                Button(
-                    onClick = onInterrupt,
-                    modifier = Modifier.fillMaxWidth().height(54.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = Color(0xFF14516A),
-                        contentColor = Color.White
-                    )
+            Column(Modifier.weight(1f)) {
+                Text("J.A.R.V.I.S", color = Color(0xFFE6FFF2), fontWeight = FontWeight.Black,
+                    letterSpacing = 2.4.sp, style = MaterialTheme.typography.titleLarge)
+                Text("VISUAL VOICE INTERFACE", color = Color(0xFF78A995),
+                    style = MaterialTheme.typography.labelSmall, letterSpacing = 1.2.sp)
+            }
+            Surface(color = Color(0xFF0D3024), shape = RoundedCornerShape(30.dp),
+                border = BorderStroke(1.dp, Color(0xFF2C805B))) {
+                Text(if (sessionActive) "●  LIVE" else "○  ENDED",
+                    color = accent, modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                    style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+            }
+        }
+
+        JarvisLivingCore(
+            modifier = Modifier.fillMaxWidth().height(190.dp).padding(top = 3.dp),
+            active = listening || thinking || speaking,
+            compact = false
+        )
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            color = panel,
+            shape = RoundedCornerShape(16.dp),
+            border = BorderStroke(1.dp, Color(0xFF24513F))
+        ) {
+            Column(Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
+                horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(status, color = accent, style = MaterialTheme.typography.titleSmall,
+                    letterSpacing = 1.1.sp, fontWeight = FontWeight.Bold)
+                Text(detail, color = Color(0xFFAAC4B7), style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(top = 5.dp))
+                Row(Modifier.fillMaxWidth().padding(top = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceEvenly) {
+                    Text("VOICE", color = Color(0xFF78A995), style = MaterialTheme.typography.labelSmall)
+                    Text(if (listening) "MIC ACTIVE" else "MIC STANDBY",
+                        color = if (listening) accent else Color(0xFF819B90),
+                        style = MaterialTheme.typography.labelSmall)
+                    Text(if (thinking) "AI PROCESSING" else if (speaking) "AUDIO OUTPUT" else "READY",
+                        color = if (thinking || speaking) accent else Color(0xFF819B90),
+                        style = MaterialTheme.typography.labelSmall)
+                }
+            }
+        }
+
+        Text("RECENT CONVERSATION", color = accent, style = MaterialTheme.typography.labelSmall,
+            letterSpacing = 1.4.sp, modifier = Modifier.fillMaxWidth().padding(start = 4.dp, top = 12.dp, bottom = 5.dp))
+        LazyColumn(
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(7.dp),
+            contentPadding = PaddingValues(bottom = 8.dp)
+        ) {
+            items(messages.takeLast(5).size) { index ->
+                val message = messages.takeLast(5)[index]
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    color = if (message.fromUser) Color(0xFF10271F) else Color(0xFF0C1D19),
+                    shape = RoundedCornerShape(13.dp),
+                    border = BorderStroke(1.dp, if (message.fromUser) Color(0xFF326D52) else Color(0xFF24513F))
                 ) {
+                    Column(Modifier.padding(horizontal = 11.dp, vertical = 8.dp)) {
+                        Text(if (message.fromUser) "YOU" else "J.A.R.V.I.S",
+                            color = if (message.fromUser) Color(0xFF9BD9B7) else accent,
+                            style = MaterialTheme.typography.labelSmall, letterSpacing = 1.sp)
+                        Text(message.text, color = Color(0xFFE9F2ED),
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(top = 3.dp))
+                    }
+                }
+            }
+        }
+
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (speaking && sessionActive) {
+                Button(onClick = onInterrupt, modifier = Modifier.fillMaxWidth().height(50.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF176B4A))) {
                     Icon(Icons.Default.Mic, contentDescription = null)
                     Text("  INTERRUPT & SPEAK", letterSpacing = 1.sp)
                 }
             } else if (sessionActive && !listening && !thinking) {
-                Button(
-                    onClick = onListen,
-                    modifier = Modifier.fillMaxWidth().height(54.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = Color(0xFF14516A),
-                        contentColor = Color.White
-                    )
-                ) {
+                Button(onClick = onListen, modifier = Modifier.fillMaxWidth().height(50.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF176B4A))) {
                     Icon(Icons.Default.Mic, contentDescription = null)
                     Text("  START LISTENING", letterSpacing = 1.sp)
                 }
-            } else if (listening) {
-                Surface(
-                    modifier = Modifier.fillMaxWidth().height(54.dp),
-                    color = Color(0xFF0D392F),
-                    shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(1.dp, Color(0xFF3CA889))
-                ) {
-                    Row(
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(Icons.Default.Mic, contentDescription = null, tint = Color(0xFF8DEFC2))
-                        Text("  I'M LISTENING", color = Color(0xFF8DEFC2), letterSpacing = 1.sp)
-                    }
-                }
-            } else if (thinking) {
-                Surface(
-                    modifier = Modifier.fillMaxWidth().height(54.dp),
-                    color = Color(0xFF102A3B),
-                    shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(1.dp, Color(0xFF28627C))
-                ) {
+            } else if (listening || thinking) {
+                Surface(modifier = Modifier.fillMaxWidth().height(48.dp),
+                    color = Color(0xFF103329), shape = RoundedCornerShape(13.dp),
+                    border = BorderStroke(1.dp, Color(0xFF347C5C))) {
                     Box(contentAlignment = Alignment.Center) {
-                        Text("PROCESSING YOUR QUESTION…", color = Color(0xFF80DFFF), letterSpacing = 1.sp)
+                        Text(if (listening) "●  LISTENING" else "PROCESSING REQUEST…",
+                            color = accent, letterSpacing = 1.sp)
                     }
                 }
             }
-
-            if (sessionActive) {
-                OutlinedButton(
-                    onClick = onEnd,
-                    modifier = Modifier.fillMaxWidth().height(48.dp),
-                    border = BorderStroke(1.dp, Color(0xFF31556A))
-                ) {
-                    Text("End voice chat", color = Color(0xFFC5D8E3))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (sessionActive) {
+                    OutlinedButton(onClick = onEnd, modifier = Modifier.weight(1f),
+                        border = BorderStroke(1.dp, Color(0xFF416653))) {
+                        Text("End voice chat", color = Color(0xFFC5D8E3))
+                    }
                 }
-            }
-            TextButton(onClick = onBackToChat) {
-                Text("Return to text chat", color = Color(0xFF71DDF7))
+                OutlinedButton(onClick = onBackToChat, modifier = Modifier.weight(1f),
+                    border = BorderStroke(1.dp, Color(0xFF416653))) {
+                    Text("Text interface", color = accent)
+                }
             }
         }
-        Text(
-            "VOICE CHAT • Tap Interrupt & Speak to stop JARVIS mid-answer and take over.",
-            color = Color(0xFF6E8B9E),
-            style = MaterialTheme.typography.labelSmall
-        )
     }
 }
