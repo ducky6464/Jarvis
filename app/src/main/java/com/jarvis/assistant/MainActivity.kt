@@ -416,7 +416,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             )) {
             callback(
                 JarvisCapabilityCatalog.directoryText() +
-                "\\n\\nANDROID FEATURES ALREADY IN THE APP\\n" +
+                "\n\nANDROID FEATURES ALREADY IN THE APP\n" +
                 "Voice wake word and multi-turn voice sessions; offline British voice output; live camera/image understanding; visual web-reference search; web search links; app launching; supported phone settings; alarms, timers and reminders; private on-device memory; routines; task lists; calculator and unit conversion; notifications and calendar briefing; accessibility-based screen guidance; and optional Home Assistant or PC companion connections. Some features need Android permissions or connection setup."
             )
             return
@@ -465,7 +465,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     .joinToString("; ") { it.title }
                 addConversationTurn(
                     text,
-                    visual.summary + if (resultNames.isBlank()) "" else "\\nSearch results: $resultNames"
+                    visual.summary + if (resultNames.isBlank()) "" else "\nSearch results: $resultNames"
                 )
                 callback(JarvisVisualSearch.encode(visual))
                 return@launch
@@ -1470,7 +1470,7 @@ private fun JarvisScreen(
                         if (voiceSessionActive) startSessionListening()
                     }
                 } else {
-                    onSpeak(reply)
+                    onSpeak(assistant.text)
                 }
             }
         }
