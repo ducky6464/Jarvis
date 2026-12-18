@@ -57,13 +57,20 @@ function json(data, status = 200) {
   }});
 }
 function extractReply(result) {
-  // Granite 4.0 H Micro uses the OpenAI-compatible chat-completions shape.
-  // Keep the legacy Workers AI response field as a compatibility fallback.
+  // Workers AI models expose different output keys. Accept direct and wrapped
+  // results so a valid model answer is not incorrectly reported as empty.
   const choiceContent = result?.choices?.[0]?.message?.content;
   const content = Array.isArray(choiceContent)
     ? choiceContent.map(part => typeof part === "string" ? part : part?.text || "").join("")
     : choiceContent;
-  return String(content || result?.answer || result?.caption || result?.response || result?.output_text || "").trim();
+  const candidates = [
+    content,
+    result?.answer, result?.caption, result?.response, result?.output_text,
+    result?.result?.answer, result?.result?.caption, result?.result?.response,
+    result?.result?.output_text, result?.data?.answer, result?.data?.caption,
+    result?.data?.response, result?.data?.output_text
+  ];
+  return String(candidates.find(value => typeof value === "string" && value.trim()) || "").trim();
 }
 export default {
   async fetch(request, env) {
@@ -135,7 +142,11 @@ export default {
         result = await env.AI.run(model, { messages, max_tokens: maxTokens, temperature: 0.55, top_p: 0.9 });
       }
       const reply = extractReply(result);
-      if (!reply) return json({ error: "The AI service returned no text. Please try again." }, 502);
+      if (!reply) {
+        const outputKeys = result && typeof result === "object" ? Object.keys(result).slice(0, 20) : [];
+        console.error("JARVIS AI returned an unsupported/empty output shape", JSON.stringify({ model, outputKeys }));
+        return json({ error: "The AI service returned an empty or unsupported response. The failure details were recorded in JARVIS diagnostics.", code: "AI_EMPTY_RESPONSE", model, outputKeys }, 502);
+      }
       return json({ reply, provider: "Cloudflare Workers AI", model, usage: result?.usage || result?.metrics || null });
     } catch (error) {
       const detail = String(error?.message || error || "");
