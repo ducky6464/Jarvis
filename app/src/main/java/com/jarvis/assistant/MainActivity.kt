@@ -401,12 +401,20 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         }
     }
 
-    private fun whisperLanguageCodeForTag(tag: String): String = when (tag.substringBefore("-").lowercase(Locale.ROOT)) {
-        "fa" -> "fa"; "en" -> "en"; "es" -> "es"; "ar" -> "ar"; "ur" -> "ur"
-        "hi" -> "hi"; "ps" -> "ps"; "fr" -> "fr"; "de" -> "de"; "ru" -> "ru"
-        "zh" -> "zh"; "ja" -> "ja"; "tr" -> "tr"; "it" -> "it"; "pt" -> "pt"
-        else -> "en"
-    }
+    private fun whisperLanguageCodeForTag(tag: String): String =
+        tag.substringBefore("-").lowercase(Locale.ROOT).takeIf {
+            it in setOf(
+                "af", "am", "ar", "as", "az", "ba", "be", "bg", "bn", "bo", "br", "bs",
+                "ca", "cs", "cy", "da", "de", "el", "en", "es", "et", "eu", "fa", "fi",
+                "fo", "fr", "gl", "gu", "ha", "haw", "he", "hi", "hr", "ht", "hu", "hy",
+                "id", "is", "it", "ja", "jw", "ka", "kk", "km", "kn", "ko", "la", "lb",
+                "ln", "lo", "lt", "lv", "mg", "mi", "mk", "ml", "mn", "mr", "ms", "mt",
+                "my", "ne", "nl", "nn", "no", "oc", "pa", "pl", "ps", "pt", "ro", "ru",
+                "sa", "sd", "si", "sk", "sl", "sn", "so", "sq", "sr", "su", "sv", "sw",
+                "ta", "te", "tg", "th", "tk", "tl", "tr", "tt", "uk", "ur", "uz", "vi",
+                "yi", "yo", "zh"
+            )
+        } ?: "en"
 
     // Offline-first chat. When the local model is installed, prompts stay on this device.
     private lateinit var brain: JarvisBrain
@@ -1306,10 +1314,19 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     }
 
     private fun languageTagFor(value: String): String = when (value.trim().lowercase(Locale.ROOT)) {
-        "english" -> "en-US"; "farsi", "persian" -> "fa-IR"; "spanish" -> "es-ES"
-        "arabic" -> "ar-SA"; "urdu" -> "ur-PK"; "hindi" -> "hi-IN"; "pashto" -> "ps-AF"
-        "french" -> "fr-FR"; "german" -> "de-DE"; "russian" -> "ru-RU"
-        "chinese", "mandarin" -> "zh-CN"; "japanese" -> "ja-JP"; "turkish" -> "tr-TR"
+        "english" -> "en-US"
+        "farsi", "persian", "iranian farsi" -> "fa-IR"
+        "dari", "afghan dari", "afghan persian" -> "fa-AF"
+        "spanish" -> "es-ES"; "arabic" -> "ar-SA"; "urdu" -> "ur-PK"
+        "hindi" -> "hi-IN"; "pashto" -> "ps-AF"; "french" -> "fr-FR"
+        "german" -> "de-DE"; "russian" -> "ru-RU"; "chinese", "mandarin" -> "zh-CN"
+        "japanese" -> "ja-JP"; "turkish" -> "tr-TR"; "italian" -> "it-IT"
+        "portuguese" -> "pt-PT"; "bengali" -> "bn-BD"; "punjabi" -> "pa-IN"
+        "tamil" -> "ta-IN"; "telugu" -> "te-IN"; "korean" -> "ko-KR"
+        "vietnamese" -> "vi-VN"; "thai" -> "th-TH"; "indonesian" -> "id-ID"
+        "malay" -> "ms-MY"; "swahili" -> "sw-KE"; "dutch" -> "nl-NL"
+        "polish" -> "pl-PL"; "ukrainian" -> "uk-UA"; "greek" -> "el-GR"
+        "hebrew" -> "he-IL"; "persian (general)" -> "fa"
         else -> value.trim()
     }
     private fun speak(text: String, afterSpeech: (() -> Unit)? = null) {
