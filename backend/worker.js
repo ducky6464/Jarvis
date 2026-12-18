@@ -81,6 +81,32 @@ export default {
       visionModel: VISION_MODEL, version: "0.15.1",
       freeDailyLimit: "10,000 neurons; requests stop at the limit on Workers Free"
     });
+    if (request.method === "POST" && url.pathname === "/report") {
+      try {
+        const body = await request.json();
+        const clean = (value, max) => String(value || "").replace(/[\\r\\n]+/g, " ").trim().slice(0, max);
+        const feature = clean(body?.feature, 80);
+        const errorType = clean(body?.errorType, 100);
+        const errorMessage = clean(body?.errorMessage, 500);
+        const suggestedFix = clean(body?.suggestedFix, 500);
+        if (!feature || !errorType || !errorMessage || !suggestedFix) {
+          return json({ error: "A feature, error type, error message, and suggested fix are required." }, 400);
+        }
+        const reportId = crypto.randomUUID();
+        const report = {
+          reportId, feature, errorType, errorMessage, suggestedFix,
+          appVersion: clean(body?.appVersion, 32),
+          androidApi: Number.isFinite(Number(body?.androidApi)) ? Number(body.androidApi) : null,
+          receivedAt: new Date().toISOString()
+        };
+        // Deliberately exclude chat history, prompts, images, files, and clipboard data.
+        console.error("[JARVIS_DIAGNOSTIC_REPORT]", JSON.stringify(report));
+        return json({ ok: true, reportId });
+      } catch (error) {
+        console.error("JARVIS diagnostic report rejected", String(error?.message || error).slice(0, 300));
+        return json({ error: "The diagnostic report could not be processed." }, 400);
+      }
+    }
     if (request.method !== "POST" || url.pathname !== "/command") return json({ error: "Not found" }, 404);
     const ip = request.headers.get("CF-Connecting-IP") || "unknown";
     const now = Date.now();
