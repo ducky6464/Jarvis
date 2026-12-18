@@ -74,6 +74,12 @@ private data class ChatMessage(val text: String, val fromUser: Boolean)
 private data class JarvisAction(val type: String, val value: String, val needsConfirmation: Boolean)
 private data class JarvisResponse(val reply: String, val action: JarvisAction?)
 
+private fun isJarvisProgressUpdate(reply: String): Boolean {
+    val finalLine = reply.lineSequence().lastOrNull()?.trim().orEmpty()
+    return finalLine == "Working on that…" ||
+        finalLine == "Checking the channel's latest public upload…"
+}
+
 class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var tts: TextToSpeech? = null
@@ -513,11 +519,22 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 callback(prefix + "\n\nReview the action below before it runs.")
             } else if (action.type in setOf("web_ai_search", "browser_agent", "weather", "home_assistant", "pc_command", "daily_briefing")) {
                 callback(prefix + "\nWorking on that…")
-                scope.launch { callback(prefix + "\n" + runConnectedAction(action)) }
+                scope.launch {
+                    val result = runCatching { runConnectedAction(action) }.getOrElse { failure ->
+                        JarvisErrorReporter.report(applicationContext, "Connected action", failure,
+                            "Check the configured service connection and network, then retry the action.")
+                        "I couldn't complete that request: ${failure.message ?: "unknown error"}."
+                    }
+                    callback(prefix + "\n" + result)
+                }
             } else if (action.type == "youtube_latest_video") {
                 callback(prefix + "\nChecking the channel's latest public upload…")
                 scope.launch {
-                    val result = fetchAndOpenLatestYouTubeVideo(action.value)
+                    val result = runCatching { fetchAndOpenLatestYouTubeVideo(action.value) }.getOrElse { failure ->
+                        JarvisErrorReporter.report(applicationContext, "YouTube latest video", failure,
+                            "Verify YouTube is reachable and the creator's public channel can be resolved.")
+                        "I couldn't open that YouTube video: ${failure.message ?: "unknown error"}."
+                    }
                     callback(prefix + "\n" + result)
                 }
             } else {
@@ -1300,7 +1317,7 @@ private fun JarvisScreen(
         selectedImage = null
         onSend(phrase, image) { reply ->
             messages[responseIndex] = ChatMessage(reply, false)
-            onSpeak(reply)
+            if (!isJarvisProgressUpdate(reply)) onSpeak(reply)
         }
     }
 
@@ -1330,7 +1347,7 @@ private fun JarvisScreen(
                 messages.add(ChatMessage("Thinking…", false))
                 onSend(command, null) { reply ->
                     messages[responseIndex] = ChatMessage(reply, false)
-                    onSpeak(reply)
+                    if (!isJarvisProgressUpdate(reply)) onSpeak(reply)
                 }
             }
             onWakeCommandConsumed()
