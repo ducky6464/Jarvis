@@ -48,8 +48,8 @@ jobs:
               throw new Error(`Live vision returned no answer: ${JSON.stringify(data)}`);
             }
             if (data.provider !== "xKiro" || data.model !== "qwen/qwen3.8-omni-flash:free") {
-  throw new Error(`Unexpected vision provider/model: ${data.provider || "missing"} / ${data.model || "missing"}`);
-}
+              throw new Error(`Unexpected vision provider/model: ${data.provider || "missing"} / ${data.model || "missing"}`);
+            }
             console.log("Live vision smoke test passed:", data.model);
             console.log("Model reply:", data.reply);
           }
