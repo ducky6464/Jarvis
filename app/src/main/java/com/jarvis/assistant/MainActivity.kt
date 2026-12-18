@@ -75,13 +75,33 @@ import java.util.Locale
 import java.net.HttpURLConnection
 import java.net.URL
 
+private const val GENERATED_IMAGE_PREFIX = "JARVIS_GENERATED_IMAGE:"
+
 private data class ChatMessage(
     val text: String,
     val fromUser: Boolean,
-    val visualPayload: JarvisVisualPayload? = null
+    val visualPayload: JarvisVisualPayload? = null,
+    val generatedImage: Bitmap? = null
 )
 
+private data class ChatTranslationRequest(
+    val phrase: String,
+    val languageTag: String,
+    val languageName: String
+)
+
+private fun containsPersianCharacters(value: String): Boolean =
+    value.any { it.code in 0x0600..0x06FF }
+
 private fun assistantMessage(reply: String): ChatMessage {
+    if (reply.startsWith(GENERATED_IMAGE_PREFIX)) {
+        val image = runCatching {
+            val bytes = Base64.decode(reply.removePrefix(GENERATED_IMAGE_PREFIX), Base64.DEFAULT)
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+        }.getOrNull()
+        return if (image != null) ChatMessage("Generated image", false, generatedImage = image)
+        else ChatMessage("The image was generated, but Android could not display it.", false)
+    }
     val visual = JarvisVisualSearch.decode(reply)
     return if (visual == null) ChatMessage(reply, false)
     else ChatMessage(visual.summary, false, visual)
@@ -202,7 +222,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 visualModeStart = pendingVisualMode,
                 onVisualModeConsumed = { pendingVisualMode = false },
                 pendingAction = pendingAction,
-                onSend = { text, imageUri, callback -> handleMessage(text, imageUri, callback) },
+                onSend = { text, imageUri, fastVoice, callback -> handleMessage(text, imageUri, callback, fastVoice) },
                 onFileSelected = { uri, callback -> summarizeDocument(uri, callback) },
                 onSpeak = { text -> speak(text) },
                 onSpeakAndThen = { text, after -> speak(text, after) },
@@ -458,7 +478,96 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private lateinit var predictor: JarvisPredictor
     private lateinit var utilities: JarvisUtilities
 
-    private fun handleMessage(text: String, imageUri: Uri?, callback: (String) -> Unit) {
+    private fun findTranslationRequest(text: String): ChatTranslationRequest? {
+        val match = Regex("""(?i)^(?:(?:what(?:['’]s)?(?:\s+is)?|how\s+do\s+you\s+say|translate)\s+)?(.+?)\s+(?:in|to|into)\s+([a-z][a-z -]*)[?.!]*$""")
+            .matchEntire(text.trim()) ?: return null
+        var phrase = match.groupValues[1].trim()
+        val languageText = match.groupValues[2].trim()
+        if (phrase.isBlank() || languageText.isBlank()) return null
+        phrase = phrase.replace(Regex("""(?i)^ur\b"""), "your")
+        val tag = languageTagFor(languageText)
+        val languageCode = Locale.forLanguageTag(tag).language.lowercase(Locale.ROOT)
+        if (!Locale.getISOLanguages().contains(languageCode)) return null
+        val name = when (tag.lowercase(Locale.ROOT)) {
+            "fa-ir" -> "Iranian Farsi"
+            "fa-af" -> "Afghan Dari"
+            else -> languageText
+        }
+        return ChatTranslationRequest(phrase, tag, name)
+    }
+
+    private fun imageGenerationPrompt(text: String): String? {
+        val patterns = listOf(
+            Regex("""(?i)^(?:please\s+)?(?:generate|create|make)\s+(?:me\s+)?(?:an?\s+)?(?:image|picture|photo|illustration|artwork|drawing)\s+(?:of|showing|with)\s+(.+?)[?.!]*$"""),
+            Regex("""(?i)^(?:please\s+)?(?:generate|create|make)\s+(?:me\s+)?(?:an?\s+)?(?:image|picture|photo|illustration|artwork|drawing)\s*[:\-]\s*(.+?)[?.!]*$"""),
+            Regex("""(?i)^(?:please\s+)?draw\s+(?:me\s+)?(.+?)[?.!]*$""")
+        )
+        return patterns.firstNotNullOfOrNull { pattern ->
+            pattern.matchEntire(text.trim())?.groupValues?.get(1)?.trim()?.takeIf { it.isNotBlank() }
+        }?.take(2048)
+    }
+
+    private fun handleMessage(text: String, imageUri: Uri?, callback: (String) -> Unit, fastVoice: Boolean = false) {
+        if (imageUri == null) {
+            val translation = findTranslationRequest(text)
+            if (translation != null) {
+                scope.launch {
+                    try {
+                        callback("Translating into " + translation.languageName + "…")
+                        val instruction = """
+                            This is a translation request, not a question to answer.
+                            Translate the exact English phrase below into {LANGUAGE} ({TAG}).
+                            Use the normal writing system for that language. For Farsi or Dari, write Persian/Arabic script, not Latin transliteration.
+                            Return only the translated phrase. Do not explain it, answer it, quote the English, or add a language label.
+                            Exact phrase: {PHRASE}
+                        """.trimIndent()
+                            .replace("{LANGUAGE}", translation.languageName)
+                            .replace("{TAG}", translation.languageTag)
+                            .replace("{PHRASE}", translation.phrase)
+                        val ageGroup = getSharedPreferences("jarvis_settings", MODE_PRIVATE)
+                            .getString("age_group", "under18") ?: "under18"
+                        var result = CloudAiClient.reply(
+                            instruction, emptyList(), ageGroup, responseMode = "translation"
+                        ).trim()
+                        if (translation.languageTag.startsWith("fa", ignoreCase = true) &&
+                            !containsPersianCharacters(result)
+                        ) {
+                            result = CloudAiClient.reply(
+                                instruction + "\n\nReturn the translation again, but this time use Persian/Arabic script only.",
+                                emptyList(), ageGroup, responseMode = "translation"
+                            ).trim()
+                        }
+                        if (translation.languageTag.startsWith("fa", ignoreCase = true) &&
+                            !containsPersianCharacters(result)
+                        ) {
+                            throw IllegalStateException("The translation service did not return Farsi text. Please retry.")
+                        }
+                        addConversationTurn(text, result)
+                        callback(result)
+                    } catch (failure: Exception) {
+                        callback("Translation failed: " + (failure.message ?: "unknown error"))
+                    }
+                }
+                return
+            }
+
+            val imagePrompt = imageGenerationPrompt(text)
+            if (!imagePrompt.isNullOrBlank()) {
+                scope.launch {
+                    callback("Generating your image…")
+                    try {
+                        val bytes = CloudAiClient.generateImage(imagePrompt)
+                        val encoded = Base64.encodeToString(bytes, Base64.NO_WRAP)
+                        addConversationTurn(text, "Generated image: " + imagePrompt.take(160))
+                        callback(GENERATED_IMAGE_PREFIX + encoded)
+                    } catch (failure: Exception) {
+                        callback("Image generation failed: " + (failure.message ?: "unknown error"))
+                    }
+                }
+                return
+            }
+        }
+
         // Spoken-output commands are handled locally instead of being sent to cloud AI.
         val spokenRequest = text.trim()
             .replace(Regex("""[,;:]+"""), " ")
@@ -679,7 +788,13 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         CloudAiClient.reply("JARVIS_REALITY_CHECK: Fact-check the user's claim against the supplied source excerpts. Identify the exact claim, report what the sources support or contradict, note source limitations and whether evidence is sufficient. Never treat one encyclopedia excerpt as definitive proof. If evidence is weak or missing, say 'I can't verify this from the available sources.' Include the supplied source URLs.\n\n$evidencePrompt", conversationSnapshot(), ageGroup)
                     } else if (isResearchRequest) connections.researchAndSummarize(commandText) { researchPrompt ->
                         CloudAiClient.reply("JARVIS_RESEARCH: $researchPrompt", conversationSnapshot(), ageGroup)
-                    } else CloudAiClient.reply(aiPrompt, conversationSnapshot(), ageGroup, imageData)
+                    } else CloudAiClient.reply(
+                        aiPrompt,
+                        conversationSnapshot(),
+                        ageGroup,
+                        imageData,
+                        responseMode = if (fastVoice) "voice" else null
+                    )
                 }
                 if (generated.isSuccess) JarvisResponse(generated.getOrThrow(), null)
                 else {
@@ -1555,7 +1670,7 @@ private fun JarvisScreen(
     visualModeStart: Boolean,
     onVisualModeConsumed: () -> Unit,
     pendingAction: JarvisAction?,
-    onSend: (String, Uri?, (String) -> Unit) -> Unit,
+    onSend: (String, Uri?, Boolean, (String) -> Unit) -> Unit,
     onFileSelected: (Uri, (String) -> Unit) -> Unit,
     onSpeak: (String) -> Unit,
     onSpeakAndThen: (String, () -> Unit) -> Unit,
@@ -1618,6 +1733,19 @@ private fun JarvisScreen(
     var ageGroup by remember { mutableStateOf(agePrefs.getString("age_group", "under18") ?: "under18") }
     var ageMenuExpanded by remember { mutableStateOf(false) }
     var settingsSection by remember { mutableStateOf("General") }
+    var accentColorName by remember { mutableStateOf(agePrefs.getString("accent_color", "Cyan") ?: "Cyan") }
+    var backgroundThemeName by remember { mutableStateOf(agePrefs.getString("background_theme", "Midnight") ?: "Midnight") }
+    val accentColor = when (accentColorName) {
+        "Emerald" -> Color(0xFF83E8BB)
+        "Violet" -> Color(0xFFB69CFF)
+        "Amber" -> Color(0xFFFFC36B)
+        else -> Color(0xFF54D6FF)
+    }
+    val screenBackground = when (backgroundThemeName) {
+        "Ocean" -> Color(0xFF071624)
+        "Forest" -> Color(0xFF061710)
+        else -> Color(0xFF080D14)
+    }
     var speechRate by remember { mutableFloatStateOf(agePrefs.getFloat("speech_rate", 0.92f)) }
     var speechPitch by remember { mutableFloatStateOf(agePrefs.getFloat("speech_pitch", 0.95f)) }
     var haUrl by remember { mutableStateOf(agePrefs.getString("ha_url_draft", "") ?: "") }
@@ -1672,7 +1800,7 @@ private fun JarvisScreen(
         messages.add(ChatMessage("Thinking…", false))
         val image = selectedImage
         selectedImage = null
-        onSend(phrase, image) { reply ->
+        onSend(phrase, image, true) { reply ->
             val assistant = assistantMessage(reply)
             messages[responseIndex] = assistant
             if (isJarvisProgressUpdate(assistant.text)) {
@@ -1803,7 +1931,7 @@ private fun JarvisScreen(
                 messages.add(ChatMessage(command, true))
                 val responseIndex = messages.size
                 messages.add(ChatMessage("Thinking…", false))
-                onSend(command, null) { reply ->
+                onSend(command, null, true) { reply ->
                     val assistant = assistantMessage(reply)
                     messages[responseIndex] = assistant
                     if (!isJarvisProgressUpdate(assistant.text)) onSpeak(assistant.text)
@@ -1813,13 +1941,13 @@ private fun JarvisScreen(
         }
     }
 
-    MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xFF54D6FF), background = Color(0xFF080D14), surface = Color(0xFF111B27))) {
+    MaterialTheme(colorScheme = darkColorScheme(primary = accentColor, background = screenBackground, surface = Color(0xFF111B27))) {
         Scaffold(
             topBar = {
                 TopAppBar(
                     title = {
                         Column {
-                            Text("J.A.R.V.I.S", color = Color(0xFF65E4FF), fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
+                            Text("J.A.R.V.I.S", color = accentColor, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
                             Text("PERSONAL AI SYSTEM", color = Color(0xFF6F8FA5), style = MaterialTheme.typography.labelSmall, letterSpacing = 1.5.sp)
                         }
                     },
@@ -1839,10 +1967,10 @@ private fun JarvisScreen(
                         }
                         if (!voiceOnlyMode) TextButton(onClick = { showSettings = true }) { Text("Settings") }
                     },
-                    colors = TopAppBarDefaults.topAppBarColors(containerColor = Color(0xFF080D14))
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = screenBackground)
                 )
             },
-            containerColor = Color(0xFF080D14)
+            containerColor = screenBackground
         ) { padding ->
             if (voiceOnlyMode) {
                 JarvisVoiceChatPanel(
@@ -1873,7 +2001,7 @@ private fun JarvisScreen(
                         val responseIndex = messages.size
                         messages.add(ChatMessage("Thinking…", false))
                         selectedImage = null
-                        onSend(phrase, image) { reply -> messages[responseIndex] = assistantMessage(reply) }
+                        onSend(phrase, image, false) { reply -> messages[responseIndex] = assistantMessage(reply) }
                     },
                     pendingAction = pendingAction,
                     onConfirm = onConfirm,
@@ -1881,7 +2009,7 @@ private fun JarvisScreen(
                 )
             } else {
             Column(Modifier.fillMaxSize().background(
-                androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color(0xFF07131F), Color(0xFF050A11), Color(0xFF0A1722)))
+                androidx.compose.ui.graphics.Brush.verticalGradient(listOf(screenBackground.copy(alpha = 0.96f), screenBackground, screenBackground.copy(alpha = 0.98f)))
             ).padding(padding).padding(12.dp)) {
                 Surface(
                     color = Color(0xFF0B1A27),
@@ -1949,6 +2077,14 @@ private fun JarvisScreen(
                                 Column(Modifier.padding(horizontal = 15.dp, vertical = 11.dp)) {
                                     Text(if (message.fromUser) "YOU" else "J.A.R.V.I.S", color = if (message.fromUser) Color(0xFF75B8D3) else Color(0xFF5DDFFF), style = MaterialTheme.typography.labelSmall, letterSpacing = 1.5.sp)
                                     Text(message.text, Modifier.padding(top = 5.dp), color = Color(0xFFEAF4FF))
+                                    message.generatedImage?.let { bitmap ->
+                                        Image(
+                                            bitmap = bitmap.asImageBitmap(),
+                                            contentDescription = "Image generated by JARVIS",
+                                            modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp).padding(top = 8.dp),
+                                            contentScale = ContentScale.Fit
+                                        )
+                                    }
                                     message.visualPayload?.let { JarvisVisualResultsPanel(it) }
                                 }
                             }
@@ -1995,6 +2131,14 @@ private fun JarvisScreen(
                             colors = AssistChipDefaults.assistChipColors(
                                 containerColor = Color(0xFF112A3A),
                                 labelColor = Color(0xFF9DEBFF)
+                            )
+                        )
+                        AssistChip(
+                            onClick = { input = "Generate an image of " },
+                            label = { Text("Generate image") },
+                            colors = AssistChipDefaults.assistChipColors(
+                                containerColor = Color(0xFF112A3A),
+                                labelColor = accentColor
                             )
                         )
                         AssistChip(
@@ -2067,7 +2211,7 @@ private fun JarvisScreen(
                                     messages.add(ChatMessage("Thinking…", false))
                                     val image = selectedImage
                                     selectedImage = null
-                                    onSend(phrase, image) { messages[responseIndex] = assistantMessage(it) }
+                                    onSend(phrase, image, false) { messages[responseIndex] = assistantMessage(it) }
                                 }
                             },
                             modifier = Modifier.size(46.dp).background(Color(0xFF087A9B), RoundedCornerShape(15.dp))
@@ -2109,9 +2253,9 @@ private fun JarvisScreen(
                              Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                              horizontalArrangement = Arrangement.spacedBy(5.dp)
                          ) {
-                             listOf("General", "Voice", "Connections", "Automation", "Android", "Privacy").forEach { section ->
+                             listOf("General", "Appearance", "Voice", "Connections", "Automation", "Android", "Privacy").forEach { section ->
                                  TextButton(onClick = { settingsSection = section }) {
-                                     Text(section, color = if (settingsSection == section) Color(0xFF75E8FF) else Color(0xFF8FA9B9),
+                                     Text(section, color = if (settingsSection == section) accentColor else Color(0xFF8FA9B9),
                                          fontWeight = if (settingsSection == section) FontWeight.Bold else FontWeight.Normal)
                                  }
                              }
@@ -2143,6 +2287,52 @@ private fun JarvisScreen(
                         Text("The adult setting supports mature, non-explicit discussions. It does not disable safety protections or verify anyone's age.", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
 
                         
+                         }
+                         if (settingsSection == "Appearance") {
+                             Text("ACCENT COLOR", color = accentColor, style = MaterialTheme.typography.labelLarge)
+                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                 listOf(
+                                     "Cyan" to Color(0xFF54D6FF),
+                                     "Emerald" to Color(0xFF83E8BB),
+                                     "Violet" to Color(0xFFB69CFF),
+                                     "Amber" to Color(0xFFFFC36B)
+                                 ).forEach { (label, color) ->
+                                     Surface(
+                                         modifier = Modifier.weight(1f).clickable {
+                                             accentColorName = label
+                                             agePrefs.edit().putString("accent_color", label).apply()
+                                         },
+                                         color = if (accentColorName == label) color.copy(alpha = 0.18f) else Color(0xFF111B27),
+                                         shape = RoundedCornerShape(11.dp),
+                                         border = BorderStroke(if (accentColorName == label) 1.5.dp else 0.5.dp,
+                                             if (accentColorName == label) color else Color(0xFF294052))
+                                     ) {
+                                         Column(Modifier.padding(vertical = 10.dp, horizontal = 5.dp),
+                                             horizontalAlignment = Alignment.CenterHorizontally,
+                                             verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                             Box(Modifier.size(15.dp).background(color, RoundedCornerShape(50.dp)))
+                                             Text(label, color = Color.White, fontSize = 10.sp)
+                                         }
+                                     }
+                                 }
+                             }
+                             Text("BACKGROUND", color = accentColor, style = MaterialTheme.typography.labelLarge)
+                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                                 listOf("Midnight", "Ocean", "Forest").forEach { label ->
+                                     OutlinedButton(
+                                         onClick = {
+                                             backgroundThemeName = label
+                                             agePrefs.edit().putString("background_theme", label).apply()
+                                         },
+                                         modifier = Modifier.weight(1f),
+                                         border = BorderStroke(
+                                             if (backgroundThemeName == label) 1.5.dp else 0.5.dp,
+                                             if (backgroundThemeName == label) accentColor else Color(0xFF294052)
+                                         )
+                                     ) { Text(label, fontSize = 10.sp) }
+                                 }
+                             }
+                             Text("Your accent and background choices are saved on this phone and apply to the main JARVIS screen. The interface stays in dark mode.", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
                          }
                          if (settingsSection == "Voice") {
                          Text("VOICE PERSONALITY", color = Color(0xFF54D6FF), style = MaterialTheme.typography.labelLarge)
@@ -2410,6 +2600,14 @@ private fun JarvisVisualModePanel(
                                 style = MaterialTheme.typography.labelSmall, letterSpacing = 1.2.sp)
                             Text(message.text, color = Color(0xFFE9F2ED), style = MaterialTheme.typography.bodyMedium,
                                 modifier = Modifier.padding(top = 4.dp))
+                            message.generatedImage?.let { bitmap ->
+                                Image(
+                                    bitmap = bitmap.asImageBitmap(),
+                                    contentDescription = "Image generated by JARVIS",
+                                    modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp).padding(top = 8.dp),
+                                    contentScale = ContentScale.Fit
+                                )
+                            }
                             message.visualPayload?.let { payload ->
                                 if (payload.images.isNotEmpty() || payload.articles.isNotEmpty()) {
                                     if (showPhotos) {
