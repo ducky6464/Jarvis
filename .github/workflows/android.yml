@@ -91,7 +91,7 @@ jobs:
             https://github.com/k2-fsa/sherpa-onnx/releases/download/kws-models/sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01-mobile.tar.bz2 \
             --output /tmp/jarvis-kws.tar.bz2
           tar -xjf /tmp/jarvis-kws.tar.bz2 -C app/src/main/assets
-          KWS_ENCODER=$(find app/src/main/assets -type f -name 'encoder-epoch-12-avg-2-chunk-16-left-64.onnx' -print -quit)
+          KWS_ENCODER=$(find app/src/main/assets -type f -name 'encoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx' -print -quit)
           test -n "$KWS_ENCODER"
           KWS_DIR=$(dirname "$KWS_ENCODER")
           EXPECTED_KWS_DIR="app/src/main/assets/sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01"
@@ -101,9 +101,9 @@ jobs:
           fi
           # These are all required by getKwsModelConfig() and getKeywordsFile().
           for KWS_FILE in \
-            encoder-epoch-12-avg-2-chunk-16-left-64.onnx \
+            encoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx \
             decoder-epoch-12-avg-2-chunk-16-left-64.onnx \
-            joiner-epoch-12-avg-2-chunk-16-left-64.onnx \
+            joiner-epoch-12-avg-2-chunk-16-left-64.int8.onnx \
             tokens.txt \
             keywords.txt; do
             test -s "$EXPECTED_KWS_DIR/$KWS_FILE" || {
