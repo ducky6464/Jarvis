@@ -61,7 +61,8 @@ internal object JarvisAudioCapture {
             while (totalMs < MAX_TURN_MS && (if (started) quietMs < END_SILENCE_MS else noSpeechMs < NO_SPEECH_TIMEOUT_MS)) {
                 coroutineContext.ensureActive()
                 val count = recorder.read(samples, 0, samples.size, AudioRecord.READ_BLOCKING)
-                if (count <= 0) continue
+                if (count < 0) throw IllegalStateException("The microphone stopped while recording.")
+                if (count == 0) continue
                 totalMs += count * 1000 / SAMPLE_RATE
 
                 var sumSquares = 0.0
