@@ -172,6 +172,8 @@ class InterpreterActivity : ComponentActivity() {
             onTranslated?.invoke(result)
             onStatus?.invoke("Translation ready • speaking aloud")
             speak(result, target)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (failure: Exception) {
             onError?.invoke("Translation failed: ${failure.message ?: "unknown error"}")
             onStatus?.invoke("Ready")
