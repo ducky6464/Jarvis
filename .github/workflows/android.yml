@@ -21,38 +21,31 @@ jobs:
       - name: Test JARVIS Worker
         working-directory: backend
         run: npm test
-      - name: Smoke-test live JARVIS vision endpoint
+      - name: Verify deployed JARVIS AI provider without consuming free model quota
         env:
           JARVIS_WORKER_URL: https://jarvis-assistant-api.duckbahaduri.workers.dev
         run: |
           node --input-type=module <<'NODE'
-          const image = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAALUlEQVR4nGPUqNjCQEvARFPTRy0YtWDUglELRi0YtWDUglELRi0YtWDUAioCAKhrAZT1E5NgAAAAAElFTkSuQmCC";
-          const response = await fetch(`${process.env.JARVIS_WORKER_URL}/command`, {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({
-              message: "Describe this small test image in a few words.",
-              image,
-              ageGroup: "under18"
-            })
+          const response = await fetch(`${process.env.JARVIS_WORKER_URL}/health`, {
+            headers: { "accept": "application/json" }
           });
           const data = await response.json();
-          if (!response.ok) {
-            if (response.status === 429 && /xKiro free-model allowance/i.test(data.error || "")) {
-              console.log("Live vision model test deferred: the xKiro free-model allowance is exhausted. The APK build will continue; vision must be retested after the daily reset.");
-            } else {
-              throw new Error(`Live vision request failed (${response.status}): ${JSON.stringify(data)}`);
-            }
-          } else {
-            if (typeof data.reply !== "string" || !data.reply.trim()) {
-              throw new Error(`Live vision returned no answer: ${JSON.stringify(data)}`);
-            }
-            if (data.provider !== "xKiro" || data.model !== "qwen/qwen3.8-omni-flash:free") {
-              throw new Error(`Unexpected vision provider/model: ${data.provider || "missing"} / ${data.model || "missing"}`);
-            }
-            console.log("Live vision smoke test passed:", data.model);
-            console.log("Model reply:", data.reply);
+          if (!response.ok || data.status !== "ok") {
+            throw new Error(`JARVIS health check failed (${response.status}): ${JSON.stringify(data)}`);
           }
+          if (data.provider !== "xKiro" ||
+              data.model !== "qwen/qwen3.8-omni-flash:free" ||
+              data.visionModel !== "qwen/qwen3.8-omni-flash:free" ||
+              data.xKiroConfigured !== true) {
+            throw new Error(`JARVIS is not configured for xKiro Qwen: ${JSON.stringify({
+              provider: data.provider,
+              model: data.model,
+              visionModel: data.visionModel,
+              xKiroConfigured: data.xKiroConfigured
+            })}`);
+          }
+          console.log("JARVIS chat and vision are configured for xKiro Qwen 3.8 Omni Flash (free).");
+          console.log("Voice transcription remains on Cloudflare Workers AI Whisper.");
           NODE
       - name: Read JARVIS app version
         run: |
