@@ -97,7 +97,7 @@ export default {
       }
       const model = image ? "@cf/meta/llama-3.2-11b-vision-instruct" : MODEL;
       const appBuilderMode = !image && message.startsWith("JARVIS_APP_BUILDER:");
-      const advancedMode = !image && /^(JARVIS_MULTI_AGENT:|JARVIS_RESEARCH:|JARVIS_SIMULATION:|JARVIS_CODE_DEBUGGER:)/.test(message);
+      const advancedMode = !image && /^(JARVIS_MULTI_AGENT:|JARVIS_RESEARCH:|JARVIS_SIMULATION:|JARVIS_CODE_DEBUGGER:|JARVIS_REALITY_CHECK:)/.test(message);
       const maxTokens = appBuilderMode ? 1400 : advancedMode ? 1800 : 420;
       const result = await env.AI.run(model, { messages, max_tokens: maxTokens, temperature: 0.55, top_p: 0.9 });
       const reply = extractReply(result);
