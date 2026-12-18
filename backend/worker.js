@@ -159,18 +159,23 @@ export default {
         ]);
         const requestedLanguage = String(request.headers.get("X-Jarvis-Language") || "en")
           .trim().toLowerCase().replace(/[^a-z]/g, "").slice(0, 3);
+        const dialect = String(request.headers.get("X-Jarvis-Dialect") || "").trim().toLowerCase();
         const speechLanguage = supportedSpeechLanguages.has(requestedLanguage) ? requestedLanguage : "en";
         const result = await env.AI.run(SPEECH_MODEL, {
           audio: btoa(binary),
           task: "transcribe",
           language: speechLanguage,
           initial_prompt: speechLanguage === "fa"
-            ? "این یک گفتگوی فارسی است. نام‌ها و کلمات را دقیقاً همان‌طور که گفته می‌شوند حفظ کن."
+            ? dialect === "afghan_dari"
+              ? "این گفتگوی دری افغانستان است، نه فارسی ایران. گوینده ممکن است لهجه کابل، هرات، مزار، بدخشان، قندهار یا گویش منطقه‌ای افغانستان داشته باشد. واژگان دری افغانستان، اصطلاحات محاوره‌ای و نام‌های محلی را دقیقاً همان‌طور که گفته می‌شوند بنویس. متن را به فارسی ایران تبدیل نکن. اگر واژه‌ای نامأنوس است، آن را حدس نزن."
+              : dialect === "iranian_persian"
+                ? "این گفتگوی فارسی ایران است. واژگان و اصطلاحات رایج فارسی ایران را حفظ کن و نام‌ها و کلمات را دقیقاً همان‌طور که گفته می‌شوند بنویس."
+                : "این یک گفتگوی فارسی یا دری است. گوینده ممکن است لهجه منطقه‌ای داشته باشد. واژگان، نام‌ها و کلمات را دقیقاً همان‌طور که گفته می‌شوند حفظ کن و آن‌ها را حدس نزن."
             : "The assistant is called JARVIS. Preserve the words exactly as spoken."
         });
         const transcript = String(result?.text || result?.transcription_info?.text || "").trim();
         if (!transcript) return json({ error: "No clear speech was detected. Please try speaking again.", code: "VOICE_EMPTY_TRANSCRIPT" }, 422);
-        return json({ text: transcript, language: speechLanguage, provider: "Cloudflare Workers AI", model: SPEECH_MODEL });
+        return json({ text: transcript, language: speechLanguage, dialect: speechLanguage === "fa" ? (dialect || "unspecified_persian") : null, provider: "Cloudflare Workers AI", model: SPEECH_MODEL });
       } catch (error) {
         const detail = String(error?.message || error || "");
         console.error("JARVIS voice transcription failed", detail.slice(0, 800));
