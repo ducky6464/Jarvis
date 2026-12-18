@@ -97,11 +97,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_NUMBER: ${{ github.run_number }}
-          VERSION_NAME: 0.16.0
+          VERSION_NAME: 0.17.0
         run: |
           TAG="jarvis-v${VERSION_NAME}-build-${RUN_NUMBER}"
           gh release create "$TAG" app/build/outputs/apk/debug/Jarvis.apk \
             --target "$GITHUB_SHA" \
             --title "JARVIS v${VERSION_NAME} build ${RUN_NUMBER}" \
-            --notes "JARVIS 0.16.0 adds Interpreter Mode with two-way voice translation, local opt-in transcripts, and translation context. Android call-audio capture is not included; interpretation uses the phone microphone and speaker. Debug-signed." \
+            --notes "JARVIS 0.17.0 refreshes the launcher dashboard with a detailed animated AI core, module shortcuts, and system overview. Includes Interpreter Mode and Live Vision. Debug-signed." \
             --prerelease
