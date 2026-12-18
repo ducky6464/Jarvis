@@ -16,6 +16,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.k2fsa.sherpa.onnx.KeywordSpotter
@@ -108,7 +109,7 @@ class JarvisWakeWordService : Service() {
             handler.post {
                 initializing = false
                 if (created == null) {
-                    stopSelf()
+                    failWakeListener("The offline wake-word model could not be loaded.")
                     return@post
                 }
                 spotter = created
@@ -149,25 +150,31 @@ class JarvisWakeWordService : Service() {
             SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT
         )
         if (minBuffer <= 0) {
-            stopSelf()
+            failWakeListener("This phone could not start 16 kHz microphone capture.")
             return
         }
-        val audio = AudioRecord(
-            MediaRecorder.AudioSource.VOICE_RECOGNITION,
-            SAMPLE_RATE,
-            AudioFormat.CHANNEL_IN_MONO,
-            AudioFormat.ENCODING_PCM_16BIT,
-            maxOf(minBuffer * 2, FRAME_SAMPLES * 4)
-        )
+        val audio = runCatching {
+            AudioRecord(
+                MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                SAMPLE_RATE,
+                AudioFormat.CHANNEL_IN_MONO,
+                AudioFormat.ENCODING_PCM_16BIT,
+                maxOf(minBuffer * 2, FRAME_SAMPLES * 4)
+            )
+        }.onFailure { android.util.Log.e("JARVIS_WAKE", "AudioRecord creation failed", it) }.getOrNull()
+        if (audio == null) {
+            failWakeListener("Android could not create the wake-word microphone recorder.")
+            return
+        }
         if (audio.state != AudioRecord.STATE_INITIALIZED) {
             audio.release()
-            handler.postDelayed({ startCaptureWhenReady() }, 1_500)
+            failWakeListener("Android did not initialize the wake-word microphone recorder.")
             return
         }
         val keywordStream = runCatching { model.createStream("jarvis") }.getOrNull()
         if (keywordStream == null) {
             audio.release()
-            stopSelf()
+            failWakeListener("The offline wake-word detector could not create its audio stream.")
             return
         }
         try {
@@ -175,7 +182,7 @@ class JarvisWakeWordService : Service() {
         } catch (error: Exception) {
             keywordStream.release()
             audio.release()
-            handler.postDelayed({ startCaptureWhenReady() }, 1_500)
+            failWakeListener("Android refused to start microphone recording.", error)
             return
         }
 
@@ -203,7 +210,11 @@ class JarvisWakeWordService : Service() {
                             // Keep the audio immediately surrounding the wake phrase. The
                             // command is then captured from this same recorder, so words
                             // spoken right after "Hey JARVIS" are not thrown away.
-                            val commandFile = captureWakeCommandAudio(audio, recentFrames.toList())
+                            val commandFile = runCatching {
+                                captureWakeCommandAudio(audio, recentFrames.toList())
+                            }.onFailure {
+                                android.util.Log.e("JARVIS_WAKE", "Could not capture the command after the wake phrase", it)
+                            }.getOrNull()
                             handler.post { onWakeWordDetected(commandFile?.absolutePath) }
                             return@thread
                         }
@@ -290,7 +301,15 @@ class JarvisWakeWordService : Service() {
     }
 
     private fun onWakeWordDetected(commandAudioPath: String?) {
-        if (!commandInProgress || pausedForMedia) return
+        if (!commandInProgress) return
+        if (pausedForMedia || isMediaPlaying()) {
+            // Do not leave the service permanently locked in command mode if audio
+            // playback starts during the short post-wake recording window.
+            commandInProgress = false
+            pausedForMedia = true
+            handler.postDelayed({ startCaptureWhenReady() }, 900)
+            return
+        }
         stopCapture()
         val launch = Intent(this, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
@@ -322,6 +341,17 @@ class JarvisWakeWordService : Service() {
         if (activeThread != null && activeThread !== Thread.currentThread()) {
             runCatching { activeThread.interrupt() }
         }
+    }
+
+    private fun failWakeListener(message: String, error: Throwable? = null) {
+        if (error != null) android.util.Log.e("JARVIS_WAKE", message, error)
+        else android.util.Log.e("JARVIS_WAKE", message)
+        getSharedPreferences("jarvis_settings", MODE_PRIVATE)
+            .edit().putBoolean("wake_enabled", false).apply()
+        handler.post {
+            Toast.makeText(this, "Hey JARVIS stopped: $message", Toast.LENGTH_LONG).show()
+        }
+        stopSelf()
     }
 
     private fun createNotificationChannel() {
