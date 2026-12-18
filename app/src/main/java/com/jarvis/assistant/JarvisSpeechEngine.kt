@@ -20,6 +20,7 @@ import kotlinx.coroutines.withContext
 internal class JarvisSpeechEngine(context: Context) {
     private val appContext = context.applicationContext
     @Volatile private var engine: OfflineTts? = null
+    @Volatile private var activeTrack: AudioTrack? = null
 
     suspend fun initialize() = withContext(Dispatchers.IO) {
         if (engine != null) return@withContext
@@ -75,6 +76,7 @@ internal class JarvisSpeechEngine(context: Context) {
             AudioTrack.MODE_STREAM,
             AudioManager.AUDIO_SESSION_ID_GENERATE
         )
+        activeTrack = track
         try {
             track.setVolume(1.0f)
             track.play()
@@ -87,16 +89,27 @@ internal class JarvisSpeechEngine(context: Context) {
                     count,
                     AudioTrack.WRITE_BLOCKING
                 )
+                if (written < 0 && activeTrack !== track) return@withContext
                 check(written > 0) { "Audio playback stopped unexpectedly." }
                 offset += written
             }
-            track.stop()
+            if (activeTrack === track && track.playState == AudioTrack.PLAYSTATE_PLAYING) track.stop()
         } finally {
-            track.release()
+            if (activeTrack === track) activeTrack = null
+            runCatching { track.release() }
         }
     }
 
+    /** Stops current playback so a user can take the next voice turn immediately. */
+    fun stop() {
+        val track = activeTrack ?: return
+        runCatching { track.pause() }
+        runCatching { track.flush() }
+        runCatching { track.stop() }
+    }
+
     fun close() {
+        stop()
         engine?.release()
         engine = null
     }
