@@ -33,7 +33,10 @@ class JarvisLabActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         setContent {
             MaterialTheme(colorScheme = darkColorScheme(primary = Cyan, background = Deep, surface = Color(0xFF101D2A))) {
-                JarvisLabScreen(\n                    onOpenChat = { startActivity(Intent(this, MainActivity::class.java)) },\n                    onOpenInterpreter = { startActivity(Intent(this, InterpreterActivity::class.java)) }\n                )
+                JarvisLabScreen(
+                    onOpenChat = { startActivity(Intent(this, MainActivity::class.java)) },
+                    onOpenInterpreter = { startActivity(Intent(this, InterpreterActivity::class.java)) }
+                )
             }
         }
     }
@@ -103,7 +106,11 @@ private fun JarvisLabScreen(onOpenChat: () -> Unit, onOpenInterpreter: () -> Uni
             colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0E526B), contentColor = Color.White)) {
             Text("OPEN JARVIS", letterSpacing = 2.sp, fontWeight = FontWeight.Bold)
         }
-        Button(onClick = onOpenInterpreter, modifier = Modifier.fillMaxWidth().padding(top = 10.dp).height(50.dp), shape = RoundedCornerShape(12.dp),\n            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF123448), contentColor = Cyan)) {\n            Text("OPEN LIVE INTERPRETER", letterSpacing = 1.5.sp, fontWeight = FontWeight.Bold)\n        }\n        Text("FREE DAILY AI ALLOWANCE • NO API KEY IN APP", color = Color(0xFF526A7D), fontSize = 9.sp, modifier = Modifier.padding(top = 9.dp))
+        Button(onClick = onOpenInterpreter, modifier = Modifier.fillMaxWidth().padding(top = 10.dp).height(50.dp), shape = RoundedCornerShape(12.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF123448), contentColor = Cyan)) {
+            Text("OPEN LIVE INTERPRETER", letterSpacing = 1.5.sp, fontWeight = FontWeight.Bold)
+        }
+        Text("FREE DAILY AI ALLOWANCE • NO API KEY IN APP", color = Color(0xFF526A7D), fontSize = 9.sp, modifier = Modifier.padding(top = 9.dp))
     }
 }
 
