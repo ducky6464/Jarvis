@@ -69,7 +69,10 @@ class JarvisAutomation(context: Context) {
             val commands = (0 until steps.length()).map { steps.optString(it) }
             return Result(true, "Running routine '$name'.", commands)
         }
-        val stepBody = text.removePrefix("do this:").removePrefix("run these steps:").trim()
+        val stepBody = text.replace(
+            Regex("""^(?:do this|run these steps)\s*:\s*""", RegexOption.IGNORE_CASE),
+            ""
+        ).trim()
         val chain = stepBody.split(
             Regex("""\s*(?:;|\band then\b|\bafter that\b|\bthen\b|\bnext\b)\s*""", RegexOption.IGNORE_CASE)
         ).map { it.trim() }.filter { it.isNotBlank() }
