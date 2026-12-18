@@ -177,9 +177,9 @@ internal class JarvisUtilities(context: Context) {
             }
         }
         private fun power(): Double {
-            var value = unary()
+            var value = atom()
             skipSpaces()
-            if (take('^')) value = value.pow(power())
+            if (take('^')) value = value.pow(unary())
             return value
         }
         private fun unary(): Double {
@@ -187,7 +187,7 @@ internal class JarvisUtilities(context: Context) {
             return when {
                 take('+') -> unary()
                 take('-') -> -unary()
-                else -> atom()
+                else -> power()
             }
         }
         private fun atom(): Double {
