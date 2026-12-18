@@ -40,6 +40,16 @@ private val Muted = Color(0xFF7893A8)
 private val Green = Color(0xFF83E8BB)
 
 class JarvisLabActivity : ComponentActivity() {
+    override fun onStart() {
+        super.onStart()
+        JarvisAppVisibility.activityStarted()
+    }
+
+    override fun onStop() {
+        JarvisAppVisibility.activityStopped()
+        super.onStop()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val appVersion = runCatching {
