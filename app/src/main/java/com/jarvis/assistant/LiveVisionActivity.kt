@@ -87,9 +87,10 @@ private fun LiveVisionScreen(onClose: () -> Unit) {
     }
     var cameraError by remember { mutableStateOf<String?>(null) }
     var imageCapture by remember { mutableStateOf<ImageCapture?>(null) }
-    var question by remember { mutableStateOf("Describe what you can see.") }
-    var answer by remember { mutableStateOf("Point the back camera at something and ask JARVIS about it.") }
+    var question by remember { mutableStateOf("") }
+    var answer by remember { mutableStateOf("Point the camera at something, then ask a question or choose Describe it.") }
     var busy by remember { mutableStateOf(false) }
+    val visionHistory = remember { mutableStateListOf<Pair<String, String>>() }
     val cameraProviderState = remember { mutableStateOf<ProcessCameraProvider?>(null) }
     val previewView = remember {
         PreviewView(context).apply {
@@ -100,6 +101,57 @@ private fun LiveVisionScreen(onClose: () -> Unit) {
     val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         hasPermission = granted
         if (!granted) cameraError = "Camera permission is needed for Live Vision."
+    }
+
+    fun askAboutCurrentFrame(request: String) {
+        val prompt = request.trim().ifBlank { "Describe what you can see in this camera image." }
+        val capture = imageCapture
+        if (capture == null || busy || !hasPermission) {
+            answer = if (!hasPermission) "Allow camera permission before asking about the camera view."
+                else "The camera is still starting. Try again in a moment."
+            return
+        }
+        busy = true
+        answer = "Capturing a fresh camera frame…"
+        val contextTurns = visionHistory.takeLast(4).toList()
+        val photoFile = File(context.cacheDir, "jarvis-live-frame-${System.currentTimeMillis()}.jpg")
+        val output = ImageCapture.OutputFileOptions.Builder(photoFile).build()
+        capture.takePicture(output, ContextCompat.getMainExecutor(context), object : ImageCapture.OnImageSavedCallback {
+            override fun onImageSaved(result: ImageCapture.OutputFileResults) {
+                scope.launch {
+                    try {
+                        answer = "Analyzing the new camera frame…"
+                        val imageData = withContext(Dispatchers.IO) { encodeVisionFrame(photoFile) }
+                        val response = CloudAiClient.reply(
+                            prompt,
+                            contextTurns,
+                            "under18",
+                            imageData
+                        )
+                        visionHistory.add(prompt to response)
+                        while (visionHistory.size > 6) visionHistory.removeAt(0)
+                        answer = response
+                    } catch (error: Exception) {
+                        JarvisErrorReporter.report(
+                            context,
+                            "Live Vision",
+                            error,
+                            "Check the Workers AI daily allowance and configured vision model. The report excludes the camera image and conversation."
+                        )
+                        answer = "I couldn't analyze that camera frame: ${error.localizedMessage ?: "unknown error"}. Check the connection and free AI allowance, then try again."
+                    } finally {
+                        photoFile.delete()
+                        busy = false
+                    }
+                }
+            }
+
+            override fun onError(exception: ImageCaptureException) {
+                photoFile.delete()
+                answer = "Camera capture failed: ${exception.localizedMessage ?: "unknown camera error"}"
+                busy = false
+            }
+        })
     }
 
     BackHandler(onBack = onClose)
@@ -128,17 +180,24 @@ private fun LiveVisionScreen(onClose: () -> Unit) {
     }
 
     DisposableEffect(Unit) {
-        onDispose { cameraProviderState.value?.unbindAll() }
+        onDispose {
+            cameraProviderState.value?.unbindAll()
+            imageCapture = null
+        }
     }
 
     Column(
         Modifier.fillMaxSize().background(Color(0xFF07111D)).padding(14.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        verticalArrangement = Arrangement.spacedBy(9.dp)
     ) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
             Column {
                 Text("J.A.R.V.I.S", color = Color(0xFF7CEBFF), style = MaterialTheme.typography.titleLarge)
-                Text("LIVE VISION • BACK CAMERA", color = Color.LightGray, style = MaterialTheme.typography.labelSmall)
+                Text("LIVE VISION • ASK ABOUT ANYTHING IN VIEW", color = Color.LightGray, style = MaterialTheme.typography.labelSmall)
             }
             TextButton(onClick = onClose) { Text("Close") }
         }
@@ -162,65 +221,76 @@ private fun LiveVisionScreen(onClose: () -> Unit) {
         }
 
         cameraError?.let { Text(it, color = Color(0xFFFF8A80)) }
+
         OutlinedTextField(
             value = question,
-            onValueChange = { question = it },
+            onValueChange = { question = it.take(400) },
             modifier = Modifier.fillMaxWidth(),
             label = { Text("Ask JARVIS about what the camera sees") },
-            maxLines = 2
+            placeholder = { Text("What is this? What color is it? How does it work?") },
+            maxLines = 2,
+            enabled = !busy
         )
-        Button(
-            onClick = {
-                val capture = imageCapture
-                if (capture == null || busy) {
-                    answer = "The camera is still starting. Try again in a moment."
-                } else {
-                    busy = true
-                    answer = "Looking at the camera view…"
-                    val photoFile = File(context.cacheDir, "jarvis-live-frame-${System.currentTimeMillis()}.jpg")
-                    val output = ImageCapture.OutputFileOptions.Builder(photoFile).build()
-                    capture.takePicture(output, ContextCompat.getMainExecutor(context), object : ImageCapture.OnImageSavedCallback {
-                        override fun onImageSaved(result: ImageCapture.OutputFileResults) {
-                            scope.launch {
-                                try {
-                                    val imageData = withContext(Dispatchers.IO) {
-                                        encodeVisionFrame(photoFile)
-                                    }
-                                    val prompt = question.trim().ifBlank { "Describe what you can see in this camera image." }
-                                    answer = CloudAiClient.reply(prompt, emptyList(), "under18", imageData)
-                                } catch (error: Exception) {
-                                    JarvisErrorReporter.report(
-                                        context,
-                                        "Live Vision",
-                                        error,
-                                        "Check that the Workers AI daily allowance is available and that the configured vision model is responding. Review the matching diagnostic report in Cloudflare Worker logs."
-                                    )
-                                    answer = "I couldn't analyze that camera frame: ${error.localizedMessage ?: "unknown error"}. A technical diagnostic report was sent without the camera image."
-                                } finally {
-                                    photoFile.delete()
-                                    busy = false
-                                }
-                            }
-                        }
 
-                        override fun onError(exception: ImageCaptureException) {
-                            photoFile.delete()
-                            answer = "Camera capture failed: ${exception.localizedMessage ?: "unknown camera error"}"
-                            busy = false
-                        }
-                    })
-                }
-            },
-            enabled = hasPermission && imageCapture != null && !busy,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Text(if (busy) "Analyzing…" else "Ask JARVIS what it sees")
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(
+                onClick = { askAboutCurrentFrame(question) },
+                enabled = hasPermission && imageCapture != null && !busy && question.isNotBlank(),
+                modifier = Modifier.weight(1f)
+            ) {
+                Text(if (busy) "Analyzing…" else "Ask JARVIS")
+            }
+            OutlinedButton(
+                onClick = {
+                    question = "Describe it"
+                    askAboutCurrentFrame("Describe what you can see in the current camera frame. Include the main objects and clearly visible details.")
+                },
+                enabled = hasPermission && imageCapture != null && !busy,
+                modifier = Modifier.weight(1f)
+            ) {
+                Text("Describe it")
+            }
         }
+
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            TextButton(
+                onClick = {
+                    visionHistory.clear()
+                    answer = "Previous visual conversation cleared. Ask about a new subject."
+                },
+                enabled = !busy && visionHistory.isNotEmpty()
+            ) {
+                Text("New subject", color = Color(0xFF74DFFF))
+            }
+        }
+
+        Surface(
+            modifier = Modifier.fillMaxWidth().weight(0.9f),
+            color = Color(0xFF0B1B29),
+            shape = RoundedCornerShape(14.dp),
+            border = BorderStroke(1.dp, Color(0xFF1E627A).copy(alpha = 0.75f))
+        ) {
+            Column(
+                Modifier.fillMaxSize().padding(12.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text("JARVIS VISUAL CONVERSATION", color = Color(0xFF6EDFFF), style = MaterialTheme.typography.labelMedium)
+                if (visionHistory.isEmpty()) {
+                    Text(answer, color = Color.White, style = MaterialTheme.typography.bodyMedium)
+                } else {
+                    visionHistory.takeLast(4).forEach { (asked, response) ->
+                        Text("YOU • $asked", color = Color(0xFF80BBD2), style = MaterialTheme.typography.labelSmall)
+                        Text(response, color = Color.White, style = MaterialTheme.typography.bodyMedium)
+                    }
+                    if (busy) Text(answer, color = Color(0xFF72DFFF), style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+
         Text(
-            answer,
-            color = Color.White,
-            modifier = Modifier.fillMaxWidth().weight(0.8f).verticalScroll(rememberScrollState())
+            "Each question captures a fresh still frame. Nothing is sent until you press Ask JARVIS or Describe it.",
+            color = Color.LightGray,
+            style = MaterialTheme.typography.bodySmall
         )
-        Text("A new camera frame is sent to JARVIS AI only when you press the button.", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
     }
 }
