@@ -229,7 +229,9 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 speakNow(queued, queuedId)
             }
         } else {
+            val speechWasQueued = pendingSpeech != null
             pendingSpeech = null
+            if (speechWasQueued) resumeWakeListenerIfNeeded()
         }
     }
     private fun startSpeechRecognition() {
@@ -593,7 +595,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         val command = rawCommand.trim()
         val patterns = listOf(
             Regex("""^(?:please\s+)?(?:(?:can|could|would)\s+you\s+)?(?:open|play|find|search(?:\s+for)?|show(?:\s+me)?|watch)\s+(?:the\s+)?(.+?)(?:['’]s)?\s+(?:most recent|recent|latest|lastest|newest|last)\s+video(?:\s+on\s+youtube)?[?.!]*$""", RegexOption.IGNORE_CASE),
-            Regex("""^(?:please\s+)?(?:what(?:'s|\s+is)\s+)?(?:the\s+)?(?:most recent|recent|latest|lastest|newest)\s+video\s+(?:from|by|of)\s+(.+?)(?:\s+on\s+youtube)?[?.!]*$""", RegexOption.IGNORE_CASE),
+            Regex("""^(?:please\s+)?(?:(?:(?:can|could|would)\s+you\s+)?(?:open|play|find|search(?:\s+for)?|show(?:\s+me)?|watch)\s+)?(?:what(?:'s|\s+is)\s+)?(?:the\s+)?(?:most recent|recent|latest|lastest|newest|last)\s+video\s+(?:from|by|of)\s+(.+?)(?:\s+on\s+youtube)?[?.!]*$""", RegexOption.IGNORE_CASE),
             Regex("""^(?:please\s+)?(?:what(?:'s|\s+is)\s+)?(.+?)(?:['’]s)\s+(?:most recent|recent|latest|lastest|newest)\s+video(?:\s+on\s+youtube)?[?.!]*$""", RegexOption.IGNORE_CASE)
         )
         for (pattern in patterns) {
