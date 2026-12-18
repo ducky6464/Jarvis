@@ -14,7 +14,7 @@ internal object CloudAiClient {
     private const val ENDPOINT = "https://jarvis-assistant-api.duckbahaduri.workers.dev/command"
     private const val VOICE_ENDPOINT = "https://jarvis-assistant-api.duckbahaduri.workers.dev/voice/transcribe"
 
-    suspend fun transcribeWav(audioWav: ByteArray): String = withContext(Dispatchers.IO) {
+    suspend fun transcribeWav(audioWav: ByteArray, languageCode: String = "en"): String = withContext(Dispatchers.IO) {
         require(audioWav.size in 48..1_500_000) { "The voice recording is empty or too large." }
         val connection = (URL(VOICE_ENDPOINT).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
@@ -22,6 +22,7 @@ internal object CloudAiClient {
             readTimeout = 45_000
             doOutput = true
             setRequestProperty("Content-Type", "audio/wav")
+            setRequestProperty("X-Jarvis-Language", languageCode.take(8))
             setRequestProperty("Accept", "application/json")
             setRequestProperty("User-Agent", "JARVIS-Android/0.18.2")
         }
