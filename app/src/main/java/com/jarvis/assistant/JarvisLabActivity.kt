@@ -42,9 +42,13 @@ private val Green = Color(0xFF83E8BB)
 class JarvisLabActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val appVersion = runCatching {
+            packageManager.getPackageInfo(packageName, 0).versionName ?: "Unknown"
+        }.getOrDefault("Unknown")
         setContent {
             MaterialTheme(colorScheme = darkColorScheme(primary = Cyan, background = Deep, surface = Panel)) {
                 JarvisLabScreen(
+                    appVersion = appVersion,
                     onOpenChat = { startActivity(Intent(this, MainActivity::class.java)) },
                     onOpenInterpreter = { startActivity(Intent(this, InterpreterActivity::class.java)) },
                     onOpenVision = { startActivity(Intent(this, LiveVisionActivity::class.java)) }
@@ -55,7 +59,7 @@ class JarvisLabActivity : ComponentActivity() {
 }
 
 @Composable
-private fun JarvisLabScreen(onOpenChat: () -> Unit, onOpenInterpreter: () -> Unit, onOpenVision: () -> Unit) {
+private fun JarvisLabScreen(appVersion: String, onOpenChat: () -> Unit, onOpenInterpreter: () -> Unit, onOpenVision: () -> Unit) {
     val motion = rememberInfiniteTransition(label = "reactor")
     val rotation by motion.animateFloat(0f, 360f, infiniteRepeatable(tween(18000, easing = LinearEasing)), label = "rotation")
     val pulse by motion.animateFloat(.72f, 1f, infiniteRepeatable(tween(1600), RepeatMode.Reverse), label = "pulse")
@@ -70,11 +74,11 @@ private fun JarvisLabScreen(onOpenChat: () -> Unit, onOpenInterpreter: () -> Uni
                 Text("J.A.R.V.I.S", color = Cyan, fontSize = 23.sp, fontWeight = FontWeight.Black, letterSpacing = 3.sp)
                 Text("PERSONAL AI SYSTEM", color = Muted, fontSize = 9.sp, letterSpacing = 2.2.sp)
             }
-            Surface(color = Color(0xFF103629), shape = CircleShape, border = androidx.compose.foundation.BorderStroke(1.dp, Green.copy(alpha = .35f))) {
+            Surface(color = Color(0xFF102638), shape = CircleShape, border = androidx.compose.foundation.BorderStroke(1.dp, Cyan.copy(alpha = .28f))) {
                 Row(Modifier.padding(horizontal = 11.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(6.dp).background(Green, CircleShape))
+                    Box(Modifier.size(6.dp).background(Cyan, CircleShape))
                     Spacer(Modifier.width(7.dp))
-                    Text("ONLINE", color = Green, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                    Text("READY", color = Cyan, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
                 }
             }
         }
@@ -128,15 +132,17 @@ private fun JarvisLabScreen(onOpenChat: () -> Unit, onOpenInterpreter: () -> Uni
             Text("3 AVAILABLE", color = Muted, fontSize = 9.sp, letterSpacing = 1.sp)
         }
         Spacer(Modifier.height(10.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            ModuleCard("AI ASSISTANT", "Chat and voice commands", "Conversation • device actions",
-                { Icon(Icons.Filled.Chat, null, tint = Cyan) }, Modifier.weight(1f), onOpenChat)
-            ModuleCard("LIVE VISION", "Camera-based AI", "Ask about what you see",
-                { Icon(Icons.Filled.CameraAlt, null, tint = Cyan) }, Modifier.weight(1f), onOpenVision)
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            ModuleCard("AI ASSISTANT", "Chat, voice conversations and phone commands",
+                "Granite AI • Hey JARVIS • Hands-free sessions",
+                { Icon(Icons.Filled.Chat, null, tint = Cyan) }, Modifier.fillMaxWidth(), onOpenChat)
+            ModuleCard("LIVE TRANSLATOR", "Two-way voice translation",
+                "Type language names • Farsi and English voices included",
+                { Icon(Icons.Filled.Translate, null, tint = Cyan) }, Modifier.fillMaxWidth(), onOpenInterpreter)
+            ModuleCard("LIVE VISION", "Ask questions about what your camera sees",
+                "Live camera • Follow-up questions • Visual search",
+                { Icon(Icons.Filled.CameraAlt, null, tint = Cyan) }, Modifier.fillMaxWidth(), onOpenVision)
         }
-        Spacer(Modifier.height(10.dp))
-        ModuleCard("LIVE INTERPRETER", "Two-way voice translation", "Choose languages • translate • speak aloud",
-            { Icon(Icons.Filled.Translate, null, tint = Cyan) }, Modifier.fillMaxWidth(), onOpenInterpreter)
 
         Spacer(Modifier.height(20.dp))
         Text("SYSTEM OVERVIEW", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold,
@@ -146,9 +152,10 @@ private fun JarvisLabScreen(onOpenChat: () -> Unit, onOpenInterpreter: () -> Uni
             .border(1.dp, Color(0xFF1B3548), RoundedCornerShape(16.dp)).padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(13.dp)) {
             SystemLine("AI ENGINE", "Granite 4.0 H Micro", "CLOUDFLARE", Green)
+            SystemLine("VOICE INPUT", "Whisper multilingual recognition", "CLOUD", Cyan)
+            SystemLine("VOICE OUTPUT", "Offline English + Farsi voices", "ON DEVICE", Green)
             SystemLine("CONNECTION", "Encrypted HTTPS", "SECURE", Green)
-            SystemLine("VOICE INPUT", "Android speech services", "DEVICE", Cyan)
-            SystemLine("PRIVACY", "No cloud chat history", "LOCAL SETTINGS", Cyan)
+            SystemLine("PRIVACY", "No saved cloud chat history", "LOCAL SETTINGS", Cyan)
         }
         Spacer(Modifier.height(14.dp))
         Surface(color = Color(0xFF0B1722), shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
@@ -162,7 +169,7 @@ private fun JarvisLabScreen(onOpenChat: () -> Unit, onOpenInterpreter: () -> Uni
                 Icon(Icons.Filled.Bolt, null, tint = Cyan)
             }
         }
-        Text("JARVIS v0.17.0  •  FREE AI ALLOWANCE  •  NO API KEY IN APP",
+        Text("JARVIS v$appVersion  •  FREE AI ALLOWANCE  •  NO API KEY IN APP",
             color = Color(0xFF526A7D), fontSize = 8.sp, letterSpacing = 1.sp,
             modifier = Modifier.padding(top = 18.dp, bottom = 8.dp))
     }
