@@ -21,6 +21,34 @@ jobs:
       - name: Test JARVIS Worker
         working-directory: backend
         run: npm test
+      - name: Smoke-test live JARVIS vision endpoint
+        env:
+          JARVIS_WORKER_URL: https://jarvis-assistant-api.duckbahaduri.workers.dev
+        run: |
+          node --input-type=module <<'NODE'
+          const image = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6n5kAAAAASUVORK5CYII=";
+          const response = await fetch(`${process.env.JARVIS_WORKER_URL}/command`, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({
+              message: "Describe this small test image in a few words.",
+              image,
+              ageGroup: "under18"
+            })
+          });
+          const data = await response.json();
+          if (!response.ok) {
+            throw new Error(`Live vision request failed (${response.status}): ${JSON.stringify(data)}`);
+          }
+          if (typeof data.reply !== "string" || !data.reply.trim()) {
+            throw new Error(`Live vision returned no answer: ${JSON.stringify(data)}`);
+          }
+          if (data.model !== "@cf/moondream/moondream3.1-9B-A2B") {
+            throw new Error(`Unexpected vision model: ${data.model || "missing"}`);
+          }
+          console.log("Live vision smoke test passed:", data.model);
+          console.log("Model reply:", data.reply);
+          NODE
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
