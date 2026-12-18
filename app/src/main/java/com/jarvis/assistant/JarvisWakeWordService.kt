@@ -288,7 +288,15 @@ class JarvisWakeWordService : Service() {
             return
         }
         wakePromptActive = true
-        val status = engine.speak("I'm listening. What can I do for you?", TextToSpeech.QUEUE_FLUSH, null, WAKE_PROMPT_ID)
+        val promptVolume = android.os.Bundle().apply {
+            putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1.0f)
+        }
+        val status = engine.speak(
+            "I'm listening. What can I do for you?",
+            TextToSpeech.QUEUE_FLUSH,
+            promptVolume,
+            WAKE_PROMPT_ID
+        )
         if (status != TextToSpeech.SUCCESS) {
             wakePromptActive = false
             handler.postDelayed({ if (awaitingCommand && !pausedForMedia) listenAgain() }, 450)
