@@ -45,9 +45,10 @@ class JarvisWakeWordService : Service() {
     @Volatile private var initializing = false
     private var audioManager: AudioManager? = null
     private var spotter: KeywordSpotter? = null
-    private var stream: OnlineStream? = null
-    private var recorder: AudioRecord? = null
-    private var recordingThread: Thread? = null
+    @Volatile private var stream: OnlineStream? = null
+    @Volatile private var recorder: AudioRecord? = null
+    @Volatile private var recordingThread: Thread? = null
+    @Volatile private var destroyed = false
 
     private fun isMediaPlaying(): Boolean = audioManager?.isMusicActive == true
 
@@ -141,7 +142,7 @@ class JarvisWakeWordService : Service() {
     }
 
     private fun startCaptureWhenReady() {
-        if (listening || commandInProgress || pausedForMedia || isMediaPlaying()) return
+        if (listening || recordingThread?.isAlive == true || commandInProgress || pausedForMedia || isMediaPlaying()) return
         if (!getSharedPreferences("jarvis_settings", MODE_PRIVATE).getBoolean("wake_enabled", false)) return
         val model = spotter
         if (model == null) {
@@ -192,6 +193,9 @@ class JarvisWakeWordService : Service() {
         stream = keywordStream
         listening = true
         recordingThread = thread(name = "jarvis-keyword-listener") {
+            var wakeDetected = false
+            var wakeAudioPath: String? = null
+            val workerThread = Thread.currentThread()
             val buffer = ShortArray(FRAME_SAMPLES)
             val recentFrames = ArrayDeque<ShortArray>()
             try {
@@ -209,30 +213,44 @@ class JarvisWakeWordService : Service() {
                         val result = model.getResult(keywordStream).keyword
                         if (result.isNotBlank()) {
                             commandInProgress = true
-                            // Keep the audio immediately surrounding the wake phrase. The
-                            // command is then captured from this same recorder, so words
-                            // spoken right after "Hey JARVIS" are not thrown away.
-                            val commandFile = runCatching {
-                                captureWakeCommandAudio(audio, recentFrames.toList())
+                            // Preserve the rolling audio because the command may have
+                            // started before the detector finished confirming "JARVIS".
+                            wakeAudioPath = runCatching {
+                                captureWakeCommandAudio(audio, recentFrames.toList())?.absolutePath
                             }.onFailure {
                                 android.util.Log.e("JARVIS_WAKE", "Could not capture the command after the wake phrase", it)
                             }.getOrNull()
-                            handler.post { onWakeWordDetected(commandFile?.absolutePath) }
-                            return@thread
+                            wakeDetected = true
+                            break
                         }
                     }
                 }
             } catch (error: Exception) {
                 android.util.Log.w("JARVIS_WAKE", "Wake-word audio loop stopped", error)
             } finally {
-                // AudioRecord can stop unexpectedly on some Android builds. Do not
-                // leave listening=true with a dead thread; restart the listener.
+                // The listener thread owns its native stream and AudioRecord. StopCapture
+                // only signals it; releasing these objects here avoids racing native decode.
+                listening = false
+                runCatching {
+                    if (audio.recordingState == AudioRecord.RECORDSTATE_RECORDING) audio.stop()
+                }
+                runCatching { audio.release() }
+                runCatching { keywordStream.release() }
+                if (recorder === audio) recorder = null
+                if (stream === keywordStream) stream = null
+                if (recordingThread === workerThread) recordingThread = null
+                if (destroyed) {
+                    runCatching { spotter?.release() }
+                    spotter = null
+                }
                 handler.post {
-                    if (!commandInProgress && !pausedForMedia &&
+                    if (destroyed) return@post
+                    if (wakeDetected) {
+                        onWakeWordDetected(wakeAudioPath)
+                    } else if (!commandInProgress && !pausedForMedia &&
                         getSharedPreferences("jarvis_settings", MODE_PRIVATE)
                             .getBoolean("wake_enabled", false)
                     ) {
-                        stopCapture()
                         handler.postDelayed({ startCaptureWhenReady() }, 700)
                     }
                 }
@@ -334,17 +352,21 @@ class JarvisWakeWordService : Service() {
     private fun stopCapture() {
         listening = false
         val activeThread = recordingThread
-        recordingThread = null
+        val activeRecorder = recorder
         runCatching {
-            if (recorder?.recordingState == AudioRecord.RECORDSTATE_RECORDING) recorder?.stop()
+            if (activeRecorder?.recordingState == AudioRecord.RECORDSTATE_RECORDING) activeRecorder.stop()
         }
-        runCatching { recorder?.release() }
+        if (activeThread?.isAlive == true && activeThread !== Thread.currentThread()) {
+            // The listener thread releases its AudioRecord and native stream in finally.
+            // Do not free a stream while Sherpa-ONNX may still be decoding it.
+            runCatching { activeThread.interrupt() }
+            return
+        }
+        runCatching { activeRecorder?.release() }
         recorder = null
         runCatching { stream?.release() }
         stream = null
-        if (activeThread != null && activeThread !== Thread.currentThread()) {
-            runCatching { activeThread.interrupt() }
-        }
+        recordingThread = null
     }
 
     private fun failWakeListener(message: String, error: Throwable? = null) {
@@ -367,12 +389,15 @@ class JarvisWakeWordService : Service() {
     }
 
     override fun onDestroy() {
+        destroyed = true
         handler.removeCallbacksAndMessages(null)
         stopCapture()
         runCatching { audioManager?.unregisterAudioPlaybackCallback(playbackCallback) }
         audioManager = null
-        spotter?.release()
-        spotter = null
+        if (recordingThread?.isAlive != true) {
+            runCatching { spotter?.release() }
+            spotter = null
+        }
         super.onDestroy()
     }
 
