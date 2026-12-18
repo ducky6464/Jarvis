@@ -2235,7 +2235,7 @@ private fun JarvisRemoteThumbnail(imageUrl: String) {
                 try {
                     connection.connectTimeout = 6000
                     connection.readTimeout = 7000
-                    connection.setRequestProperty("User-Agent", "JARVIS-Android/0.18.2")
+                    connection.setRequestProperty("User-Agent", "JARVIS-Android/0.19.0")
                     val bytes = connection.inputStream.use { stream ->
                         val output = ByteArrayOutputStream()
                         val buffer = ByteArray(8192)
