@@ -281,6 +281,7 @@ private fun InterpreterScreen(
     var heard by remember { mutableStateOf("") }
     var translated by remember { mutableStateOf("") }
     var translatedLanguage by remember { mutableStateOf(interpreterLanguages[1]) }
+    var spokenLanguageName by remember { mutableStateOf("English") }
     var status by remember { mutableStateOf("Ready") }
     var error by remember { mutableStateOf("") }
     var saveTranscript by remember { mutableStateOf(false) }
@@ -318,6 +319,7 @@ private fun InterpreterScreen(
         }
         error = ""
         translatedLanguage = target
+        spokenLanguageName = source.name
         onListen(source, target,
             { heard = it },
             { result ->
@@ -342,7 +344,7 @@ private fun InterpreterScreen(
     ) {
         Text("JARVIS", color = InterpreterCyan, fontSize = 12.sp, letterSpacing = 3.sp, fontWeight = FontWeight.Bold)
         Text("LIVE TRANSLATOR", color = Color.White, fontSize = 25.sp, fontWeight = FontWeight.Bold)
-        Text("Speak in one language and hear the translation aloud.", color = Color(0xFFB3C4D0), fontSize = 13.sp)
+        Text("Live speech recognition, on-screen translation, and automatic voice playback.", color = Color(0xFFB3C4D0), fontSize = 13.sp)
         Card(colors = CardDefaults.cardColors(containerColor = InterpreterPanel), shape = RoundedCornerShape(18.dp)) {
             Column(Modifier.fillMaxWidth().padding(15.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
                 Text("LANGUAGES", color = InterpreterCyan, fontSize = 11.sp, letterSpacing = 1.5.sp, fontWeight = FontWeight.Bold)
@@ -381,7 +383,7 @@ private fun InterpreterScreen(
         Card(colors = CardDefaults.cardColors(containerColor = InterpreterPanel), shape = RoundedCornerShape(18.dp)) {
             Column(Modifier.fillMaxWidth().padding(15.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("CONVERSATION", color = InterpreterCyan, fontSize = 11.sp, letterSpacing = 1.5.sp, fontWeight = FontWeight.Bold)
-                Text("YOU SAID", color = Color(0xFF9CB3C3), fontSize = 10.sp)
+                Text("YOU SAID • $spokenLanguageName", color = Color(0xFF9CB3C3), fontSize = 10.sp)
                 Text(heard.ifBlank { "Waiting for speech…" }, color = Color.White, fontSize = 15.sp)
                 HorizontalDivider(color = Color(0xFF2B4355))
                 Text(if (translatedLanguage.whisperCode == "en") "ENGLISH TRANSLATION" else "TRANSLATION", color = InterpreterCyan, fontSize = 10.sp)
