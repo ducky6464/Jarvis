@@ -1289,7 +1289,7 @@ class JarvisNotificationListener : android.service.notification.NotificationList
         val title = extras.getCharSequence(android.app.Notification.EXTRA_TITLE)?.toString().orEmpty()
         val body = extras.getCharSequence(android.app.Notification.EXTRA_TEXT)?.toString().orEmpty()
         if (title.isBlank() && body.isBlank()) return
-        JarvisNotificationStore.add("${sbn.packageName.substringAfterLast('.')}: ${(title + " " + body).trim()}".take(240))
+        JarvisNotificationStore.add("${sbn.packageName}: ${(title + " " + body).trim()}".take(240))
     }
 }
 
