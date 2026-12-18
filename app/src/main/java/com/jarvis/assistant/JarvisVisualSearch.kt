@@ -31,7 +31,7 @@ internal object JarvisVisualSearch {
     fun queryFromRequest(request: String): String? {
         val clean = request.trim().trimEnd('.', '?', '!')
         val match = Regex(
-            """^(?:please\s+)?(?:(?:jarvis)[, ]+)?(?:show(?:\s+me)?|display|find(?:\s+me)?|search(?:\s+google)?(?:\s+images)?(?:\s+for)?|google(?:\s+images)?(?:\s+for)?|look\s+up)\s+(.+)$""",
+            """^(?:please\s+)?(?:(?:jarvis)[, ]+)?(?:show(?:\s+me)?|display|find(?:\s+me)?|search(?:\s+google)?(?:\s+images)?(?:\s+for)?|google\s+search(?:\s+for)?|google(?:\s+images)?(?:\s+for)?|look\s+up)\s+(.+)$""",
             RegexOption.IGNORE_CASE
         ).matchEntire(clean) ?: return null
         var query = match.groupValues[1].trim()
