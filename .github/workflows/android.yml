@@ -58,6 +58,8 @@ jobs:
           echo "APK size: $(stat -c%s "$APK") bytes"
           echo "Native libraries packaged:"
           unzip -Z1 "$APK" | grep '^lib/' || true
+      - name: Rename APK for release
+        run: cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/Jarvis.apk
       - name: Publish APK as a GitHub release asset
         env:
           GH_TOKEN: ${{ github.token }}
@@ -65,7 +67,7 @@ jobs:
           VERSION_NAME: 0.14.0
         run: |
           TAG="jarvis-v${VERSION_NAME}-build-${RUN_NUMBER}"
-          gh release create "$TAG" app/build/outputs/apk/debug/app-debug.apk \
+          gh release create "$TAG" app/build/outputs/apk/debug/Jarvis.apk \
             --target "$GITHUB_SHA" \
             --title "JARVIS v${VERSION_NAME} build ${RUN_NUMBER}" \
             --notes "JARVIS 0.14.0 adds predictive suggestions, multilingual speech settings, AI app-building drafts, music tools, and local self-diagnostics. Debug-signed." \
