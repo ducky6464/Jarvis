@@ -9,6 +9,7 @@ import android.app.PendingIntent
 import android.content.Intent
 import android.media.AudioManager
 import android.media.AudioPlaybackConfiguration
+import android.media.AudioPlaybackConfiguration
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Handler
@@ -38,7 +39,7 @@ class JarvisWakeWordService : Service() {
     private fun isMediaPlaying(): Boolean {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val active = runCatching {
-                audioManager?.activePlaybackConfigurations?.any { it.isActive } == true
+                audioManager?.activePlaybackConfigurations?.any { it.playerState == AudioPlaybackConfiguration.PLAYER_STATE_STARTED } == true
             }.getOrDefault(false)
             if (active) return true
         }
