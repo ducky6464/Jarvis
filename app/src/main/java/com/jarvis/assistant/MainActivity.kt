@@ -135,6 +135,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private var activeSpeechCaptureJob: Job? = null
     private var speechCaptureGeneration = 0
     private var speechEngine: JarvisSpeechEngine? = null
+    private var persianSpeechEngine: JarvisPersianSpeechEngine? = null
     private val pendingSpeechCallbacks = mutableMapOf<String, () -> Unit>()
     private var speechUtteranceSequence = 0
     private var speechGeneration = 0
@@ -1514,18 +1515,38 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         val generation = ++speechGeneration
         activeSpeechJob?.cancel()
         activeSpeechJob = scope.launch {
-            // Never hold up the first reply while the optional offline voice loads.
-            // Use Android TTS immediately, then use Piper on later turns once ready.
-            val engine = speechEngine
+            // Select the bundled voice from the writing system, not the user's input-language setting.
+            val isPersian = containsPersianCharacters(text)
             if (generation != speechGeneration) return@launch
-            if (engine != null) {
-                val spoken = runCatching { engine.speak(text) }
-                    .onFailure { android.util.Log.e("JARVIS", "Bundled voice playback failed", it) }
-                    .isSuccess
+            if (isPersian) {
+                val engine = persianSpeechEngine ?: withContext(Dispatchers.IO) {
+                    runCatching { JarvisPersianSpeechEngine(applicationContext).also { it.initialize() } }
+                }.onFailure {
+                    android.util.Log.e("JARVIS", "Bundled Farsi voice failed to initialize", it)
+                }.getOrNull()?.also { persianSpeechEngine = it }
                 if (generation != speechGeneration) return@launch
-                if (spoken) {
-                    onComplete()
-                    return@launch
+                if (engine != null) {
+                    val spoken = runCatching { engine.speak(text) }
+                        .onFailure { android.util.Log.e("JARVIS", "Bundled Farsi voice playback failed", it) }
+                        .isSuccess
+                    if (generation != speechGeneration) return@launch
+                    if (spoken) {
+                        onComplete()
+                        return@launch
+                    }
+                }
+            } else {
+                // English replies use the bundled British voice whenever it is ready.
+                val engine = speechEngine
+                if (engine != null) {
+                    val spoken = runCatching { engine.speak(text) }
+                        .onFailure { android.util.Log.e("JARVIS", "Bundled British voice playback failed", it) }
+                        .isSuccess
+                    if (generation != speechGeneration) return@launch
+                    if (spoken) {
+                        onComplete()
+                        return@launch
+                    }
                 }
             }
             if (generation != speechGeneration) return@launch
@@ -1554,6 +1575,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         pendingSpeech = null
         pendingSpeechCallbacks.clear()
         speechEngine?.stop()
+        persianSpeechEngine?.stop()
         runCatching { tts?.stop() }
     }
 
@@ -1575,7 +1597,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         val voicePrefs = getSharedPreferences("jarvis_settings", MODE_PRIVATE)
         engine.setSpeechRate(voicePrefs.getFloat("speech_rate", 0.92f))
         engine.setPitch(voicePrefs.getFloat("speech_pitch", 0.95f))
-        val tag = voicePrefs.getString("speech_language", "en-GB") ?: "en-GB"
+        val tag = if (containsPersianCharacters(text)) "fa-IR"
+            else voicePrefs.getString("speech_language", "en-GB") ?: "en-GB"
         val locale = Locale.forLanguageTag(tag)
         if (engine.isLanguageAvailable(locale) >= TextToSpeech.LANG_AVAILABLE) engine.language = locale
         if (locale.language == "en") applyBritishVoiceIfAvailable()
@@ -1586,6 +1609,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         scope.cancel()
         speechEngine?.close()
         speechEngine = null
+        persianSpeechEngine?.close()
+        persianSpeechEngine = null
         tts?.shutdown()
         super.onDestroy()
     }
