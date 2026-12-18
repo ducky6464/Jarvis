@@ -62,11 +62,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_NUMBER: ${{ github.run_number }}
-          VERSION_NAME: 0.13.1
+          VERSION_NAME: 0.14.0
         run: |
           TAG="jarvis-v${VERSION_NAME}-build-${RUN_NUMBER}"
           gh release create "$TAG" app/build/outputs/apk/debug/app-debug.apk \
             --target "$GITHUB_SHA" \
             --title "JARVIS v${VERSION_NAME} build ${RUN_NUMBER}" \
-            --notes "JARVIS 0.13.1 improves wake phrase matching, supports alternate speech transcripts and partial results, reduces recognizer restart flicker, and pauses wake listening during media playback. Debug-signed." \
+            --notes "JARVIS 0.14.0 adds predictive suggestions, multilingual speech settings, AI app-building drafts, music tools, and local self-diagnostics. Debug-signed." \
             --prerelease
