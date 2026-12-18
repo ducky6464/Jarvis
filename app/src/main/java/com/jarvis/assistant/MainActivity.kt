@@ -1319,7 +1319,9 @@ private fun JarvisScreen(
     onSend: (String, Uri?, (String) -> Unit) -> Unit,
     onFileSelected: (Uri, (String) -> Unit) -> Unit,
     onSpeak: (String) -> Unit,
+    onSpeakAndThen: (String, () -> Unit) -> Unit,
     onMic: ((String) -> Unit) -> Unit,
+    onSessionMic: ((String) -> Unit) -> Unit,
     onConfirm: () -> Unit,
     onCancel: () -> Unit,
     onNotifications: () -> Unit,
@@ -1329,6 +1331,9 @@ private fun JarvisScreen(
     onAccessibility: () -> Unit,
     wakeCommand: String?,
     onWakeCommandConsumed: () -> Unit,
+    voiceSessionStart: Boolean,
+    onVoiceSessionConsumed: () -> Unit,
+    onVoiceSessionEnd: () -> Unit,
     initialImageUri: Uri?,
     onInitialImageConsumed: () -> Unit,
     onWakeStart: () -> Unit,
@@ -1357,6 +1362,7 @@ private fun JarvisScreen(
         if (initialImageUri != null) onInitialImageConsumed()
     }
     var listening by remember { mutableStateOf(false) }
+    var voiceSessionActive by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     var showWakeInfo by remember { mutableStateOf(false) }
     val appContext = LocalContext.current
@@ -1371,7 +1377,35 @@ private fun JarvisScreen(
     var pcToken by remember { mutableStateOf("") }
     var emergencyNumber by remember { mutableStateOf(JarvisConnections(appContext).emergencyNumber() ?: "") }
 
-    fun submitVoicePhrase(phrase: String) {
+    lateinit var startSessionListening: () -> Unit
+
+    fun isVoiceSessionEndPhrase(phrase: String): Boolean {
+        val clean = phrase.lowercase(Locale.ROOT)
+            .replace("’", "'")
+            .replace(Regex("[^a-z0-9 ]"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+            .replace(" ", "")
+        val endSignals = listOf(
+            "imdone", "iamdone", "thatsall", "thatisall",
+            "idontneedanymorehelp", "idontneedmorehelp", "idontneedanymorehelpnow",
+            "thatsallineed", "thatsallthankyou", "nomorehelp",
+            "stoplistening", "youcanstoplistening", "endconversation",
+            "goodbye", "goodbyejarvis", "gotostandby", "standbyjarvis"
+        )
+        return endSignals.any { clean == it || clean.contains(it) }
+    }
+
+    fun stopVoiceSession() {
+        if (!voiceSessionActive) return
+        voiceSessionActive = false
+        listening = false
+        onSpeakAndThen("Understood, sire. I'll be standing by.") {
+            onVoiceSessionEnd()
+        }
+    }
+
+    fun submitVoicePhrase(phrase: String, continueSession: Boolean = false) {
         if (phrase.isBlank()) return
         messages.add(ChatMessage(phrase, true))
         val responseIndex = messages.size
@@ -1380,7 +1414,15 @@ private fun JarvisScreen(
         selectedImage = null
         onSend(phrase, image) { reply ->
             messages[responseIndex] = ChatMessage(reply, false)
-            if (!isJarvisProgressUpdate(reply)) onSpeak(reply)
+            if (!isJarvisProgressUpdate(reply)) {
+                if (continueSession && voiceSessionActive) {
+                    onSpeakAndThen(reply) {
+                        if (voiceSessionActive) startSessionListening()
+                    }
+                } else {
+                    onSpeak(reply)
+                }
+            }
         }
     }
 
@@ -1392,6 +1434,33 @@ private fun JarvisScreen(
         }
     }
 
+    startSessionListening = {
+        if (voiceSessionActive) {
+            listening = true
+            onSessionMic { phrase ->
+                listening = false
+                if (voiceSessionActive) {
+                    when {
+                        phrase.isBlank() -> startSessionListening()
+                        isVoiceSessionEndPhrase(phrase) -> {
+                            messages.add(ChatMessage(phrase, true))
+                            stopVoiceSession()
+                        }
+                        else -> submitVoicePhrase(phrase, continueSession = true)
+                    }
+                }
+            }
+        }
+    }
+
+    fun startVoiceSession() {
+        if (voiceSessionActive) return
+        voiceSessionActive = true
+        onSpeakAndThen("I'm here, sire. How can I help?") {
+            if (voiceSessionActive) startSessionListening()
+        }
+    }
+
     LaunchedEffect(startMic) {
         if (startMic) {
             startVoiceInput()
@@ -1399,11 +1468,18 @@ private fun JarvisScreen(
         }
     }
 
+    LaunchedEffect(voiceSessionStart) {
+        if (voiceSessionStart) {
+            startVoiceSession()
+            onVoiceSessionConsumed()
+        }
+    }
+
     LaunchedEffect(wakeCommand) {
         if (wakeCommand != null) {
             val command = wakeCommand.trim()
             if (command.isBlank()) {
-                onSpeak("I'm listening. What can I do for you?")
+                startVoiceSession()
             } else {
                 messages.add(ChatMessage(command, true))
                 val responseIndex = messages.size
@@ -1427,7 +1503,12 @@ private fun JarvisScreen(
                             Text("PERSONAL AI SYSTEM", color = Color(0xFF6F8FA5), style = MaterialTheme.typography.labelSmall, letterSpacing = 1.5.sp)
                         }
                     },
-                    actions = { TextButton(onClick = { showSettings = true }) { Text("Settings") } },
+                    actions = {
+                        if (voiceSessionActive) {
+                            TextButton(onClick = { stopVoiceSession() }) { Text("End session") }
+                        }
+                        TextButton(onClick = { showSettings = true }) { Text("Settings") }
+                    },
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = Color(0xFF080D14))
                 )
             },
@@ -1448,7 +1529,13 @@ private fun JarvisScreen(
                             Text("J.A.R.V.I.S", color = Color(0xFF75E8FF), fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
                             Text("STARK INDUSTRIES  /  AI CORE", color = Color(0xFF7896AC), style = MaterialTheme.typography.labelSmall, letterSpacing = 1.sp)
                             Text("SYSTEM ONLINE  •  GRANITE 4.0", color = Color(0xFF8DEFC2), style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(top = 4.dp))
-                            Text("TAP CORE TO SPEAK", color = Color(0xFF54D6FF), style = MaterialTheme.typography.labelSmall, letterSpacing = 1.sp, modifier = Modifier.padding(top = 5.dp))
+                            Text(
+                                if (voiceSessionActive) "VOICE SESSION ACTIVE • SAY I'M DONE TO END" else "TAP CORE TO SPEAK",
+                                color = Color(0xFF54D6FF),
+                                style = MaterialTheme.typography.labelSmall,
+                                letterSpacing = 0.5.sp,
+                                modifier = Modifier.padding(top = 5.dp)
+                            )
                         }
                         Surface(color = Color(0xFF103849), shape = RoundedCornerShape(50.dp)) {
                             Text("LIVE", color = Color(0xFF79E8FF), style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp))
