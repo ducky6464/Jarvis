@@ -88,7 +88,6 @@ class JarvisWakeWordService : Service() {
             .putExtra(EXTRA_WAKE_COMMAND, command)
         runCatching { startActivity(launch) }
         if (command.isNotBlank()) stopSelf()
-        else handler.postDelayed({ listenAgain() }, 1800)
     }
     private val playbackCallback = object : AudioManager.AudioPlaybackCallback() {
         override fun onPlaybackConfigChanged(configs: MutableList<AudioPlaybackConfiguration>?) {
@@ -182,6 +181,12 @@ class JarvisWakeWordService : Service() {
             override fun onResults(results: android.os.Bundle?) {
                 listening = false
                 retryDelayMs = 700L
+                if (wakeTriggeredForUtterance) {
+                    if (awaitingCommand && !pausedForMedia && !isMediaPlaying()) {
+                        handler.postDelayed({ listenAgain() }, 350)
+                    }
+                    return
+                }
                 val candidates = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
                 if (awaitingCommand) {
                     val command = candidates.firstOrNull { it.isNotBlank() }?.trim().orEmpty()
