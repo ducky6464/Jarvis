@@ -105,6 +105,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         brain = JarvisBrain(applicationContext)
         automation = JarvisAutomation(applicationContext)
         connections = JarvisConnections(applicationContext)
+        predictor = JarvisPredictor(applicationContext)
         if (SpeechRecognizer.isRecognitionAvailable(this)) recognizer = SpeechRecognizer.createSpeechRecognizer(this)
         refreshNotifications()
         setContent {
@@ -198,7 +199,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         }
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault())
+            val speechTag = getSharedPreferences("jarvis_settings", MODE_PRIVATE).getString("speech_language", Locale.getDefault().toLanguageTag()) ?: Locale.getDefault().toLanguageTag()
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, speechTag)
         }
         speech.setRecognitionListener(object : RecognitionListener {
             override fun onReadyForSpeech(params: Bundle?) {}
@@ -225,8 +227,18 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private lateinit var brain: JarvisBrain
     private lateinit var automation: JarvisAutomation
     private lateinit var connections: JarvisConnections
+    private lateinit var predictor: JarvisPredictor
 
     private fun handleMessage(text: String, imageUri: Uri?, callback: (String) -> Unit) {
+        if (text.trim().equals("run diagnostics", true) || text.trim().equals("self diagnostic", true) || text.trim().equals("check jarvis system", true)) {
+            callback(JarvisDiagnostics.report(this, ttsReady))
+            return
+        }
+        if (text.trim().equals("what should i do now", true) || text.trim().equals("predict my next action", true)) {
+            callback(predictor.suggestion())
+            return
+        }
+        predictor.record(text.trim().lowercase(Locale.ROOT))
         if (text.trim().lowercase(Locale.ROOT) in setOf("clear conversation context", "forget this conversation context", "clear chat context")) {
             synchronized(recentConversation) { recentConversation.clear() }
             
