@@ -2136,7 +2136,8 @@ private fun JarvisVoiceChatPanel(
         else -> "VOICE CHAT ENDED"
     }
     val detail = when {
-        speaking -> "Tap Interrupt & Speak whenever you want to cut in."
+        speaking && sessionActive -> "Tap Interrupt & Speak whenever you want to cut in."
+        speaking -> "JARVIS is finishing the voice session."
         listening -> "JARVIS is listening to your next question."
         thinking -> "Your question is being processed."
         sessionActive -> "Start listening again or finish the conversation."
@@ -2193,7 +2194,7 @@ private fun JarvisVoiceChatPanel(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            if (speaking) {
+            if (speaking && sessionActive) {
                 Button(
                     onClick = onInterrupt,
                     modifier = Modifier.fillMaxWidth().height(54.dp),
