@@ -193,7 +193,7 @@ class JarvisBrain(context: Context) {
         }
 
         if (lower in setOf("what are you", "what can you do", "help jarvis")) {
-            return Result(true, "I'm JARVIS, an Android assistant with online AI chat through Cloudflare Workers AI. I can also handle supported phone commands, remember facts stored on this device, keep workflow notes, learn safe phrase shortcuts, and calculate basic expressions. I don't have direct access to every app or your private accounts unless an integration is explicitly connected.")
+            return Result(true, "I'm JARVIS, an Android assistant with online AI chat through xKiro (Qwen 3.8 Omni Flash). I can also handle supported phone commands, remember facts stored on this device, keep workflow notes, learn safe phrase shortcuts, and calculate basic expressions. I don't have direct access to every app or your private accounts unless an integration is explicitly connected.")
         }
 
         return Result(false, "")
