@@ -151,6 +151,16 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        JarvisAppVisibility.activityStarted()
+    }
+
+    override fun onStop() {
+        JarvisAppVisibility.activityStopped()
+        super.onStop()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         pendingWakeCommand = intent?.getStringExtra(JarvisWakeWordService.EXTRA_WAKE_COMMAND)
