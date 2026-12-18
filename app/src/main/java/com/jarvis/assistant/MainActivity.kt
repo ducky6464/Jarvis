@@ -1086,19 +1086,29 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 }
                 "open_youtube" -> {
                     val launch = packageManager.getLaunchIntentForPackage("com.google.android.youtube")
-                    if (launch != null) startActivity(launch)
-                    else startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com")))
+                    if (launch != null) {
+                        startActivity(launch)
+                    } else {
+                        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com"))
+                            .addCategory(Intent.CATEGORY_BROWSABLE))
+                    }
+                    return "Opened YouTube."
                 }
                 "web_search" -> {
                     if (action.value.isBlank()) return "No search query was provided."
                     startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=" + Uri.encode(action.value))))
                 }
                 "youtube_search" -> {
-                    if (action.value.isBlank()) return "No YouTube search was provided."
-                    val url = "https://www.youtube.com/results?search_query=" + Uri.encode(action.value)
-                    val appIntent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).setPackage("com.google.android.youtube")
-                    if (appIntent.resolveActivity(packageManager) != null) startActivity(appIntent)
-                    else startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                    if (action.value.isBlank()) return "Tell me which video to find on YouTube."
+                    val uri = Uri.parse("https://www.youtube.com/results?search_query=" + Uri.encode(action.value))
+                    val appIntent = Intent(Intent.ACTION_VIEW, uri).setPackage("com.google.android.youtube")
+                    val openedInApp = runCatching { startActivity(appIntent); true }.getOrDefault(false)
+                    if (!openedInApp) {
+                        val browserIntent = Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE)
+                        val openedInBrowser = runCatching { startActivity(browserIntent); true }.getOrDefault(false)
+                        if (!openedInBrowser) return "I couldn't open YouTube. Check that YouTube or a web browser is installed."
+                    }
+                    return "Opened YouTube results for ${action.value}. Choose the matching video."
                 }
                 "open_random_app" -> {
                     val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
