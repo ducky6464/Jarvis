@@ -62,11 +62,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_NUMBER: ${{ github.run_number }}
-          VERSION_NAME: 0.12.0
+          VERSION_NAME: 0.13.0
         run: |
           TAG="jarvis-v${VERSION_NAME}-build-${RUN_NUMBER}"
           gh release create "$TAG" app/build/outputs/apk/debug/app-debug.apk \
             --target "$GITHUB_SHA" \
             --title "JARVIS v${VERSION_NAME} build ${RUN_NUMBER}" \
-            --notes "JARVIS 0.12.0 adds Home Assistant and PC companion integrations, live weather, AI search summaries, full text/DOCX summaries, local calendar briefing, emergency dialer shortcuts, executable safe skills, and voice presets. Debug-signed." \
+            --notes "JARVIS 0.13.0 adds expanded voice command routing, web search summaries, random app launch, translator, learning mode, mission planning, and app-aware answers. Debug-signed." \
             --prerelease
