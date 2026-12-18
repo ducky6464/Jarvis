@@ -37,10 +37,11 @@ internal object JarvisVisualSearch {
         ).matchEntire(clean) ?: return null
         var query = match.groupValues[1].trim()
         query = query.replace(
-            Regex("""^(?:(?:some|a few)\s+)?(?:pictures?|images?|photos?)\s+of\s+""", RegexOption.IGNORE_CASE),
+            Regex("""^(?:(?:a|an|some|a few|the)\s+)?(?:pictures?|images?|photos?)\s+of\s+""", RegexOption.IGNORE_CASE),
             ""
         ).trim()
-        query = query.replace(Regex("""^(?:a|an|some)\s+""", RegexOption.IGNORE_CASE), "").trim()
+        query = query.replace(Regex("""^(?:a|an|some|the)\s+""", RegexOption.IGNORE_CASE), "").trim()
+        query = query.replace(Regex("""^of\s+""", RegexOption.IGNORE_CASE), "").trim()
         query = query.replace(
             Regex("""\s+(?:and\s+(?:tell\s+me|explain)\s+(?:about\s+)?(?:them|it|the\s+results))$""", RegexOption.IGNORE_CASE),
             ""
