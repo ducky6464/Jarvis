@@ -47,7 +47,7 @@ private fun encodeVisionFrame(file: File): String {
 
     var sampleSize = 1
     val largestSide = maxOf(bounds.outWidth, bounds.outHeight)
-    while (largestSide / sampleSize > 1280) sampleSize *= 2
+    while (largestSide / sampleSize > 960) sampleSize *= 2
     val options = BitmapFactory.Options().apply {
         inSampleSize = sampleSize
         inPreferredConfig = Bitmap.Config.RGB_565
@@ -169,7 +169,7 @@ private fun LiveVisionScreen(onClose: () -> Unit) {
                     val preview = Preview.Builder().build().also { it.surfaceProvider = previewView.surfaceProvider }
                     val capture = ImageCapture.Builder()
                         .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
-                        .setJpegQuality(68)
+                        .setJpegQuality(60)
                         .build()
                     provider.unbindAll()
                     provider.bindToLifecycle(activity as LifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA, preview, capture)
