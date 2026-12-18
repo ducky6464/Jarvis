@@ -43,7 +43,8 @@ class InterpreterActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), 7301)
-        }\n        tts = TextToSpeech(this) { status ->
+        }
+        tts = TextToSpeech(this) { status ->
             if (status == TextToSpeech.SUCCESS) tts?.language = Locale.US
         }
         setContent {
@@ -176,6 +177,7 @@ private fun InterpreterScreen(
     var secondLanguage by remember { mutableStateOf("es-ES") }
     var heard by remember { mutableStateOf("") }
     var translated by remember { mutableStateOf("") }
+    var translatedLanguage by remember { mutableStateOf("es-ES") }
     var status by remember { mutableStateOf("Ready") }
     var error by remember { mutableStateOf("") }
     var saveTranscript by remember { mutableStateOf(false) }
@@ -200,6 +202,7 @@ private fun InterpreterScreen(
     }
 
     fun begin(source: String, target: String) {
+        translatedLanguage = target
         error = ""
         onListen(source, target,
             { heard = it },
@@ -243,7 +246,7 @@ private fun InterpreterScreen(
                 Spacer(Modifier.height(10.dp))
                 Text("TRANSLATION", color = InterpreterCyan, fontSize = 11.sp)
                 Text(translated.ifBlank { "Translation appears here." }, color = Color.White)
-                if (translated.isNotBlank()) TextButton(onClick = { onSpeak(translated, secondLanguage) }) { Text("Repeat translation") }
+                if (translated.isNotBlank()) TextButton(onClick = { onSpeak(translated, translatedLanguage) }) { Text("Repeat translation") }
             }
         }
         Spacer(Modifier.height(12.dp))
