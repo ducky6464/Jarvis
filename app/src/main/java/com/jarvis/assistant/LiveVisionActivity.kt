@@ -189,7 +189,13 @@ private fun LiveVisionScreen(onClose: () -> Unit) {
                                     val prompt = question.trim().ifBlank { "Describe what you can see in this camera image." }
                                     answer = CloudAiClient.reply(prompt, emptyList(), "under18", imageData)
                                 } catch (error: Exception) {
-                                    answer = "I couldn't analyze that camera frame: ${error.localizedMessage ?: "unknown error"}"
+                                    JarvisErrorReporter.report(
+                                        context,
+                                        "Live Vision",
+                                        error,
+                                        "Check that the Workers AI daily allowance is available and that the configured vision model is responding. Review the matching diagnostic report in Cloudflare Worker logs."
+                                    )
+                                    answer = "I couldn't analyze that camera frame: ${error.localizedMessage ?: "unknown error"}. A technical diagnostic report was sent without the camera image."
                                 } finally {
                                     photoFile.delete()
                                     busy = false
