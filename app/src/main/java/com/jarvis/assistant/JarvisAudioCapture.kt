@@ -19,8 +19,9 @@ import kotlinx.coroutines.withContext
 internal object JarvisAudioCapture {
     private const val SAMPLE_RATE = 16_000
     private const val FRAME_SAMPLES = 1_600 // 100 ms
-    private const val SPEECH_RMS_THRESHOLD = 230.0
-    private const val END_SILENCE_MS = 1_300
+    private const val MIN_SPEECH_RMS_THRESHOLD = 75.0
+    private const val MAX_SPEECH_RMS_THRESHOLD = 520.0
+    private const val END_SILENCE_MS = 1_600
     private const val NO_SPEECH_TIMEOUT_MS = 18_000
     private const val MAX_TURN_MS = 25_000
 
@@ -46,6 +47,8 @@ internal object JarvisAudioCapture {
         var quietMs = 0
         var noSpeechMs = 0
         var totalMs = 0
+        var noiseFloorRms = 25.0
+        var speechThreshold = MIN_SPEECH_RMS_THRESHOLD
 
         try {
             check(recorder.state == AudioRecord.STATE_INITIALIZED) {
@@ -70,16 +73,20 @@ internal object JarvisAudioCapture {
                 if (!started) {
                     preRoll.addLast(raw)
                     while (preRoll.size > 3) preRoll.removeFirst()
-                    if (rms >= SPEECH_RMS_THRESHOLD) {
+                    speechThreshold = (noiseFloorRms * 1.7 + 25.0)
+                        .coerceIn(MIN_SPEECH_RMS_THRESHOLD, MAX_SPEECH_RMS_THRESHOLD)
+                    if (rms >= speechThreshold) {
                         started = true
                         while (preRoll.isNotEmpty()) output.write(preRoll.removeFirst())
                         quietMs = 0
                     } else {
+                        // Track room noise slowly so quiet speech is not rejected by a fixed high threshold.
+                        noiseFloorRms = (noiseFloorRms * 0.92 + rms * 0.08).coerceIn(8.0, 300.0)
                         noSpeechMs += 100
                     }
                 } else {
                     output.write(raw)
-                    if (rms >= SPEECH_RMS_THRESHOLD) quietMs = 0 else quietMs += 100
+                    if (rms >= speechThreshold) quietMs = 0 else quietMs += 100
                 }
             }
         } finally {
