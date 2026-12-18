@@ -233,7 +233,7 @@ class JarvisConnections(private val context: Context) {
     private fun enc(value: String) = java.net.URLEncoder.encode(value, "UTF-8")
 
     private fun getJson(url: String): JSONObject {
-        val result = request(url, "GET", null, mapOf("User-Agent" to "JARVIS-Android/0.12.0 (personal assistant)"))
+        val result = request(url, "GET", null, mapOf("User-Agent" to "JARVIS-Android/0.18.2 (personal assistant)"))
         if (result.first !in 200..299) throw IllegalStateException("HTTP ${result.first}")
         return JSONObject(result.second)
     }
