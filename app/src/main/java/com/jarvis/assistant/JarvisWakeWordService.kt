@@ -37,12 +37,7 @@ class JarvisWakeWordService : Service() {
     private var audioManager: AudioManager? = null
 
     private fun isMediaPlaying(): Boolean {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val active = runCatching {
-                audioManager?.activePlaybackConfigurations?.any { it.playerState == AudioPlaybackConfiguration.PLAYER_STATE_STARTED } == true
-            }.getOrDefault(false)
-            if (active) return true
-        }
+        // Use the public Android API rather than hidden playback-state methods.
         return audioManager?.isMusicActive == true
     }
 
