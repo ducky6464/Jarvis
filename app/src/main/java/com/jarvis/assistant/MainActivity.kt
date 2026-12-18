@@ -439,7 +439,16 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     } else CloudAiClient.reply(aiPrompt, conversationSnapshot(), ageGroup, imageData)
                 }
                 if (generated.isSuccess) JarvisResponse(generated.getOrThrow(), null)
-                else JarvisResponse("I couldn't reach JARVIS AI: ${generated.exceptionOrNull()?.message ?: "unknown error"}", null)
+                else {
+                    val failure = generated.exceptionOrNull() ?: IllegalStateException("Unknown AI request failure")
+                    JarvisErrorReporter.report(
+                        applicationContext,
+                        if (imageData != null) "Image analysis" else "Cloud AI request",
+                        failure,
+                        "Check the JARVIS Worker logs, confirm the Workers AI daily allowance is available, and verify the selected model is returning text."
+                    )
+                    JarvisResponse("I couldn't reach JARVIS AI: ${failure.message ?: "unknown error"}. A technical diagnostic report was sent without your chat or image.", null)
+                }
             }
             addConversationTurn(text, response.reply)
             val action = response.action
