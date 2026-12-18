@@ -82,7 +82,8 @@ class JarvisWakeWordService : Service() {
     }
 
     private fun initializeKeywordSpotter() {
-        if (initializing || spotter != null) {
+        if (initializing) return
+        if (spotter != null) {
             startCaptureWhenReady()
             return
         }
@@ -105,14 +106,8 @@ class JarvisWakeWordService : Service() {
                     stopSelf()
                     return@post
                 }
-                if (getSharedPreferences("jarvis_settings", MODE_PRIVATE).getBoolean("wake_enabled", false) ||
-                    commandInProgress || !pausedForMedia
-                ) {
-                    spotter = created
-                    startCaptureWhenReady()
-                } else {
-                    created.release()
-                }
+                spotter = created
+                startCaptureWhenReady()
             }
         }
     }
