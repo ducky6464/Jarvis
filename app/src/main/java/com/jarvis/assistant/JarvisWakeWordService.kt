@@ -182,8 +182,19 @@ class JarvisWakeWordService : Service() {
             override fun onResults(results: android.os.Bundle?) {
                 listening = false
                 retryDelayMs = 700L
-                if (!wakeTriggeredForUtterance) {
-                    val candidates = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
+                val candidates = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
+                if (awaitingCommand) {
+                    val command = candidates.firstOrNull { it.isNotBlank() }?.trim().orEmpty()
+                    if (command.isNotBlank()) {
+                        awaitingCommand = false
+                        val launch = Intent(this@JarvisWakeWordService, MainActivity::class.java)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                            .putExtra(EXTRA_WAKE_COMMAND, command)
+                        runCatching { startActivity(launch) }
+                        stopSelf()
+                        return
+                    }
+                } else if (!wakeTriggeredForUtterance) {
                     candidates.firstNotNullOfOrNull { wakeCommandFrom(it) }?.let { command ->
                         handleWakeTranscript(if (command.isBlank()) "jarvis" else "jarvis $command")
                     }
