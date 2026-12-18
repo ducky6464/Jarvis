@@ -135,7 +135,12 @@ class InterpreterActivity : ComponentActivity() {
         activityScope.launch {
             try {
                 val instruction = "Translate the following spoken message from language code $source into language code $target. Return only the translation, preserving meaning, names, numbers, and tone. Use the recent conversation for context. Do not answer the message. Text: $phrase"
-                val result = CloudAiClient.reply(instruction, emptyList(), "under18")
+                // Keep a short, in-memory bilingual context so pronouns and follow-up phrases
+                // are interpreted in the conversation rather than as unrelated sentences.
+                val contextTurns = sessionHistory.takeLast(8)
+                val result = CloudAiClient.reply(instruction, contextTurns, "under18")
+                sessionHistory.add("[$source] $phrase" to "[$target] $result")
+                while (sessionHistory.size > 12) sessionHistory.removeAt(0)
                 onTranslated?.invoke(result)
                 onStatus?.invoke("Translation ready")
                 speak(result, target)
