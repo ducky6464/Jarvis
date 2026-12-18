@@ -235,7 +235,7 @@ class JarvisWakeWordService : Service() {
         var noSpeechMs = 0
         var totalMs = 0
         var noiseFloor = 24.0
-        while (totalMs < 7_000 && (if (speechSeen) quietMs < 1_300 else noSpeechMs < 2_000)) {
+        while (totalMs < 7_000 && (if (speechSeen) quietMs < 900 else noSpeechMs < 1_500)) {
             val count = audio.read(frame, 0, frame.size, AudioRecord.READ_BLOCKING)
             if (count <= 0) continue
             totalMs += count * 1000 / SAMPLE_RATE
@@ -285,7 +285,9 @@ class JarvisWakeWordService : Service() {
         val launch = Intent(this, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         if (commandAudioPath.isNullOrBlank()) {
-            launch.putExtra(EXTRA_START_VOICE_SESSION, true)
+            // If the short post-wake recording failed, immediately listen for the
+            // command again instead of opening an empty session and silently stopping.
+            launch.putExtra(MainActivity.EXTRA_START_MIC, true)
         } else {
             launch.putExtra(EXTRA_WAKE_AUDIO_PATH, commandAudioPath)
         }
