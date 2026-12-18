@@ -60,20 +60,30 @@ test("health endpoint identifies the active model without an API key", async () 
   assert.equal(data.status, "ok");
   assert.equal(data.provider, "cloudflare-workers-ai");
   assert.equal(data.model, "@cf/ibm-granite/granite-4.0-h-micro");
+  assert.equal(data.visionModel, "@cf/moondream/moondream3.1-9B-A2B");
 });
 
-test("image messages use the Cloudflare vision model and include the image URL", async () => {
+test("camera and gallery images use Moondream documented query input", async () => {
   const image = "data:image/jpeg;base64,ZmFrZQ==";
   let calledModel = "";
   let received;
   const response = await worker.fetch(new Request("https://jarvis.example/command", {
     method: "POST", headers: { "content-type": "application/json", "CF-Connecting-IP": "vision-" + (++requestId) },
     body: JSON.stringify({ message: "What is in this picture?", image })
-  }), { AI: { async run(model, input) { calledModel = model; received = input; return { response: "It is a test image." }; } } });
+  }), { AI: { async run(model, input) {
+    calledModel = model;
+    received = input;
+    return { answer: "It is a test image.", metrics: { inputTokens: 1 } };
+  } } });
   assert.equal(response.status, 200);
-  assert.equal((await response.json()).reply, "It is a test image.");
-  assert.equal(calledModel, "@cf/meta/llama-3.2-11b-vision-instruct");
-  assert.equal(received.messages.at(-1).content[1].image_url.url, image);
+  const data = await response.json();
+  assert.equal(data.reply, "It is a test image.");
+  assert.equal(data.model, "@cf/moondream/moondream3.1-9B-A2B");
+  assert.equal(calledModel, "@cf/moondream/moondream3.1-9B-A2B");
+  assert.equal(received.task, "query");
+  assert.equal(received.image, image);
+  assert.equal(received.question.includes("What is in this picture?"), true);
+  assert.equal(received.messages, undefined);
 });
 
 test("invalid image data is rejected before inference", async () => {
