@@ -54,6 +54,7 @@ private fun LiveVisionScreen(onClose: () -> Unit) {
     var question by remember { mutableStateOf("Describe what you can see.") }
     var answer by remember { mutableStateOf("Point the back camera at something and ask JARVIS about it.") }
     var busy by remember { mutableStateOf(false) }
+    val cameraProviderState = remember { mutableStateOf<ProcessCameraProvider?>(null) }
     val previewView = remember {
         PreviewView(context).apply {
             scaleType = PreviewView.ScaleType.FILL_CENTER
@@ -74,9 +75,11 @@ private fun LiveVisionScreen(onClose: () -> Unit) {
             providerFuture.addListener({
                 try {
                     val provider = providerFuture.get()
+                    cameraProviderState.value = provider
                     val preview = Preview.Builder().build().also { it.surfaceProvider = previewView.surfaceProvider }
                     val capture = ImageCapture.Builder()
                         .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
+                        .setJpegQuality(75)
                         .build()
                     provider.unbindAll()
                     provider.bindToLifecycle(activity as LifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA, preview, capture)
@@ -89,9 +92,7 @@ private fun LiveVisionScreen(onClose: () -> Unit) {
     }
 
     DisposableEffect(Unit) {
-        onDispose {
-            runCatching { ProcessCameraProvider.getInstance(context).get().unbindAll() }
-        }
+        onDispose { cameraProviderState.value?.unbindAll() }
     }
 
     Column(
