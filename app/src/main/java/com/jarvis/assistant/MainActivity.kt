@@ -242,24 +242,24 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private lateinit var predictor: JarvisPredictor
 
     private fun handleMessage(text: String, imageUri: Uri?, callback: (String) -> Unit) {
-        // Handle harmless profanity and exact repeat requests locally so they never
-        // depend on the cloud model's wording or a stale personality response.
+        // Treat "say ..." as a spoken-output action, not a text repetition response.
         val spokenRequest = text.trim()
-        val badWordRequest = Regex(
-            """(?i)^(?:please\s+)?(?:can you\s+)?(?:say|tell me|give me)\s+(?:a\s+)?(?:bad|swear|curse)\s+word[?.!]*$"""
-        ).matches(spokenRequest)
+        val sayMatch = Regex("""(?i)^(?:please\s+)?(?:can you\s+)?say\s+(.+?)[?.!]*$""").matchEntire(spokenRequest)
+        val badWordRequest = Regex("""(?i)^(?:please\s+)?(?:can you\s+)?(?:say|tell me|give me)\s+(?:a\s+)?(?:bad|swear|curse)\s+word[?.!]*$""").matches(spokenRequest)
         if (badWordRequest) {
-            callback("Damn.")
+            speak("Damn.")
+            callback("Speaking: Damn.")
             addConversationTurn(text, "Damn.")
             return
         }
-        val repeatRequest = Regex("""(?i)^(?:please\s+)?(?:say|repeat(?:\s+after\s+me)?)\s+(.+)$""").matchEntire(spokenRequest)
-        if (repeatRequest != null) {
-            val requestedPhrase = repeatRequest.groupValues[1].trim().trimEnd('.', '?', '!')
-            val phrase = if (requestedPhrase.equals("fack", ignoreCase = true)) "fuck" else requestedPhrase
-            val allowedProfanity = setOf("damn", "hell", "crap", "shit", "fuck")
-            if (phrase.lowercase(Locale.ROOT) in allowedProfanity) {
-                callback(phrase)
+        if (sayMatch != null) {
+            val requested = sayMatch.groupValues[1].trim().trimEnd('.', '?', '!')
+            val phrase = if (requested.equals("fack", ignoreCase = true)) "fuck" else requested
+            // Keep this direct speech shortcut limited to ordinary, non-explicit language.
+            val blocked = Regex("""(?i)\b(?:explicit sexual terms|graphic sexual phrases)\b""").containsMatchIn(phrase)
+            if (!blocked && phrase.isNotBlank() && phrase.length <= 300) {
+                speak(phrase)
+                callback("Speaking: $phrase")
                 addConversationTurn(text, phrase)
                 return
             }
