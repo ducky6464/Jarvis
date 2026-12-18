@@ -47,7 +47,7 @@ STYLE (IMPORTANT):
 
 `;
 const MODEL = "@cf/ibm-granite/granite-4.0-h-micro";
-const VISION_MODEL = "@cf/moondream/moondream3.1-9B-A2B";
+const VISION_MODEL = "@cf/qwen/qwen3.8-27b";
 const buckets = new Map();
 function json(data, status = 200) {
   return new Response(JSON.stringify(data), { status, headers: {
@@ -109,15 +109,15 @@ export default {
       let model = MODEL;
       let result;
       if (image) {
-        // Moondream accepts a base64 data URI directly in its documented image/query input.
-        // This avoids the Meta Llama model first-use agreement and its chat-image payload.
+        // Qwen 3.8 was verified directly against this Cloudflare account with
+        // a multimodal chat request. Moondream returned an empty object here.
         model = VISION_MODEL;
         const recentContext = history.slice(-2).map(turn => {
           const user = String(turn?.user || "").slice(0, 500);
           const assistant = String(turn?.assistant || "").slice(0, 500);
           return user && assistant ? "User: " + user + "\nJARVIS: " + assistant : "";
         }).filter(Boolean).join("\n");
-        const question = [
+        const visualPrompt = [
           "You are JARVIS, a clear and helpful visual assistant.",
           ageGuidance,
           recentContext ? "Recent conversation context:\n" + recentContext : "",
@@ -125,8 +125,17 @@ export default {
           "Describe only details that can actually be seen. If something is unclear, say so."
         ].filter(Boolean).join("\n\n");
         result = await env.AI.run(model, {
-          task: "query", image, question, reasoning: false,
-          max_tokens: 420, temperature: 0.2, top_p: 0.9
+          messages: [
+            { role: "system", content: "You are JARVIS. Answer accurately about the attached image. " + ageGuidance },
+            { role: "user", content: [
+              { type: "text", text: visualPrompt },
+              { type: "image_url", image_url: { url: image } }
+            ] }
+          ],
+          max_completion_tokens: 420,
+          reasoning_effort: "low",
+          temperature: 0.2,
+          top_p: 0.9
         });
       } else {
         const messages = [{ role: "system", content: SYSTEM + "\nAGE CONTEXT (self-declared, not verified): " + ageGuidance }];
