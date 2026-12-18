@@ -140,5 +140,5 @@ jobs:
           gh release create "$TAG" app/build/outputs/apk/debug/Jarvis.apk \
             --target "$GITHUB_SHA" \
             --title "JARVIS v${VERSION_NAME} build ${RUN_NUMBER}" \
-            --notes "JARVIS $VERSION_NAME includes the current Android assistant features and improvements. Debug-signed." \\
+            --notes "JARVIS $VERSION_NAME includes the current Android assistant features and improvements. Debug-signed." \
             --prerelease
