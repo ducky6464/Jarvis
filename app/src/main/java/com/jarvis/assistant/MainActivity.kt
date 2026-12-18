@@ -101,6 +101,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private var pendingSpeechUtteranceId: String = "jarvis-reply"
     private var wakeResumePending = false
     private var speechCallback: ((String) -> Unit)? = null
+    private var speechShouldResumeWake = true
     private var speechEngine: JarvisSpeechEngine? = null
     private val speechEngineReady = CompletableDeferred<JarvisSpeechEngine?>()
     private val pendingSpeechCallbacks = mutableMapOf<String, () -> Unit>()
@@ -128,7 +129,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 startWakeAfterPermission = false
                 startWakeListeningService()
             } else {
-                pauseWakeListenerForManualSpeech { startSpeechRecognition() }
+                pauseWakeListenerForManualSpeech { startSpeechRecognition(resumeWakeAfterTurn = speechShouldResumeWake) }
             }
         } else {
             startWakeAfterPermission = false
@@ -171,15 +172,17 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 onSpeakAndThen = { text, after -> speak(text, after) },
                 onStopSpeaking = { stopCurrentSpeech() },
                 onMic = { callback ->
+                    speechShouldResumeWake = true
                     speechCallback = callback
                     if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
                         pauseWakeListenerForManualSpeech { startSpeechRecognition() }
                     } else microphonePermission.launch(Manifest.permission.RECORD_AUDIO)
                 },
                 onSessionMic = { callback ->
+                    speechShouldResumeWake = false
                     speechCallback = callback
                     if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-                        pauseWakeListenerForManualSpeech { startSpeechRecognition() }
+                        pauseWakeListenerForManualSpeech { startSpeechRecognition(resumeWakeAfterTurn = false) }
                     } else {
                         microphonePermission.launch(Manifest.permission.RECORD_AUDIO)
                     }
@@ -315,7 +318,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             resumeWakeListenerIfNeeded()
         }
     }
-    private fun startSpeechRecognition() {
+    private fun startSpeechRecognition(resumeWakeAfterTurn: Boolean = true) {
         val callback = speechCallback ?: return
         speechCallback = null
         scope.launch {
@@ -332,7 +335,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 ).show()
             }
             callback(phrase)
-            if (phrase.isBlank()) resumeWakeListenerIfNeeded()
+            if (phrase.isBlank() && resumeWakeAfterTurn) resumeWakeListenerIfNeeded()
         }
     }
 
@@ -1608,10 +1611,12 @@ private fun JarvisScreen(
                         }
                     },
                     actions = {
-                        if (voiceOnlyMode) {
+                        if (!voiceOnlyMode) {
+                            TextButton(onClick = {
+                                if (voiceSessionActive) voiceOnlyMode = true else startVoiceSession()
+                            }) { Text("Voice Chat") }
+                        } else {
                             TextButton(onClick = { voiceOnlyMode = false }) { Text("Chat") }
-                        } else if (!voiceSessionActive) {
-                            TextButton(onClick = { startVoiceSession() }) { Text("Voice Chat") }
                         }
                         if (voiceSessionActive) {
                             TextButton(onClick = { stopVoiceSession() }) { Text("End session") }
