@@ -80,6 +80,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private var ttsReady = false
     private var ttsFailed = false
     private var pendingSpeech: String? = null
+    private var pendingSpeechUtteranceId: String = "jarvis-reply"
+    private var wakeResumePending = false
     private var recognizer: SpeechRecognizer? = null
     private var speechCallback: ((String) -> Unit)? = null
     private var pendingAction by mutableStateOf<JarvisAction?>(null)
@@ -112,6 +114,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         pendingWakeCommand = intent?.getStringExtra(JarvisWakeWordService.EXTRA_WAKE_COMMAND)
+        wakeResumePending = !pendingWakeCommand.isNullOrBlank()
         pendingStartMic = intent?.getBooleanExtra(EXTRA_START_MIC, false) == true
         pendingScreenImageUri = intent?.getStringExtra(JarvisVoiceSession.EXTRA_SCREENSHOT_PATH)?.let { Uri.fromFile(java.io.File(it)) }
         tts = TextToSpeech(this, this)
@@ -162,6 +165,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         super.onNewIntent(intent)
         setIntent(intent)
         pendingWakeCommand = intent.getStringExtra(JarvisWakeWordService.EXTRA_WAKE_COMMAND)
+        wakeResumePending = !pendingWakeCommand.isNullOrBlank()
         pendingStartMic = intent.getBooleanExtra(EXTRA_START_MIC, false)
         pendingScreenImageUri = intent.getStringExtra(JarvisVoiceSession.EXTRA_SCREENSHOT_PATH)?.let { Uri.fromFile(java.io.File(it)) }
     }
@@ -176,12 +180,24 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     }
 
     private fun startWakeListeningService() {
+        getSharedPreferences("jarvis_settings", MODE_PRIVATE).edit().putBoolean("wake_enabled", true).apply()
         val service = Intent(this, JarvisWakeWordService::class.java)
         ContextCompat.startForegroundService(this, service)
     }
 
     private fun stopWakeListening() {
+        getSharedPreferences("jarvis_settings", MODE_PRIVATE).edit().putBoolean("wake_enabled", false).apply()
         startService(Intent(this, JarvisWakeWordService::class.java).setAction(JarvisWakeWordService.ACTION_STOP))
+    }
+
+    private fun resumeWakeListenerIfNeeded() {
+        if (!wakeResumePending) return
+        wakeResumePending = false
+        val enabled = getSharedPreferences("jarvis_settings", MODE_PRIVATE).getBoolean("wake_enabled", false)
+        if (!enabled) return
+        runCatching {
+            startService(Intent(this, JarvisWakeWordService::class.java).setAction(JarvisWakeWordService.ACTION_RESUME))
+        }
     }
 
     override fun onResume() {
@@ -197,12 +213,24 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         ttsReady = status == TextToSpeech.SUCCESS
         ttsFailed = !ttsReady
         if (ttsReady) {
+            tts?.setOnUtteranceProgressListener(object : android.speech.tts.UtteranceProgressListener() {
+                private fun complete(utteranceId: String?) {
+                    if (utteranceId == "jarvis-reply") {
+                        android.os.Handler(android.os.Looper.getMainLooper()).post { resumeWakeListenerIfNeeded() }
+                    }
+                }
+                override fun onStart(utteranceId: String?) {}
+                override fun onDone(utteranceId: String?) = complete(utteranceId)
+                override fun onError(utteranceId: String?) = complete(utteranceId)
+            })
             pendingSpeech?.let { queued ->
+                val queuedId = pendingSpeechUtteranceId
                 pendingSpeech = null
-                speakNow(queued)
+                speakNow(queued, queuedId)
             }
         } else {
             pendingSpeech = null
+            resumeWakeListenerIfNeeded()
         }
     }
     private fun startSpeechRecognition() {
@@ -562,9 +590,25 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private fun conversationSnapshot(): List<Pair<String, String>> =
         synchronized(recentConversation) { recentConversation.toList() }
 
+    private fun extractLatestYouTubeCreator(rawCommand: String): String? {
+        val command = rawCommand.trim()
+        val patterns = listOf(
+            Regex("""^(?:please\\s+)?(?:(?:can|could|would)\\s+you\\s+)?(?:open|play|find|search(?:\\s+for)?|show(?:\\s+me)?|watch)\\s+(?:the\\s+)?(.+?)(?:['’]s)?\\s+(?:most recent|recent|latest|lastest|newest|last)\\s+video(?:\\s+on\\s+youtube)?[?.!]*$""", RegexOption.IGNORE_CASE),
+            Regex("""^(?:please\\s+)?(?:what(?:'s|\\s+is)\\s+)?(?:the\\s+)?(?:most recent|recent|latest|lastest|newest)\\s+video\\s+(?:from|by|of)\\s+(.+?)(?:\\s+on\\s+youtube)?[?.!]*$""", RegexOption.IGNORE_CASE),
+            Regex("""^(?:please\\s+)?(?:what(?:'s|\\s+is)\\s+)?(.+?)(?:['’]s)\\s+(?:most recent|recent|latest|lastest|newest)\\s+video(?:\\s+on\\s+youtube)?[?.!]*$""", RegexOption.IGNORE_CASE)
+        )
+        for (pattern in patterns) {
+            val match = pattern.matchEntire(command) ?: continue
+            val creator = match.groupValues.drop(1).firstOrNull { it.isNotBlank() }
+                ?.trim()?.removePrefix("@")?.trimEnd('.', '?', '!', ',')?.trim()
+            if (!creator.isNullOrBlank() && creator.length <= 100) return creator
+        }
+        return null
+    }
+
     private fun localResponse(text: String, activeScreenContext: String = ""): JarvisResponse {
         val normalized = text.lowercase(Locale.ROOT)
-        val latestVideoMatch = Regex("""^(?:please\s+)?(?:(?:open|play|find|search(?:\s+for)?)\s+(.+?)(?:['’]s)?\s+(?:most\s+recent|recent|latest|lastest|newest)\s+video(?:\s+on\s+youtube)?|(?:open|play|find|search(?:\s+for)?)\s+(?:the\s+)?(?:most\s+recent|recent|latest|lastest|newest)\s+video\s+from\s+(.+?)(?:\s+on\s+youtube)?|(?:(?:search|find)(?:\s+for)?\s+)?(.+?)\s+and\s+(?:open|play)\s+(?:(?:his|her|their|the)\s+)?(?:most\s+recent|latest|lastest|newest|recent)\s+video)[?.!]*$""", RegexOption.IGNORE_CASE).matchEntire(text.trim())
+        val latestVideoCreator = extractLatestYouTubeCreator(text)
         val youtubeContext = activeScreenContext.contains("com.google.android.youtube", ignoreCase = true)
         val googleSearchMatch = Regex(
             """^(?:please\s+)?(?:search(?:\s+google)?|google|look\s+up)(?:\s+for)?\s+(.+?)(?:\s+and\s+(?:tell\s+me|show\s+me|explain|summari[sz]e)\s+(?:what\s+you\s+find|what\s+it\s+says|the\s+results|it))?[?.!]*$""",
@@ -581,9 +625,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 val query = googleSearchMatch.groupValues[1].trim()
                 JarvisResponse("Searching the web for $query and preparing a summary.", JarvisAction("web_ai_search", query, false))
             }
-            latestVideoMatch != null -> {
-                val creator = latestVideoMatch.groupValues.drop(1).firstOrNull { it.isNotBlank() }?.trim().orEmpty()
-                JarvisResponse("Finding the newest public upload from $creator.", JarvisAction("youtube_latest_video", creator, false))
+            latestVideoCreator != null -> {
+                JarvisResponse("Opening YouTube by default and finding the newest public upload from $latestVideoCreator.", JarvisAction("youtube_latest_video", latestVideoCreator, false))
             }
             normalized.startsWith("weather in ") -> JarvisResponse("Checking the weather for ${text.substringAfter("weather in ").trim()}.", JarvisAction("weather", text.substringAfter("weather in ").trim(), false))
             normalized.startsWith("turn on ") || normalized.startsWith("turn off ") -> {
@@ -959,8 +1002,9 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
 
     private suspend fun fetchAndOpenLatestYouTubeVideo(creator: String): String {
         val normalizedCreator = creator.trim().removePrefix("@").lowercase(Locale.ROOT)
-        // Known verified channel IDs avoid fragile HTML search-page scraping for common creators.
-        val knownChannelId = when (normalizedCreator) {
+        if (normalizedCreator.isBlank()) return "Tell me the YouTube creator or channel name."
+        // Known channel IDs avoid fragile search-page scraping for commonly requested creators.
+        val knownChannelId = when (normalizedCreator.replace(Regex("""\\s+"""), "")) {
             "wemmbu", "wemmbumc" -> "UCkzzNLnuM-VsATWC53ehwOQ"
             else -> null
         }
@@ -1051,10 +1095,15 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     }
     private fun speak(text: String) {
         if (!ttsReady) {
-            if (!ttsFailed) pendingSpeech = text
+            if (!ttsFailed) {
+                pendingSpeech = text
+                pendingSpeechUtteranceId = "jarvis-reply"
+            } else {
+                resumeWakeListenerIfNeeded()
+            }
             return
         }
-        speakNow(text)
+        if (speakNow(text, "jarvis-reply") != TextToSpeech.SUCCESS) resumeWakeListenerIfNeeded()
     }
 
     private fun speakRequestedPhrase(text: String): String {
@@ -1063,16 +1112,17 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         }
         if (!ttsReady) {
             pendingSpeech = text
+            pendingSpeechUtteranceId = "jarvis-internal"
             return "Speech queued. Android voice is still starting."
         }
-        return if (speakNow(text) == TextToSpeech.SUCCESS) {
+        return if (speakNow(text, "jarvis-internal") == TextToSpeech.SUCCESS) {
             "Speaking: $text"
         } else {
             "Android text-to-speech could not start speaking. Check Settings > Text-to-speech output."
         }
     }
 
-    private fun speakNow(text: String): Int {
+    private fun speakNow(text: String, utteranceId: String = "jarvis-reply"): Int {
         val engine = tts ?: return TextToSpeech.ERROR
         val voicePrefs = getSharedPreferences("jarvis_settings", MODE_PRIVATE)
         engine.setSpeechRate(voicePrefs.getFloat("speech_rate", 1.0f))
@@ -1080,7 +1130,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         val tag = voicePrefs.getString("speech_language", Locale.getDefault().toLanguageTag()) ?: Locale.getDefault().toLanguageTag()
         val locale = Locale.forLanguageTag(tag)
         if (engine.isLanguageAvailable(locale) >= TextToSpeech.LANG_AVAILABLE) engine.language = locale
-        return engine.speak(text.take(3000), TextToSpeech.QUEUE_FLUSH, null, "jarvis-reply")
+        return engine.speak(text.take(3000), TextToSpeech.QUEUE_FLUSH, null, utteranceId)
     }
     override fun onDestroy() {
         scope.cancel()
