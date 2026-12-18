@@ -166,6 +166,14 @@ class JarvisWakeWordService : Service() {
                 stopSelf()
                 return START_NOT_STICKY
             }
+            ACTION_PAUSE -> {
+                // Manual voice input uses MainActivity's recognizer. Pause the
+                // wake listener until that interaction's spoken reply completes.
+                commandInProgress = true
+                awaitingCommand = false
+                listening = false
+                runCatching { recognizer?.cancel() }
+            }
             ACTION_RESUME -> {
                 commandInProgress = false
                 pausedForMedia = isMediaPlaying()
@@ -324,6 +332,7 @@ class JarvisWakeWordService : Service() {
 
     companion object {
         const val ACTION_STOP = "com.jarvis.assistant.STOP_WAKE_LISTENING"
+        const val ACTION_PAUSE = "com.jarvis.assistant.PAUSE_WAKE_LISTENING"
         const val ACTION_RESUME = "com.jarvis.assistant.RESUME_WAKE_LISTENING"
         const val EXTRA_WAKE_COMMAND = "jarvis_wake_command"
         private const val CHANNEL_ID = "jarvis_wake_listener"
