@@ -55,7 +55,7 @@ internal object JarvisAudioCapture {
             while (totalMs < MAX_TURN_MS && (if (started) quietMs < END_SILENCE_MS else noSpeechMs < NO_SPEECH_TIMEOUT_MS)) {
                 val count = recorder.read(samples, 0, samples.size, AudioRecord.READ_BLOCKING)
                 if (count <= 0) continue
-                totalMs += FRAME_SAMPLES * 100 / FRAME_SAMPLES
+                totalMs += count * 1000 / SAMPLE_RATE
 
                 var sumSquares = 0.0
                 for (i in 0 until count) {
@@ -63,10 +63,6 @@ internal object JarvisAudioCapture {
                     sumSquares += value * value
                 }
                 val rms = sqrt(sumSquares / count)
-                val frameBytes = ByteBuffer.allocate(count * 2)
-                    .order(ByteOrder.LITTLE_ENDIAN)
-                    .asShortBuffer()
-                    .put(samples, 0, count)
                 val raw = ByteBuffer.allocate(count * 2).order(ByteOrder.LITTLE_ENDIAN).apply {
                     for (i in 0 until count) putShort(samples[i])
                 }.array()
