@@ -16,21 +16,28 @@ import android.view.accessibility.AccessibilityNodeInfo
 /** Optional bridge for user-requested actions and temporary screen context. */
 class JarvisAccessibilityService : AccessibilityService() {
     private var lastScreenshotAt = 0L
+    private var lastTextContextAt = 0L
     override fun onServiceConnected() { super.onServiceConnected(); instance = this }
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         val root = rootInActiveWindow ?: return
         val packageName = event?.packageName?.toString() ?: root.packageName?.toString().orEmpty()
         if (packageName == "com.jarvis.assistant") return
-        val parts = mutableListOf<String>()
-        collectVisibleText(root, parts, 0)
-        val appLabel = runCatching {
-            val info = packageManager.getApplicationInfo(packageName, 0)
-            packageManager.getApplicationLabel(info).toString()
-        }.getOrDefault(packageName)
-        JarvisScreenContext.update("$appLabel ($packageName)", parts.distinct().joinToString(" | ").take(5000))
-        // Keep the most recent non-JARVIS app screenshot so opening JARVIS does not replace it.
         val now = System.currentTimeMillis()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && now - lastScreenshotAt >= 1400L) {
+        // Accessibility can fire dozens of events per second. Refresh text less
+        // often and screenshots even less often to avoid wasting CPU and battery.
+        if (now - lastTextContextAt >= 350L) {
+            lastTextContextAt = now
+            val parts = mutableListOf<String>()
+            collectVisibleText(root, parts, 0)
+            val appLabel = runCatching {
+                val info = packageManager.getApplicationInfo(packageName, 0)
+                packageManager.getApplicationLabel(info).toString()
+            }.getOrDefault(packageName)
+            JarvisScreenContext.update("$appLabel ($packageName)", parts.distinct().joinToString(" | ").take(3500))
+        }
+        // Keep the most recent non-JARVIS app screenshot so opening JARVIS does not replace it.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && now - lastScreenshotAt >= 3000L &&
+            event?.eventType in setOf(AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED, AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)) {
             lastScreenshotAt = now
             captureExternalAppScreenshot()
         }
