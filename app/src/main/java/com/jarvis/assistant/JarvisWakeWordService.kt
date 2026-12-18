@@ -71,12 +71,11 @@ class JarvisWakeWordService : Service() {
     private fun wakeCommandFrom(transcript: String): String? {
         val words = normalizedWords(transcript)
         if (words.isEmpty()) return null
-        val wakeLength = when {
-            words.size >= 2 && words[0] == "hey" && isJarvisWord(words[1]) -> 2
-            isJarvisWord(words[0]) -> 1
-            else -> return null
-        }
-        return words.drop(wakeLength).joinToString(" ").trim()
+        // Accept "Jarvis" by itself, "Hey Jarvis", and phrases where
+        // the user says the wake name after a few introductory words.
+        val wakeIndex = words.indexOfFirst { isJarvisWord(it) }
+        if (wakeIndex < 0) return null
+        return words.drop(wakeIndex + 1).joinToString(" ").trim()
     }
 
     private fun handleWakeTranscript(transcript: String) {
@@ -118,7 +117,7 @@ class JarvisWakeWordService : Service() {
         val notification = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_jarvis)
             .setContentTitle("JARVIS is listening")
-            .setContentText("Say “Hey JARVIS” while media is paused. Listening pauses during playback.")
+            .setContentText("Say “JARVIS” while media is paused. Listening pauses during playback.")
             .addAction(R.drawable.ic_jarvis, "Stop", stopIntent)
             .setOngoing(true)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
@@ -127,7 +126,12 @@ class JarvisWakeWordService : Service() {
         promptTts = TextToSpeech(applicationContext) { status ->
             promptTtsReady = status == TextToSpeech.SUCCESS
             if (promptTtsReady) {
-                promptTts?.language = Locale.getDefault()
+                val britishVoice = promptTts?.voices
+                    ?.filter { it.locale.language == "en" && it.locale.country == "GB" }
+                    ?.maxByOrNull { it.quality }
+                if (britishVoice != null) promptTts?.voice = britishVoice
+                promptTts?.setSpeechRate(0.92f)
+                promptTts?.setPitch(0.95f)
                 promptTts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                     override fun onStart(utteranceId: String?) {}
                     override fun onDone(utteranceId: String?) {
@@ -193,9 +197,10 @@ class JarvisWakeWordService : Service() {
         wakeTriggeredForUtterance = false
         val speechIntent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            val speechTag = getSharedPreferences("jarvis_settings", MODE_PRIVATE)
-                .getString("speech_language", Locale.getDefault().toLanguageTag()) ?: Locale.getDefault().toLanguageTag()
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, speechTag)
+            // Prefer British English for the wake-name recognizer. Android may
+            // fall back to the installed provider's supported locale/accent model.
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-GB")
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "en-GB")
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
             putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, false)
@@ -257,11 +262,10 @@ class JarvisWakeWordService : Service() {
             override fun onPartialResults(partialResults: android.os.Bundle?) {
                 if (commandInProgress || awaitingCommand || wakeTriggeredForUtterance || pausedForMedia || isMediaPlaying()) return
                 val candidates = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
-                // Trigger early only when the partial transcript already contains
-                // both the wake phrase and a command. A bare "Hey JARVIS" waits
-                // for final results so the user can finish the same utterance.
-                candidates.firstNotNullOfOrNull { wakeCommandFrom(it)?.takeIf(String::isNotBlank) }?.let { command ->
-                    handleWakeTranscript("jarvis $command")
+                // Trigger as soon as the recognizer partially hears the wake
+                // name, even when the user has not spoken the command yet.
+                candidates.firstNotNullOfOrNull { wakeCommandFrom(it) }?.let { command ->
+                    handleWakeTranscript(if (command.isBlank()) "jarvis" else "jarvis $command")
                 }
             }
             override fun onEvent(eventType: Int, params: android.os.Bundle?) {}
