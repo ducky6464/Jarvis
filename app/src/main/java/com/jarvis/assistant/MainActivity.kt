@@ -1604,7 +1604,7 @@ private fun JarvisScreen(
                         OutlinedButton(onClick = onAssistantRole, modifier = Modifier.fillMaxWidth()) { Text("Set as default assistant") }
                         OutlinedButton(onClick = onWakeStart, modifier = Modifier.fillMaxWidth()) { Text("Start Hey JARVIS listening") }
                         OutlinedButton(onClick = onWakeStop, modifier = Modifier.fillMaxWidth()) { Text("Stop Hey JARVIS listening") }
-                        Text("Hey JARVIS uses Android speech recognition, not a dedicated low-power wake-word chip. It listens until it receives one command, then stops. Android shows its microphone privacy indicator while listening; this cannot be hidden. For repeated commands without leaving the mic active, tap the JARVIS core or microphone button.", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
+                        Text("Hey JARVIS uses Android speech recognition, not a dedicated low-power wake-word chip. When enabled, it resumes listening after JARVIS finishes each reply. It pauses while JARVIS is processing or speaking and while media is playing, then resumes when those tasks finish. Android shows its microphone privacy indicator while listening; this cannot be hidden. Continuous listening can use battery and depends on the speech recognition service installed on your phone.", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
                         OutlinedButton(onClick = { showWakeInfo = true; showSettings = false }, modifier = Modifier.fillMaxWidth()) { Text("Hey JARVIS information") }
 
                         Text("PRIVACY", color = Color(0xFF54D6FF), style = MaterialTheme.typography.labelLarge)
