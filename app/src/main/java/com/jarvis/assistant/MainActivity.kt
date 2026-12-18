@@ -2739,7 +2739,13 @@ private fun JarvisVisualModePanel(
                     onClick = {
                         val phrase = input.trim().ifBlank { if (selectedImage != null) "What is in this picture?" else "" }
                         if (phrase.isNotEmpty()) {
-                            onSend(phrase, selectedImage)
+                            val responseIndex = messages.size
+                            messages.add(ChatMessage("Thinking…", false))
+                            val image = selectedImage
+                            selectedImage = null
+                            onSend(phrase, image, false) { reply ->
+                                messages[responseIndex] = assistantMessage(reply)
+                            }
                             onInputChange("")
                         }
                     },
