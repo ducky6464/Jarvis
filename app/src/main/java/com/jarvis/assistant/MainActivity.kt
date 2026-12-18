@@ -105,6 +105,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private val speechEngineReady = CompletableDeferred<JarvisSpeechEngine?>()
     private val pendingSpeechCallbacks = mutableMapOf<String, () -> Unit>()
     private var speechUtteranceSequence = 0
+    private var speechGeneration = 0
+    private var activeSpeechJob: Job? = null
     private var pendingAction by mutableStateOf<JarvisAction?>(null)
     private var pendingReply: ((String) -> Unit)? = null
     private var notificationLines by mutableStateOf(emptyList<String>())
@@ -167,6 +169,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 onFileSelected = { uri, callback -> summarizeDocument(uri, callback) },
                 onSpeak = { text -> speak(text) },
                 onSpeakAndThen = { text, after -> speak(text, after) },
+                onStopSpeaking = { stopCurrentSpeech() },
                 onMic = { callback ->
                     speechCallback = callback
                     if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
@@ -175,7 +178,11 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 },
                 onSessionMic = { callback ->
                     speechCallback = callback
-                    startSpeechRecognition()
+                    if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                        pauseWakeListenerForManualSpeech { startSpeechRecognition() }
+                    } else {
+                        microphonePermission.launch(Manifest.permission.RECORD_AUDIO)
+                    }
                 },
                 onConfirm = { runPendingAction() },
                 onCancel = { pendingAction = null; pendingReply = null },
@@ -1223,32 +1230,48 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     }
 
     private fun speakWithCallback(text: String, onComplete: () -> Unit) {
-        scope.launch {
+        val generation = ++speechGeneration
+        activeSpeechJob?.cancel()
+        activeSpeechJob = scope.launch {
             val engine = withTimeoutOrNull(30_000L) { speechEngineReady.await() }
+            if (generation != speechGeneration) return@launch
             if (engine != null) {
                 val spoken = runCatching { engine.speak(text) }
                     .onFailure { android.util.Log.e("JARVIS", "Bundled voice playback failed", it) }
                     .isSuccess
+                if (generation != speechGeneration) return@launch
                 if (spoken) {
                     onComplete()
                     return@launch
                 }
             }
+            if (generation != speechGeneration) return@launch
+            val guardedCompletion = { if (generation == speechGeneration) onComplete() }
             val utteranceId = "jarvis-voice-fallback-${++speechUtteranceSequence}"
             if (!ttsReady && !ttsFailed) {
                 pendingSpeech = text
                 pendingSpeechUtteranceId = utteranceId
-                pendingSpeechCallbacks[utteranceId] = onComplete
+                pendingSpeechCallbacks[utteranceId] = guardedCompletion
             } else if (ttsReady) {
-                pendingSpeechCallbacks[utteranceId] = onComplete
+                pendingSpeechCallbacks[utteranceId] = guardedCompletion
                 if (speakNow(text, utteranceId) != TextToSpeech.SUCCESS) {
                     pendingSpeechCallbacks.remove(utteranceId)
-                    onComplete()
+                    guardedCompletion()
                 }
             } else {
-                onComplete()
+                guardedCompletion()
             }
         }
+    }
+
+    private fun stopCurrentSpeech() {
+        speechGeneration++
+        activeSpeechJob?.cancel()
+        activeSpeechJob = null
+        pendingSpeech = null
+        pendingSpeechCallbacks.clear()
+        speechEngine?.stop()
+        runCatching { tts?.stop() }
     }
 
     private fun speakRequestedPhrase(text: String): String {
