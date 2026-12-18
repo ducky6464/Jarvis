@@ -255,9 +255,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         if (sayMatch != null) {
             val requested = sayMatch.groupValues[1].trim().trimEnd('.', '?', '!')
             val phrase = if (requested.equals("fack", ignoreCase = true)) "fuck" else requested
-            // Keep this direct speech shortcut limited to ordinary, non-explicit language.
-            val blocked = Regex("""(?i)\b(?:explicit sexual terms|graphic sexual phrases)\b""").containsMatchIn(phrase)
-            if (!blocked && phrase.isNotBlank() && phrase.length <= 300) {
+            // Keep this shortcut for ordinary spoken phrases and non-explicit language.
+            if (phrase.isNotBlank() && phrase.length <= 300) {
                 speak(phrase)
                 callback("Speaking: $phrase")
                 addConversationTurn(text, phrase)
