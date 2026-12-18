@@ -263,10 +263,6 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 addConversationTurn(text, phrase)
                 return
             }
-                callback(phrase)
-                addConversationTurn(text, phrase)
-                return
-            }
         }
         val languageMatch = Regex("(?i)^set (?:my )?(?:speech )?language to (.+)$").matchEntire(text.trim())
         if (languageMatch != null) {
