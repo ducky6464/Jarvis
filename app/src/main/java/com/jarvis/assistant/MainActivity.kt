@@ -460,11 +460,13 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         emptyList()
                     )
                 }
-                val resultNames = (visual.images + visual.articles).take(12)
-                    .joinToString("; ") { it.title }
+                val resultContext = (visual.images + visual.articles).take(10)
+                    .mapIndexed { index, item ->
+                        "${index + 1}. ${item.title}: ${item.description.take(130)}"
+                    }.joinToString("\n")
                 addConversationTurn(
                     text,
-                    visual.summary + if (resultNames.isBlank()) "" else "\nSearch results: $resultNames"
+                    visual.summary + if (resultContext.isBlank()) "" else "\nSearch results for follow-up questions:\n$resultContext"
                 )
                 callback(JarvisVisualSearch.encode(visual))
                 return@launch
