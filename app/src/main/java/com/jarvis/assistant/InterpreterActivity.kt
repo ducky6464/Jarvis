@@ -29,9 +29,9 @@ import org.json.JSONObject
 import java.io.File
 import java.util.Locale
 
-private val InterpreterCyan = Color(0xFF58DFFF)
-private val InterpreterDark = Color(0xFF07111B)
-private val InterpreterPanel = Color(0xFF132331)
+private val InterpreterCyan = Color(0xFF75E8B2)
+private val InterpreterDark = Color(0xFF071512)
+private val InterpreterPanel = Color(0xFF0D211B)
 
 private data class InterpreterLanguage(
     val name: String,
@@ -64,8 +64,8 @@ private fun resolveInterpreterLanguage(value: String): InterpreterLanguage? {
         .replace(Regex("[^a-z]"), "")
     val alias = when (normalized) {
         "persian", "farsi", "فارسی" -> "iranian farsi"
-        "dari", "afghanfarsi", "afghanpersian", "دری" -> "afghan dari"
-        "iranianpersian" -> "iranian farsi"
+        "dari", "afghandari", "afghanfarsi", "afghanpersian", "دری" -> "afghan dari"
+        "iranianfarsi", "iranianpersian" -> "iranian farsi"
         "mandarin" -> "chinese"
         else -> normalized
     }
@@ -388,7 +388,7 @@ private fun InterpreterScreen(
                 Text(translated.ifBlank { "Your translated text will appear here." }, color = Color.White, fontSize = 17.sp)
                 if (translated.isNotBlank()) {
                     OutlinedButton(onClick = { onSpeak(translated, translatedLanguage) }, modifier = Modifier.fillMaxWidth()) {
-                        Text("▶  Play translation")
+                        Text("▶  PLAY TRANSLATION", fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp)
                     }
                 }
             }
