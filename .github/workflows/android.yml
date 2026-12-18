@@ -96,7 +96,7 @@ jobs:
       - name: Upload APK build artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Jarvis-v${{ env.VERSION_NAME }}-build-${{ github.run_number }}
+          name: Jarvis-v0.17.1-build-${{ github.run_number }}
           path: app/build/outputs/apk/debug/Jarvis.apk
           if-no-files-found: error
           retention-days: 30
