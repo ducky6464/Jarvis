@@ -47,7 +47,7 @@ jobs:
             if (typeof data.reply !== "string" || !data.reply.trim()) {
               throw new Error(`Live vision returned no answer: ${JSON.stringify(data)}`);
             }
-            if (data.model !== "@cf/qwen/qwen3.8-27b") {
+            if (!["@cf/moondream/moondream3.1-9B-A2B", "@cf/qwen/qwen3.8-27b"].includes(data.model)) {
               throw new Error(`Unexpected vision model: ${data.model || "missing"}`);
             }
             console.log("Live vision smoke test passed:", data.model);
