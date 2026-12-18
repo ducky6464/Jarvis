@@ -69,9 +69,12 @@ class JarvisAutomation(context: Context) {
             val commands = (0 until steps.length()).map { steps.optString(it) }
             return Result(true, "Running routine '$name'.", commands)
         }
-        val chain = text.split(Regex("""\s+then\s+""", RegexOption.IGNORE_CASE)).map { it.trim() }
+        val stepBody = text.removePrefix("do this:").removePrefix("run these steps:").trim()
+        val chain = stepBody.split(
+            Regex("""\s*(?:;|\band then\b|\bafter that\b|\bthen\b|\bnext\b)\s*""", RegexOption.IGNORE_CASE)
+        ).map { it.trim() }.filter { it.isNotBlank() }
         if (chain.size in 2..5 && chain.all(::isAllowedStep)) {
-            return Result(true, "Running ${chain.size} safe steps.", chain)
+            return Result(true, "Command Orchestrator: running ${chain.size} approved steps in order.", chain)
         }
         return Result(false, "")
     }
@@ -88,7 +91,7 @@ class JarvisAutomation(context: Context) {
     private fun isAllowedStep(command: String): Boolean {
         val value = command.trim()
         val lower = value.lowercase(Locale.ROOT)
-        return lower in setOf("open settings", "open youtube", "what time is it", "what is the date", "what's the date", "check the time", "check the date") ||
+        return lower in setOf("open settings", "open youtube", "open a random app", "what time is it", "what is the date", "what's the date", "check the time", "check the date") ||
             lower.matches(Regex("""(?:open|launch|start) [a-z0-9][a-z0-9 ._-]{0,45}""")) ||
             lower.startsWith("search for ") && value.length <= 150 ||
             lower.startsWith("search youtube for ") && value.length <= 150 ||
