@@ -408,7 +408,17 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         val normalized = text.lowercase(Locale.ROOT)
         val latestVideoMatch = Regex("""^(?:please\s+)?(?:(?:(?:search|find)(?:\s+for)?\s+)?(.+?)\s+and\s+(?:open|play)\s+(?:(?:his|her|their|the)\s+)?(?:most\s+recent|latest|newest|recent)\s+video|(?:open|play|find|search(?:\s+for)?)\s+(.+?)(?:'s)?\s+(?:most\s+recent|recent|latest|newest)\s+video|(?:open|play)\s+(?:the\s+)?(?:most\s+recent|recent|latest|newest)\s+video\s+from\s+(.+?))[?.!]*$""", RegexOption.IGNORE_CASE).matchEntire(text.trim())
         val youtubeContext = activeScreenContext.contains("com.google.android.youtube", ignoreCase = true)
+        val googleSearchMatch = Regex(
+            """^(?:please\s+)?(?:search(?:\s+google)?|google|look\s+up)(?:\s+for)?\s+(.+?)(?:\s+and\s+(?:tell\s+me|show\s+me|explain|summari[sz]e)\s+(?:what\s+you\s+find|what\s+it\s+says|the\s+results|it))?[?.!]*$""",
+            RegexOption.IGNORE_CASE
+        ).matchEntire(text.trim())
+        val randomAppRequest = normalized.matches(Regex("""(?:please\s+)?(?:open|launch|start)\s+(?:a\s+)?random\s+app[?.!]*"""))
         return when {
+            randomAppRequest -> JarvisResponse("Opening a randomly selected installed app.", JarvisAction("open_random_app", "", false))
+            googleSearchMatch != null -> {
+                val query = googleSearchMatch.groupValues[1].trim()
+                JarvisResponse("Searching the web for $query and preparing a summary.", JarvisAction("web_ai_search", query, false))
+            }
             latestVideoMatch != null -> {
                 val creator = latestVideoMatch.groupValues.drop(1).firstOrNull { it.isNotBlank() }?.trim().orEmpty()
                 JarvisResponse("Finding the newest public upload from $creator.", JarvisAction("youtube_latest_video", creator, false))
@@ -668,6 +678,14 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     if (appIntent.resolveActivity(packageManager) != null) startActivity(appIntent)
                     else startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
                 }
+                "open_random_app" -> {
+                    val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+                    val candidates = packageManager.queryIntentActivities(launcherIntent, 0)
+                        .filter { it.activityInfo.packageName != "com.jarvis.assistant" }
+                    val chosen = candidates.randomOrNull() ?: return "No other launchable app was found."
+                    startActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+                        .setClassName(chosen.activityInfo.packageName, chosen.activityInfo.name))
+                }
                 "open_app" -> {
                     if (action.value.isBlank()) return "Tell me which app to open."
                     val requested = action.value.trim().lowercase(Locale.ROOT).replace(Regex("""[^a-z0-9]+"""), "")
@@ -676,6 +694,9 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     val candidates = packageManager.queryIntentActivities(launcherIntent, 0)
                     val match = candidates.firstOrNull {
                         it.loadLabel(packageManager).toString().lowercase(Locale.ROOT).replace(Regex("""[^a-z0-9]+"""), "") == requested
+                    } ?: candidates.firstOrNull {
+                        val label = it.loadLabel(packageManager).toString().lowercase(Locale.ROOT).replace(Regex("""[^a-z0-9]+"""), "")
+                        label.startsWith(requested) || requested.startsWith(label)
                     } ?: candidates.firstOrNull {
                         val label = it.loadLabel(packageManager).toString().lowercase(Locale.ROOT).replace(Regex("""[^a-z0-9]+"""), "")
                         label.contains(requested) || requested.contains(label)
