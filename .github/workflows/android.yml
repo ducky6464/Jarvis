@@ -104,7 +104,14 @@ jobs:
             --output /tmp/jarvis-british-voice.tar.bz2
           tar -xjf /tmp/jarvis-british-voice.tar.bz2 -C app/src/main/assets
           test -s app/src/main/assets/vits-piper-en_GB-southern_english_male-medium-int8/en_GB-southern_english_male-medium.onnx
-          echo "Bundled KWS and British TTS models:"
+          curl --fail --location --retry 3 \
+            https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-fa_IR-amir-medium.tar.bz2 \
+            --output /tmp/jarvis-persian-voice.tar.bz2
+          tar -xjf /tmp/jarvis-persian-voice.tar.bz2 -C app/src/main/assets
+          test -s app/src/main/assets/vits-piper-fa_IR-amir-medium/fa_IR-amir-medium.onnx
+          test -s app/src/main/assets/vits-piper-fa_IR-amir-medium/tokens.txt
+          test -d app/src/main/assets/vits-piper-fa_IR-amir-medium/espeak-ng-data
+          echo "Bundled KWS, English and Farsi TTS models:"
           du -sh app/src/main/assets/*
       - name: Build debug APK
         run: gradle --no-daemon :app:assembleDebug
