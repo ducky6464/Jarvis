@@ -31,16 +31,16 @@ internal object JarvisVisualSearch {
     fun queryFromRequest(request: String): String? {
         val clean = request.trim().trimEnd('.', '?', '!')
         val match = Regex(
-            """^(?:please\\s+)?(?:(?:jarvis)[, ]+)?(?:show(?:\\s+me)?|display|find(?:\\s+me)?|search(?:\\s+google)?(?:\\s+images)?(?:\\s+for)?|google(?:\\s+images)?(?:\\s+for)?|look\\s+up)\\s+(.+)$""",
+            """^(?:please\s+)?(?:(?:jarvis)[, ]+)?(?:show(?:\s+me)?|display|find(?:\s+me)?|search(?:\s+google)?(?:\s+images)?(?:\s+for)?|google(?:\s+images)?(?:\s+for)?|look\s+up)\s+(.+)$""",
             RegexOption.IGNORE_CASE
         ).matchEntire(clean) ?: return null
         var query = match.groupValues[1].trim()
         query = query.replace(
-            Regex("""^(?:me\\s+)?(?:pictures?|images?|photos?)\\s+of\\s+""", RegexOption.IGNORE_CASE),
+            Regex("""^(?:me\s+)?(?:pictures?|images?|photos?)\s+of\s+""", RegexOption.IGNORE_CASE),
             ""
         ).trim()
         query = query.replace(
-            Regex("""\\s+(?:and\\s+(?:tell\\s+me|explain)\\s+(?:about\\s+)?(?:them|it|the\\s+results))$""", RegexOption.IGNORE_CASE),
+            Regex("""\s+(?:and\s+(?:tell\s+me|explain)\s+(?:about\s+)?(?:them|it|the\s+results))$""", RegexOption.IGNORE_CASE),
             ""
         ).trim()
         if (query.length !in 2..140) return null
@@ -184,7 +184,7 @@ internal object JarvisVisualSearch {
     }
 
     private fun plainText(value: String): String =
-        Html.fromHtml(value, Html.FROM_HTML_MODE_LEGACY).toString().replace(Regex("""\\s+"""), " ").trim()
+        Html.fromHtml(value, Html.FROM_HTML_MODE_LEGACY).toString().replace(Regex("""\s+"""), " ").trim()
 
     private fun enc(value: String): String = URLEncoder.encode(value, "UTF-8")
 }
