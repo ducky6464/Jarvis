@@ -12,6 +12,34 @@ import java.net.URL
 
 internal object CloudAiClient {
     private const val ENDPOINT = "https://jarvis-assistant-api.duckbahaduri.workers.dev/command"
+    private const val VOICE_ENDPOINT = "https://jarvis-assistant-api.duckbahaduri.workers.dev/voice/transcribe"
+
+    suspend fun transcribeWav(audioWav: ByteArray): String = withContext(Dispatchers.IO) {
+        require(audioWav.size in 48..1_500_000) { "The voice recording is empty or too large." }
+        val connection = (URL(VOICE_ENDPOINT).openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = 12_000
+            readTimeout = 45_000
+            doOutput = true
+            setRequestProperty("Content-Type", "audio/wav")
+            setRequestProperty("Accept", "application/json")
+            setRequestProperty("User-Agent", "JARVIS-Android/0.18.0")
+        }
+        try {
+            connection.outputStream.use { it.write(audioWav) }
+            val status = connection.responseCode
+            val stream = if (status in 200..299) connection.inputStream else connection.errorStream
+            val raw = BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).use { it.readText() }
+            val result = JSONObject(raw)
+            if (status !in 200..299) {
+                throw IllegalStateException(result.optString("error").ifBlank { "Voice transcription failed (HTTP $status)." })
+            }
+            result.optString("text").trim().takeIf { it.isNotBlank() }
+                ?: throw IllegalStateException("No speech was recognized. Please try again.")
+        } finally {
+            connection.disconnect()
+        }
+    }
 
     suspend fun reply(message: String, history: List<Pair<String, String>>, ageGroup: String, imageData: String? = null, documentMode: Boolean = false): String =
         withContext(Dispatchers.IO) {
