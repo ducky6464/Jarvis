@@ -24,6 +24,11 @@ import com.k2fsa.sherpa.onnx.OnlineStream
 import com.k2fsa.sherpa.onnx.getFeatureConfig
 import com.k2fsa.sherpa.onnx.getKeywordsFile
 import com.k2fsa.sherpa.onnx.getKwsModelConfig
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import kotlin.math.sqrt
 import kotlin.concurrent.thread
 
 /**
@@ -179,17 +184,26 @@ class JarvisWakeWordService : Service() {
         listening = true
         recordingThread = thread(name = "jarvis-keyword-listener") {
             val buffer = ShortArray(FRAME_SAMPLES)
+            val recentFrames = ArrayDeque<ShortArray>()
             try {
                 while (listening && !commandInProgress && !pausedForMedia) {
                     val count = audio.read(buffer, 0, buffer.size, AudioRecord.READ_BLOCKING)
                     if (count <= 0) continue
+                    val frame = buffer.copyOf(count)
+                    recentFrames.addLast(frame)
+                    while (recentFrames.size > 18) recentFrames.removeFirst()
                     val samples = FloatArray(count) { index -> buffer[index] / 32768.0f }
                     keywordStream.acceptWaveform(samples, sampleRate = SAMPLE_RATE)
                     while (model.isReady(keywordStream)) {
                         model.decode(keywordStream)
                         val result = model.getResult(keywordStream).keyword
                         if (result.isNotBlank()) {
-                            handler.post { onWakeWordDetected() }
+                            commandInProgress = true
+                            // Keep the audio immediately surrounding the wake phrase. The
+                            // command is then captured from this same recorder, so words
+                            // spoken right after "Hey JARVIS" are not thrown away.
+                            val commandFile = captureWakeCommandAudio(audio, recentFrames.toList())
+                            handler.post { onWakeWordDetected(commandFile?.absolutePath) }
                             return@thread
                         }
                     }
@@ -200,13 +214,74 @@ class JarvisWakeWordService : Service() {
         }
     }
 
-    private fun onWakeWordDetected() {
-        if (!listening || commandInProgress || pausedForMedia) return
-        commandInProgress = true
+    private fun captureWakeCommandAudio(audio: AudioRecord, preWakeFrames: List<ShortArray>): File? {
+        val pcm = ByteArrayOutputStream()
+        fun writeFrame(frame: ShortArray, count: Int = frame.size) {
+            val bytes = ByteBuffer.allocate(count * 2).order(ByteOrder.LITTLE_ENDIAN)
+            for (index in 0 until count) bytes.putShort(frame[index])
+            pcm.write(bytes.array())
+        }
+        preWakeFrames.forEach { writeFrame(it) }
+        val frame = ShortArray(FRAME_SAMPLES)
+        var speechSeen = false
+        var quietMs = 0
+        var noSpeechMs = 0
+        var totalMs = 0
+        var noiseFloor = 24.0
+        while (totalMs < 7_000 && (if (speechSeen) quietMs < 1_300 else noSpeechMs < 2_000)) {
+            val count = audio.read(frame, 0, frame.size, AudioRecord.READ_BLOCKING)
+            if (count <= 0) continue
+            totalMs += count * 1000 / SAMPLE_RATE
+            var sumSquares = 0.0
+            for (index in 0 until count) {
+                val sample = frame[index].toDouble()
+                sumSquares += sample * sample
+            }
+            val rms = sqrt(sumSquares / count)
+            if (!speechSeen && rms < 85.0) noiseFloor = (noiseFloor * .9 + rms * .1).coerceIn(8.0, 300.0)
+            val threshold = maxOf(85.0, noiseFloor * 1.8)
+            if (rms >= threshold) {
+                speechSeen = true
+                quietMs = 0
+            } else if (speechSeen) {
+                quietMs += 100
+            } else {
+                noSpeechMs += 100
+            }
+            writeFrame(frame, count)
+        }
+        if (!speechSeen || pcm.size() < 3_200) return null
+        val raw = pcm.toByteArray()
+        val header = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN).apply {
+            put("RIFF".toByteArray(Charsets.US_ASCII))
+            putInt(raw.size + 36)
+            put("WAVE".toByteArray(Charsets.US_ASCII))
+            put("fmt ".toByteArray(Charsets.US_ASCII))
+            putInt(16)
+            putShort(1)
+            putShort(1)
+            putInt(SAMPLE_RATE)
+            putInt(SAMPLE_RATE * 2)
+            putShort(2)
+            putShort(16)
+            put("data".toByteArray(Charsets.US_ASCII))
+            putInt(raw.size)
+        }.array()
+        return runCatching {
+            File(cacheDir, "jarvis-wake-command.wav").apply { writeBytes(header + raw) }
+        }.getOrNull()
+    }
+
+    private fun onWakeWordDetected(commandAudioPath: String?) {
+        if (!commandInProgress || pausedForMedia) return
         stopCapture()
         val launch = Intent(this, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-            .putExtra(EXTRA_START_VOICE_SESSION, true)
+        if (commandAudioPath.isNullOrBlank()) {
+            launch.putExtra(EXTRA_START_VOICE_SESSION, true)
+        } else {
+            launch.putExtra(EXTRA_WAKE_AUDIO_PATH, commandAudioPath)
+        }
         val opened = runCatching { startActivity(launch); true }.getOrDefault(false)
         if (!opened) {
             commandInProgress = false
@@ -256,6 +331,7 @@ class JarvisWakeWordService : Service() {
         const val ACTION_RESUME = "com.jarvis.assistant.RESUME_WAKE_LISTENING"
         const val EXTRA_START_VOICE_SESSION = "jarvis_start_voice_session"
         const val EXTRA_WAKE_COMMAND = "jarvis_wake_command"
+        const val EXTRA_WAKE_AUDIO_PATH = "jarvis_wake_audio_path"
         private const val CHANNEL_ID = "jarvis_wake_listener"
         private const val NOTIFICATION_ID = 7401
         private const val SAMPLE_RATE = 16_000
