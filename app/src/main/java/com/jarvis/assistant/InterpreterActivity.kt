@@ -250,8 +250,24 @@ class InterpreterActivity : ComponentActivity() {
                 ${sessionHistory.takeLast(6).joinToString("\n") { (a, b) -> "Earlier: $a\nTranslation: $b" }}
                 Spoken message: $phrase
             """.trimIndent()
-            val result = CloudAiClient.reply(instruction, emptyList(), "under18")
-            sessionHistory.add("[${source.name}] $phrase" to "[${target.name}] $result")
+            var result = CloudAiClient.reply(
+                instruction,
+                emptyList(),
+                "under18",
+                responseMode = "translation"
+            )
+            if (target.whisperCode == "fa" && !Regex("[\\\\u0600-\\\\u06FF]").containsMatchIn(result)) {
+                result = CloudAiClient.reply(
+                    instruction + "\\n\\nIMPORTANT: Your previous output was not written in Persian script. Return the actual translation in Persian/Arabic script only.",
+                    emptyList(),
+                    "under18",
+                    responseMode = "translation"
+                )
+            }
+            if (target.whisperCode == "fa" && !Regex("[\\\\u0600-\\\\u06FF]").containsMatchIn(result)) {
+                throw IllegalStateException("The translation service did not return Farsi text. Please retry.")
+            }
+            sessionHistory.add("[\${source.name}] $phrase" to "[\${target.name}] $result")
             while (sessionHistory.size > 12) sessionHistory.removeAt(0)
             onTranslated?.invoke(result)
             onStatus?.invoke("Translation ready • speaking aloud")
@@ -271,25 +287,37 @@ class InterpreterActivity : ComponentActivity() {
                 when (language.whisperCode) {
                     "en" -> {
                         releaseOfflineVoiceExcept("en")
-                        val engine = englishVoice ?: withContext(Dispatchers.IO) {
-                            JarvisSpeechEngine(applicationContext).also { it.initialize() }
-                        }.also { englishVoice = it }
-                        engine.speak(text)
+                        try {
+                            val engine = englishVoice ?: withContext(Dispatchers.IO) {
+                                JarvisSpeechEngine(applicationContext).also { it.initialize() }
+                            }.also { englishVoice = it }
+                            engine.speak(text)
+                        } catch (offlineFailure: Exception) {
+                            if (offlineFailure is CancellationException) throw offlineFailure
+                            android.util.Log.w("JARVIS_TRANSLATOR", "Offline English playback failed; trying Android TTS.", offlineFailure)
+                            speakWithAndroidVoice(text, language)
+                        }
                     }
                     "fa" -> {
                         releaseOfflineVoiceExcept("fa")
-                        val engine = farsiVoice ?: withContext(Dispatchers.IO) {
-                            JarvisPersianSpeechEngine(applicationContext).also { it.initialize() }
-                        }.also { farsiVoice = it }
-                        engine.speak(text)
+                        try {
+                            val engine = farsiVoice ?: withContext(Dispatchers.IO) {
+                                JarvisPersianSpeechEngine(applicationContext).also { it.initialize() }
+                            }.also { farsiVoice = it }
+                            engine.speak(text)
+                        } catch (offlineFailure: Exception) {
+                            if (offlineFailure is CancellationException) throw offlineFailure
+                            android.util.Log.w("JARVIS_TRANSLATOR", "Offline Farsi playback failed; trying Android TTS.", offlineFailure)
+                            speakWithAndroidVoice(text, language)
+                        }
                     }
                     else -> speakWithAndroidVoice(text, language)
                 }
-                onStatus?.invoke("Translation spoken • ready")
+                onStatus?.invoke("Translation playback started • ready")
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
-                onError?.invoke("Could not play the ${language.name} voice: ${failure.message ?: "voice playback failed"}")
+                onError?.invoke("Could not play the \${language.name} voice: \${failure.message ?: "voice playback failed"}")
                 onStatus?.invoke("Translation ready • voice unavailable")
             }
         }
@@ -316,11 +344,12 @@ class InterpreterActivity : ComponentActivity() {
         }
         val locale = Locale.forLanguageTag(language.tag)
         val result = engine.setLanguage(locale)
-        if (result == TextToSpeech.LANG_MISSING_DATA || result == TextToSpeech.LANG_NOT_SUPPORTED) {
-            onError?.invoke("This phone has no installed ${language.name} voice. JARVIS includes offline English and Farsi voices.")
-            return
+        if (result < TextToSpeech.LANG_AVAILABLE) {
+            throw IllegalStateException("This phone has no installed \${language.name} voice, and the offline voice could not play it.")
         }
-        engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, "jarvis-interpreter")
+        if (engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, "jarvis-interpreter") != TextToSpeech.SUCCESS) {
+            throw IllegalStateException("Android rejected the \${language.name} speech request.")
+        }
     }
 
     private fun stopAudio() {
