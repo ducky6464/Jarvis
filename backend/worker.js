@@ -151,11 +151,18 @@ export default {
         for (let offset = 0; offset < bytes.length; offset += 0x8000) {
           binary += String.fromCharCode(...bytes.subarray(offset, Math.min(offset + 0x8000, bytes.length)));
         }
+        // Whisper supports a broad multilingual set. Keep this list aligned with
+        // MainActivity.whisperLanguageCodeForTag so valid languages never fall back to English.
         const supportedSpeechLanguages = new Set([
-          "en", "fa", "es", "ar", "ur", "hi", "ps", "fr", "de", "ru",
-          "zh", "ja", "tr", "it", "pt", "nl", "pl", "sv", "uk", "id",
-          "ko", "vi", "th", "bn", "ta", "te", "mr", "gu", "ne", "el",
-          "he", "fi", "da", "no", "cs", "ro", "hu", "ms", "sw", "ca"
+          "af", "am", "ar", "as", "az", "ba", "be", "bg", "bn", "bo", "br", "bs",
+          "ca", "cs", "cy", "da", "de", "el", "en", "es", "et", "eu", "fa", "fi",
+          "fo", "fr", "gl", "gu", "ha", "haw", "he", "hi", "hr", "ht", "hu", "hy",
+          "id", "is", "it", "ja", "jw", "ka", "kk", "km", "kn", "ko", "la", "lb",
+          "ln", "lo", "lt", "lv", "mg", "mi", "mk", "ml", "mn", "mr", "ms", "mt",
+          "my", "ne", "nl", "nn", "no", "oc", "pa", "pl", "ps", "pt", "ro", "ru",
+          "sa", "sd", "si", "sk", "sl", "sn", "so", "sq", "sr", "su", "sv", "sw",
+          "ta", "te", "tg", "th", "tk", "tl", "tr", "tt", "uk", "ur", "uz", "vi",
+          "yi", "yo", "zh"
         ]);
         const requestedLanguage = String(request.headers.get("X-Jarvis-Language") || "en")
           .trim().toLowerCase().replace(/[^a-z]/g, "").slice(0, 3);
