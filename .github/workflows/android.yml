@@ -93,15 +93,23 @@ jobs:
           unzip -Z1 "$APK" | grep '^lib/' || true
       - name: Rename APK for release
         run: cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/Jarvis.apk
+      - name: Upload APK build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Jarvis-v${{ env.VERSION_NAME }}-build-${{ github.run_number }}
+          path: app/build/outputs/apk/debug/Jarvis.apk
+          if-no-files-found: error
+          retention-days: 30
       - name: Publish APK as a GitHub release asset
+        continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_NUMBER: ${{ github.run_number }}
-          VERSION_NAME: 0.17.0
+          VERSION_NAME: 0.17.1
         run: |
           TAG="jarvis-v${VERSION_NAME}-build-${RUN_NUMBER}"
           gh release create "$TAG" app/build/outputs/apk/debug/Jarvis.apk \
             --target "$GITHUB_SHA" \
             --title "JARVIS v${VERSION_NAME} build ${RUN_NUMBER}" \
-            --notes "JARVIS 0.17.0 refreshes the launcher dashboard with a detailed animated AI core, module shortcuts, and system overview. Includes Interpreter Mode and Live Vision. Debug-signed." \
+            --notes "JARVIS 0.17.1 improves wake-word persistence, YouTube latest-video routing, and Interpreter conversation context. Refreshes the dashboard and includes Live Vision. Debug-signed." \
             --prerelease
