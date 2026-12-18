@@ -336,9 +336,10 @@ class JarvisWakeWordService : Service() {
         val launch = Intent(this, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         if (commandAudioPath.isNullOrBlank()) {
-            // If the short post-wake recording failed, immediately listen for the
-            // command again instead of opening an empty session and silently stopping.
-            launch.putExtra(MainActivity.EXTRA_START_MIC, true)
+            // If the short post-wake recording failed, start a full voice session.
+            // A one-shot mic capture would pause the wake service and never resume it
+            // after a successful command, leaving Hey JARVIS silently disabled.
+            launch.putExtra(EXTRA_START_VOICE_SESSION, true)
         } else {
             launch.putExtra(EXTRA_WAKE_AUDIO_PATH, commandAudioPath)
         }
