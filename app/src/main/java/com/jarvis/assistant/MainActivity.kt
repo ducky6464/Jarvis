@@ -2444,7 +2444,7 @@ private fun JarvisScreen(
                          if (settingsSection == "Automation") {
                          Text("AUTOMATION COMMANDS", color = Color(0xFF54D6FF), style = MaterialTheme.typography.labelLarge)
                         Text("Create routine morning: open YouTube; search YouTube for news. Run routine morning. List routines. You can also say: open YouTube then search YouTube for music. Routines only allow safe app-opening and search steps.", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
-                        Text("Clipboard reading happens only when you explicitly ask. Daily briefing includes time, date, and notifications. Ask 'weather in [city]' for a live weather report. 'Search for [topic]' now returns an AI summary of Wikipedia search results. File summarizing supports text, Markdown, CSV, JSON, HTML, XML, and DOCX; PDFs are not supported yet.", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
+                        Text("Clipboard reading happens only when you explicitly ask. Daily briefing includes time, date, and notifications. Ask 'weather in [city]' for a live weather report. 'Search for [topic]' uses live Wikipedia search with linked source pages. File analysis supports PDF, text, Markdown, CSV, JSON, HTML, XML, and DOCX. Scanned PDFs without a text layer may not extract.", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
                         
                          }
                          if (settingsSection == "Connections") {

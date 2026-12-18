@@ -36,16 +36,25 @@ jobs:
           if (data.provider !== "xKiro" ||
               data.model !== "qwen/qwen3.8-omni-flash:free" ||
               data.visionModel !== "qwen/qwen3.8-omni-flash:free" ||
+              data.imageGenerationProvider !== "cloudflare-workers-ai" ||
+              data.imageGenerationModel !== "@cf/black-forest-labs/flux-1-schnell" ||
+              data.imageEditingProvider !== "cloudflare-workers-ai" ||
+              data.imageEditingModel !== "@cf/black-forest-labs/flux-2-klein-4b" ||
               data.xKiroConfigured !== true) {
             throw new Error(`JARVIS is not configured for xKiro Qwen: ${JSON.stringify({
               provider: data.provider,
               model: data.model,
               visionModel: data.visionModel,
+              imageGenerationProvider: data.imageGenerationProvider,
+              imageGenerationModel: data.imageGenerationModel,
+              imageEditingProvider: data.imageEditingProvider,
+              imageEditingModel: data.imageEditingModel,
               xKiroConfigured: data.xKiroConfigured
             })}`);
           }
           console.log("JARVIS chat and vision are configured for xKiro Qwen 3.8 Omni Flash (free).");
           console.log("Voice transcription remains on Cloudflare Workers AI Whisper.");
+          console.log("Image creation and editing use Cloudflare Workers AI FLUX models.");
           NODE
       - name: Read JARVIS app version
         run: |

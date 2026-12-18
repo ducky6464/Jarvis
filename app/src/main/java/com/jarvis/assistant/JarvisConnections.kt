@@ -15,6 +15,7 @@ import android.os.Looper
 import android.util.Base64
 import org.json.JSONObject
 import java.io.BufferedReader
+import java.io.ByteArrayInputStream
 import java.io.InputStreamReader
 import java.net.HttpURLConnection
 import java.net.URL
@@ -29,6 +30,9 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
+import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
+import com.tom_roush.pdfbox.pdmodel.PDDocument
+import com.tom_roush.pdfbox.text.PDFTextStripper
 
 /** Optional integrations. Secrets are encrypted with a key held in Android Keystore. */
 class JarvisConnections(private val context: Context) {
@@ -191,6 +195,16 @@ class JarvisConnections(private val context: Context) {
         val input = resolver.openInputStream(uri) ?: throw IllegalArgumentException("Couldn't open that file.")
         val text = input.use { stream ->
             when {
+                mime == "application/pdf" || name.endsWith(".pdf") -> {
+                    val pdfBytes = stream.readBytes()
+                    require(pdfBytes.size <= 20 * 1024 * 1024) {
+                        "PDF files must be 20 MB or smaller."
+                    }
+                    PDFBoxResourceLoader.init(context)
+                    PDDocument.load(ByteArrayInputStream(pdfBytes)).use { document ->
+                        PDFTextStripper().getText(document).take(24000)
+                    }
+                }
                 mime.contains("wordprocessingml") || name.endsWith(".docx") -> {
                     val xml = ZipInputStream(stream).use { zip ->
                         var found = ""
@@ -208,7 +222,7 @@ class JarvisConnections(private val context: Context) {
                 mime.startsWith("text/") || mime.contains("json") || mime.contains("xml") || mime.contains("csv") ||
                     name.endsWith(".txt") || name.endsWith(".md") || name.endsWith(".csv") || name.endsWith(".json") || name.endsWith(".xml") || name.endsWith(".html") ->
                     BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).use { it.readText() }
-                else -> throw IllegalArgumentException("This version can read text, Markdown, CSV, JSON, HTML, XML, and DOCX files. PDF and other formats are not supported yet.")
+                else -> throw IllegalArgumentException("This version can read PDF, text, Markdown, CSV, JSON, HTML, XML, and DOCX files.")
             }
         }
         return text.replace(Regex("""\s+"""), " ").trim().take(24000)

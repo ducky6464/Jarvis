@@ -10,6 +10,7 @@ import java.util.Locale
  * This is a deterministic on-device assistant subsystem, not a trained LLM.
  */
 class JarvisBrain(context: Context) {
+    private val appContext = context.applicationContext
     private val prefs = context.getSharedPreferences("jarvis_brain", Context.MODE_PRIVATE)
 
     data class Result(val handled: Boolean, val reply: String)
@@ -262,14 +263,26 @@ class JarvisBrain(context: Context) {
         return scored.sortedByDescending { it.first }.take(10).map { it.second }
     }
 
-    private fun readArray(key: String): JSONArray = try {
-        JSONArray(prefs.getString(key, "[]") ?: "[]")
-    } catch (_: Exception) {
-        JSONArray()
+    private fun readArray(key: String): JSONArray {
+        val encrypted = JarvisSecureMemory.read(appContext, key)
+        if (!encrypted.isNullOrBlank()) {
+            return runCatching { JSONArray(encrypted) }.getOrDefault(JSONArray())
+        }
+        val legacy = prefs.getString(key, null) ?: return JSONArray()
+        val parsed = runCatching { JSONArray(legacy) }.getOrDefault(JSONArray())
+        if (JarvisSecureMemory.write(appContext, key, parsed.toString())) {
+            prefs.edit().remove(key).apply()
+        }
+        return parsed
     }
 
     private fun writeArray(key: String, value: JSONArray) {
-        prefs.edit().putString(key, value.toString()).apply()
+        if (JarvisSecureMemory.write(appContext, key, value.toString())) {
+            prefs.edit().remove(key).apply()
+        } else {
+            // Keep existing app-private memory if Android Keystore is temporarily unavailable.
+            prefs.edit().putString(key, value.toString()).apply()
+        }
     }
 }
 
