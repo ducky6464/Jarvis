@@ -230,7 +230,6 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             }
         } else {
             pendingSpeech = null
-            resumeWakeListenerIfNeeded()
         }
     }
     private fun startSpeechRecognition() {
@@ -593,9 +592,9 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private fun extractLatestYouTubeCreator(rawCommand: String): String? {
         val command = rawCommand.trim()
         val patterns = listOf(
-            Regex("""^(?:please\\s+)?(?:(?:can|could|would)\\s+you\\s+)?(?:open|play|find|search(?:\\s+for)?|show(?:\\s+me)?|watch)\\s+(?:the\\s+)?(.+?)(?:['’]s)?\\s+(?:most recent|recent|latest|lastest|newest|last)\\s+video(?:\\s+on\\s+youtube)?[?.!]*$""", RegexOption.IGNORE_CASE),
-            Regex("""^(?:please\\s+)?(?:what(?:'s|\\s+is)\\s+)?(?:the\\s+)?(?:most recent|recent|latest|lastest|newest)\\s+video\\s+(?:from|by|of)\\s+(.+?)(?:\\s+on\\s+youtube)?[?.!]*$""", RegexOption.IGNORE_CASE),
-            Regex("""^(?:please\\s+)?(?:what(?:'s|\\s+is)\\s+)?(.+?)(?:['’]s)\\s+(?:most recent|recent|latest|lastest|newest)\\s+video(?:\\s+on\\s+youtube)?[?.!]*$""", RegexOption.IGNORE_CASE)
+            Regex("""^(?:please\s+)?(?:(?:can|could|would)\s+you\s+)?(?:open|play|find|search(?:\s+for)?|show(?:\s+me)?|watch)\s+(?:the\s+)?(.+?)(?:['’]s)?\s+(?:most recent|recent|latest|lastest|newest|last)\s+video(?:\s+on\s+youtube)?[?.!]*$""", RegexOption.IGNORE_CASE),
+            Regex("""^(?:please\s+)?(?:what(?:'s|\s+is)\s+)?(?:the\s+)?(?:most recent|recent|latest|lastest|newest)\s+video\s+(?:from|by|of)\s+(.+?)(?:\s+on\s+youtube)?[?.!]*$""", RegexOption.IGNORE_CASE),
+            Regex("""^(?:please\s+)?(?:what(?:'s|\s+is)\s+)?(.+?)(?:['’]s)\s+(?:most recent|recent|latest|lastest|newest)\s+video(?:\s+on\s+youtube)?[?.!]*$""", RegexOption.IGNORE_CASE)
         )
         for (pattern in patterns) {
             val match = pattern.matchEntire(command) ?: continue
@@ -1004,7 +1003,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         val normalizedCreator = creator.trim().removePrefix("@").lowercase(Locale.ROOT)
         if (normalizedCreator.isBlank()) return "Tell me the YouTube creator or channel name."
         // Known channel IDs avoid fragile search-page scraping for commonly requested creators.
-        val knownChannelId = when (normalizedCreator.replace(Regex("""\\s+"""), "")) {
+        val knownChannelId = when (normalizedCreator.replace(Regex("""\s+"""), "")) {
             "wemmbu", "wemmbumc" -> "UCkzzNLnuM-VsATWC53ehwOQ"
             else -> null
         }
