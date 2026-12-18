@@ -307,6 +307,10 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     if (screenContext.isBlank()) "$commandText$visualNote"
                     else "$commandText\n\nCurrent app and visible text from Android Accessibility:\n$screenContext$visualNote"
                 }
+                Regex("""(?i)^(?:create|build|make) (?:me )?(?:an? )?(?:android )?app\b.*""").matches(commandText.trim()) ->
+                    "JARVIS_APP_BUILDER: Design a starter Android app. Give a project structure, key screens, a simple data model, and a compact Kotlin + Jetpack Compose example. Do not claim it was compiled, installed, or published. User request: $commandText"
+                Regex("""(?i).*(?:playlist|songs like|recommend music|music recommendations).*""").matches(commandText.trim()) ->
+                    "Act as JARVIS Music Intelligence. Recommend music that matches the request, explain the choices briefly, and organize a short playlist. Do not claim to identify audio you cannot access. Request: $commandText"
                 Regex("""(?i)^(?:translate|what is .+ in)\b.*""").matches(commandText.trim()) ->
                     "Act as JARVIS translator. Translate the user request accurately. Preserve names and meaning. If no target language is given, ask which language. Request: $commandText"
                 Regex("""(?i)^(?:teach me|explain to me|help me learn|learning mode)\b.*""").matches(commandText.trim()) ->
@@ -487,6 +491,16 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             }
             normalized in setOf("read clipboard", "read my clipboard", "what did i copy", "read what i copied") ->
                 JarvisResponse("I will read the text currently on your clipboard.", JarvisAction("read_clipboard", "", false))
+            normalized in setOf("what song is playing", "identify the song playing", "what music is playing") -> {
+                val media = JarvisNotificationStore.latest(30).firstOrNull { line ->
+                    listOf("spotify", "youtube music", "pandora", "soundcloud", "amazon music").any { line.contains(it, true) }
+                }
+                JarvisResponse(media?.let { "Latest music notification: $it" } ?: "I cannot directly listen to audio playing on the phone. If your music app posts a notification and Notification Access is enabled, I may be able to read its title.", null)
+            }
+            normalized.startsWith("search music for ") || normalized.startsWith("find songs like ") -> {
+                val query = if (normalized.startsWith("search music for ")) text.substringAfter("search music for ").trim() else text.substringAfter("find songs like ").trim()
+                JarvisResponse("Opening a music search for $query.", JarvisAction("youtube_search", "$query music", false))
+            }
             normalized in setOf("read my notifications", "read notifications", "what notifications do i have", "read my latest notifications") ->
                 JarvisResponse("Here are your latest notifications JARVIS has received:\n" + JarvisNotificationStore.latest(8).joinToString("\n").ifBlank { "No notifications are available. Enable Notification access in Settings." }, null)
             normalized in setOf("daily briefing", "give me my daily briefing", "morning briefing", "good morning briefing") ->
