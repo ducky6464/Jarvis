@@ -140,13 +140,16 @@ test("voice transcription rejects non-WAV and oversized recordings before infere
   assert.equal(called, false);
 });
 
-test("health reports xKiro for chat and the separate existing speech provider", async () => {
-  const response = await worker.fetch(new Request("https://jarvis.example/health"), {});
+test("health reports xKiro and whether its secret is configured without exposing it", async () => {
+  const response = await worker.fetch(new Request("https://jarvis.example/health"), {
+    XKIRO_API_KEY: "test-secret"
+  });
   const data = await response.json();
   assert.equal(data.status, "ok");
   assert.equal(data.provider, "xKiro");
   assert.equal(data.model, "qwen/qwen3.8-omni-flash:free");
   assert.equal(data.visionModel, "qwen/qwen3.8-omni-flash:free");
+  assert.equal(data.xKiroConfigured, true);
   assert.equal(data.voiceTranscriptionProvider, "cloudflare-workers-ai");
   assert.equal(data.voiceTranscriptionModel, "@cf/openai/whisper-large-v3-turbo");
 });
