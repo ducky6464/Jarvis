@@ -56,7 +56,9 @@ STYLE (IMPORTANT):
 const XKIRO_MODEL = "qwen/qwen3.8-omni-flash:free";
 const XKIRO_ENDPOINT = "https://api.xkiro.com/v1/chat/completions";
 const SPEECH_MODEL = "@cf/openai/whisper-large-v3-turbo";
+const IMAGE_MODEL = "@cf/black-forest-labs/flux-1-schnell";
 const buckets = new Map();
+const imageBuckets = new Map();
 function json(data, status = 200) {
   return new Response(JSON.stringify(data), { status, headers: {
     "content-type": "application/json; charset=utf-8", "cache-control": "no-store",
@@ -116,8 +118,71 @@ export default {
       status: "ok", service: "jarvis-backend", provider: "xKiro", model: XKIRO_MODEL,
       visionModel: XKIRO_MODEL, xKiroConfigured: Boolean(String(env.XKIRO_API_KEY || "").trim()),
       voiceTranscriptionProvider: "cloudflare-workers-ai",
-      voiceTranscriptionModel: SPEECH_MODEL, version: "0.22.0"
+      voiceTranscriptionModel: SPEECH_MODEL,
+      imageGenerationProvider: "cloudflare-workers-ai",
+      imageGenerationModel: IMAGE_MODEL,
+      version: "0.23.0"
     });
+    if (request.method === "POST" && url.pathname === "/image/generate") {
+      const ip = request.headers.get("CF-Connecting-IP") || "unknown";
+      const now = Date.now();
+      let bucket = imageBuckets.get(ip);
+      if (!bucket || now - bucket.startedAt >= 60000) bucket = { startedAt: now, count: 0 };
+      bucket.count += 1;
+      imageBuckets.set(ip, bucket);
+      if (bucket.count > 2) {
+        return json({ error: "Image generation is limited to two requests per minute. Please wait and try again." }, 429);
+      }
+      if (imageBuckets.size > 1000) {
+        for (const [key, value] of imageBuckets) {
+          if (now - value.startedAt >= 60000) imageBuckets.delete(key);
+        }
+      }
+      try {
+        const body = await request.json();
+        const prompt = String(body?.prompt || "").trim();
+        if (!prompt || prompt.length > 2048) {
+          return json({ error: "Enter an image prompt between 1 and 2,048 characters." }, 400);
+        }
+        // Keep the built-in image tool suitable for an under-18 user.
+        const restrictedContent = /\b(?:nude|nudity|explicit sexual|porn(?:ography)?|gore|graphic violence|self[- ]?harm|suicide|weapon|firearm|gun|knife|bomb|explosive|drug|cocaine|methamphetamine)\b/i;
+        if (restrictedContent.test(prompt)) {
+          return json({ error: "That image request is not supported. Try a safe, non-violent image prompt." }, 400);
+        }
+        if (!env.AI || typeof env.AI.run !== "function") {
+          return json({ error: "Cloudflare image generation is not available on this Worker." }, 503);
+        }
+        const result = await env.AI.run(IMAGE_MODEL, {
+          prompt,
+          steps: 4
+        });
+        const encoded = String(result?.image || "").trim();
+        if (!encoded) {
+          return json({ error: "The image model returned an empty image. Please try a different prompt." }, 502);
+        }
+        const binary = atob(encoded);
+        const imageBytes = Uint8Array.from(binary, character => character.charCodeAt(0));
+        if (imageBytes.byteLength < 4096 || imageBytes.byteLength > 8_000_000) {
+          return json({ error: "The image model returned an invalid image size." }, 502);
+        }
+        return new Response(imageBytes, {
+          status: 200,
+          headers: {
+            "content-type": "image/jpeg",
+            "cache-control": "no-store",
+            "x-jarvis-image-model": IMAGE_MODEL,
+            "access-control-allow-origin": "*"
+          }
+        });
+      } catch (error) {
+        const detail = String(error?.message || error || "");
+        console.error("JARVIS image generation failed", detail.slice(0, 500));
+        if (/quota|limit|neuron|billing|daily allocation|free allowance/i.test(detail)) {
+          return json({ error: "Cloudflare's free daily image allowance is unavailable right now. It resets daily. JARVIS will not switch to a paid image model." }, 429);
+        }
+        return json({ error: "JARVIS could not generate that image. Please try another prompt." }, 502);
+      }
+    }
     if (request.method === "POST" && url.pathname === "/report") {
       try {
         const body = await request.json();
@@ -219,6 +284,7 @@ export default {
         : "Add a message or an image. Messages can be up to 3,000 characters." }, 400);
       const history = Array.isArray(body?.history) ? body.history.slice(-6) : [];
       const ageGroup = body?.ageGroup === "adult" ? "adult" : "under18";
+      const responseMode = String(body?.responseMode || "").trim().toLowerCase();
       if (image && (!/^data:image\/(jpeg|png|webp);base64,/i.test(image) || image.length > 5_500_000)) {
         return json({ error: "Image must be JPEG, PNG, or WebP and smaller than 4 MB." }, 400);
       }
@@ -245,8 +311,8 @@ export default {
         const messages = [
           { role: "system", content: "You are JARVIS. Your visual reasoning model is xKiro qwen/qwen3.8-omni-flash:free. Cloudflare Workers is only the backend proxy, not the vision model provider. Address the user as Sir. Answer the exact visual question in one or two short sentences. Be accurate and do not guess an exact model without clear visual evidence. " + ageGuidance },
           { role: "user", content: [
-            { type: "text", text: visualPrompt },
-            { type: "image_url", image_url: { url: image } }
+            { type: "image_url", image_url: { url: image } },
+            { type: "text", text: visualPrompt }
           ] }
         ];
         result = await requestXKiro(env, {
@@ -257,7 +323,12 @@ export default {
           top_p: 0.9
         });
       } else {
-        const messages = [{ role: "system", content: SYSTEM + "\nAGE CONTEXT (self-declared, not verified): " + ageGuidance }];
+        const modeGuidance = responseMode === "translation"
+          ? "\nTRANSLATION MODE: Translate the user's exact source text into the requested target language. Return only the translation in its normal writing system. Never answer the source phrase, explain it, or substitute an English paraphrase."
+          : responseMode === "voice"
+            ? "\nVOICE MODE: Give a direct, natural answer that is easy to speak aloud. Keep it to one or two short sentences, usually under 45 words. Put the direct answer first."
+            : "";
+        const messages = [{ role: "system", content: SYSTEM + "\nAGE CONTEXT (self-declared, not verified): " + ageGuidance + modeGuidance }];
         for (const turn of history) {
           const user = String(turn?.user || "").slice(0, 900);
           const assistant = String(turn?.assistant || "").slice(0, 1200);
@@ -266,8 +337,11 @@ export default {
         messages.push({ role: "user", content: message });
         const appBuilderMode = message.startsWith("JARVIS_APP_BUILDER:");
         const advancedMode = /^(JARVIS_MULTI_AGENT:|JARVIS_RESEARCH:|JARVIS_SIMULATION:|JARVIS_CODE_DEBUGGER:|JARVIS_REALITY_CHECK:)/.test(message);
-        const maxTokens = appBuilderMode ? 1400 : advancedMode ? 1800 : 420;
-        result = await requestXKiro(env, { model: XKIRO_MODEL, messages, max_tokens: maxTokens, temperature: 0.55, top_p: 0.9 });
+        const maxTokens = responseMode === "translation" ? 220
+          : responseMode === "voice" ? 150
+          : appBuilderMode ? 1400 : advancedMode ? 1800 : 420;
+        const temperature = responseMode === "translation" ? 0.15 : responseMode === "voice" ? 0.35 : 0.55;
+        result = await requestXKiro(env, { model: XKIRO_MODEL, messages, max_tokens: maxTokens, temperature, top_p: 0.9 });
       }
       const reply = extractReply(result);
       if (!reply) {
@@ -292,7 +366,10 @@ export default {
       if (error?.status === 402 || error?.status === 429) {
         return json({ error: "The xKiro free-model allowance is unavailable right now. Try again after it resets. No paid-model fallback is enabled." }, 429);
       }
-      return json({ error: "JARVIS could not reach xKiro. Please try again shortly." }, 502);
+      if (error?.status === 403 || error?.status === 400) {
+        return json({ error: "xKiro rejected the request: " + detail.slice(0, 180) }, 502);
+      }
+      return json({ error: "JARVIS could not reach xKiro: " + detail.slice(0, 180) }, 502);
     }
   }
 };
