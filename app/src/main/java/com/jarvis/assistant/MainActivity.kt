@@ -497,6 +497,17 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         return ChatTranslationRequest(phrase, tag, name)
     }
 
+    private fun imageEditPrompt(text: String): String? {
+        val patterns = listOf(
+            Regex("""(?i)^(?:please\s+)?(?:edit|modify|change|redesign|transform)\s+(?:this|the)\s+(?:image|picture|photo)\s*(?::|to|by)?\s*(.+)$"""),
+            Regex("""(?i)^(?:please\s+)?(?:turn|make)\s+(?:this|the)\s+(?:image|picture|photo)\s+(?:into|look like|in)\s+(.+)$"""),
+            Regex("""(?i)^replace the background(?: with)?\s+(.+)$""")
+        )
+        return patterns.firstNotNullOfOrNull { pattern ->
+            pattern.matchEntire(text.trim())?.groupValues?.get(1)?.trim()?.takeIf { it.isNotBlank() }
+        }?.take(2048)
+    }
+
     private fun imageGenerationPrompt(text: String): String? {
         val patterns = listOf(
             Regex("""(?i)^(?:please\s+)?(?:generate|create|make)\s+(?:me\s+)?(?:an?\s+)?(?:image|picture|photo|illustration|artwork|drawing)\s+(?:of|showing|with)\s+(.+?)[?.!]*$"""),
@@ -731,6 +742,20 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 callback("I couldn't read that image. Try choosing another picture.")
                 return@launch
             }
+            val editPrompt = imageEditPrompt(commandText)
+            if (imageUri != null && !editPrompt.isNullOrBlank()) {
+                callback("Editing your image…")
+                try {
+                    val smallImage = encodeImage(imageUri, maxSide = 512)
+                    val edited = CloudAiClient.editImage(editPrompt, smallImage)
+                    val encoded = Base64.encodeToString(edited, Base64.NO_WRAP)
+                    addConversationTurn(text, "Edited image: " + editPrompt.take(160))
+                    callback(GENERATED_IMAGE_PREFIX + encoded)
+                } catch (failure: Exception) {
+                    callback("Image editing failed: " + (failure.message ?: "unknown error"))
+                }
+                return@launch
+            }
             val normalizedAiRequest = commandText.trim()
             val isResearchRequest = Regex("""(?i)\b(research|investigate|deep dive|find sources about)\b""").containsMatchIn(normalizedAiRequest)
             val isMultiAgentRequest = Regex("""(?i)\b(multi[- ]agent|use your agents|agent team|multiple agents)\b""").containsMatchIn(normalizedAiRequest)
@@ -916,10 +941,10 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         return "data:image/jpeg;base64," + Base64.encodeToString(bytes.toByteArray(), Base64.NO_WRAP)
     }
 
-    private suspend fun encodeImage(uri: Uri): String = withContext(Dispatchers.IO) {
+    private suspend fun encodeImage(uri: Uri, maxSide: Int = 1280): String = withContext(Dispatchers.IO) {
+        require(maxSide in 128..1280)
         val source = contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
             ?: throw IllegalArgumentException("Image could not be opened.")
-        val maxSide = 1280
         val scale = minOf(1f, maxSide.toFloat() / maxOf(source.width, source.height))
         val bitmap = if (scale < 1f) Bitmap.createScaledBitmap(source, (source.width * scale).toInt().coerceAtLeast(1), (source.height * scale).toInt().coerceAtLeast(1), true) else source
         val bytes = ByteArrayOutputStream()
