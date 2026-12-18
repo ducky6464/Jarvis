@@ -242,6 +242,27 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private lateinit var predictor: JarvisPredictor
 
     private fun handleMessage(text: String, imageUri: Uri?, callback: (String) -> Unit) {
+        // Handle harmless profanity and exact repeat requests locally so they never
+        // depend on the cloud model's wording or a stale personality response.
+        val spokenRequest = text.trim()
+        val badWordRequest = Regex(
+            """(?i)^(?:please\\s+)?(?:can you\\s+)?(?:say|tell me|give me)\\s+(?:a\\s+)?(?:bad|swear|curse)\\s+word[?.!]*$"""
+        ).matches(spokenRequest)
+        if (badWordRequest) {
+            callback("Damn.")
+            addConversationTurn(text, "Damn.")
+            return
+        }
+        val repeatRequest = Regex("""(?i)^(?:please\\s+)?(?:say|repeat(?:\\s+after\\s+me)?)\\s+(.+)$""").matchEntire(spokenRequest)
+        if (repeatRequest != null) {
+            val phrase = repeatRequest.groupValues[1].trim().trimEnd('.', '?', '!')
+            val allowedProfanity = setOf("damn", "hell", "crap", "shit", "fuck")
+            if (phrase.lowercase(Locale.ROOT) in allowedProfanity) {
+                callback(phrase)
+                addConversationTurn(text, phrase)
+                return
+            }
+        }
         val languageMatch = Regex("(?i)^set (?:my )?(?:speech )?language to (.+)$").matchEntire(text.trim())
         if (languageMatch != null) {
             val requested = languageMatch.groupValues[1].trim()
