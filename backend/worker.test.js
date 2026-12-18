@@ -128,3 +128,25 @@ test("advanced JARVIS modes receive a larger response budget", async () => {
   assert.equal(response.status, 200);
   assert.equal(received.max_tokens, 1800);
 });
+
+test("wrapped vision model output is extracted correctly", async () => {
+  const image = "data:image/jpeg;base64,ZmFrZQ==";
+  const response = await worker.fetch(new Request("https://jarvis.example/command", {
+    method: "POST", headers: { "content-type": "application/json", "CF-Connecting-IP": "wrapped-vision-" + (++requestId) },
+    body: JSON.stringify({ message: "Describe this image", image })
+  }), { AI: { async run() { return { result: { answer: "A wrapped model answer." } }; } } });
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).reply, "A wrapped model answer.");
+});
+
+test("empty model output includes a diagnostic code and safe output-key details", async () => {
+  const image = "data:image/jpeg;base64,ZmFrZQ==";
+  const response = await worker.fetch(new Request("https://jarvis.example/command", {
+    method: "POST", headers: { "content-type": "application/json", "CF-Connecting-IP": "empty-vision-" + (++requestId) },
+    body: JSON.stringify({ message: "Describe this image", image })
+  }), { AI: { async run() { return { unexpected_field: true }; } } });
+  assert.equal(response.status, 502);
+  const data = await response.json();
+  assert.equal(data.code, "AI_EMPTY_RESPONSE");
+  assert.deepEqual(data.outputKeys, ["unexpected_field"]);
+});
