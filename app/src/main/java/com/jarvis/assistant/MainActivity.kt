@@ -129,10 +129,20 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private var pendingWakeAudioPath by mutableStateOf<String?>(null)
     private var pendingScreenImageUri by mutableStateOf<Uri?>(null)
     private var startWakeAfterPermission = false
+    private var startWakeAfterNotificationPermission = false
     // Recent turns are held in memory only and discarded when the process ends.
     private val recentConversation = mutableListOf<Pair<String, String>>()
 
-    private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (startWakeAfterNotificationPermission) {
+            startWakeAfterNotificationPermission = false
+            if (granted) {
+                startWakeListeningService()
+            } else {
+                Toast.makeText(this, "Allow notifications so Hey JARVIS can hand commands back to the app while it is in the background.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
     private val calendarPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         Toast.makeText(this, if (granted) "Calendar access enabled" else "Calendar access was not enabled", Toast.LENGTH_SHORT).show()
     }
@@ -266,6 +276,13 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     }
 
     private fun startWakeListeningService() {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            startWakeAfterNotificationPermission = true
+            notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+            return
+        }
         getSharedPreferences("jarvis_settings", MODE_PRIVATE).edit().putBoolean("wake_enabled", true).apply()
         val service = Intent(this, JarvisWakeWordService::class.java).setAction(JarvisWakeWordService.ACTION_RESUME)
         runCatching {
