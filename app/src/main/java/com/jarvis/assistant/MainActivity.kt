@@ -102,6 +102,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private var wakeResumePending = false
     private var speechCallback: ((String) -> Unit)? = null
     private var speechShouldResumeWake = true
+    private var activeSpeechCaptureJob: Job? = null
+    private var speechCaptureGeneration = 0
     private var speechEngine: JarvisSpeechEngine? = null
     private val speechEngineReady = CompletableDeferred<JarvisSpeechEngine?>()
     private val pendingSpeechCallbacks = mutableMapOf<String, () -> Unit>()
@@ -171,6 +173,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 onSpeak = { text -> speak(text) },
                 onSpeakAndThen = { text, after -> speak(text, after) },
                 onStopSpeaking = { stopCurrentSpeech() },
+                onCancelListening = { cancelSpeechCapture() },
                 onMic = { callback ->
                     speechShouldResumeWake = true
                     speechCallback = callback
@@ -318,22 +321,37 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             resumeWakeListenerIfNeeded()
         }
     }
+    private fun cancelSpeechCapture() {
+        speechCaptureGeneration++
+        activeSpeechCaptureJob?.cancel()
+        activeSpeechCaptureJob = null
+        speechCallback = null
+    }
+
     private fun startSpeechRecognition(resumeWakeAfterTurn: Boolean = true) {
         val callback = speechCallback ?: return
         speechCallback = null
-        scope.launch {
+        speechCaptureGeneration++
+        val generation = speechCaptureGeneration
+        activeSpeechCaptureJob?.cancel()
+        activeSpeechCaptureJob = scope.launch {
             var phrase = ""
             try {
                 val wav = JarvisAudioCapture.captureTurn(this@MainActivity)
                     ?: throw IllegalStateException("I didn't hear speech. Please try again.")
                 phrase = CloudAiClient.transcribeWav(wav)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (error: Exception) {
                 Toast.makeText(
                     this@MainActivity,
                     error.message?.take(140) ?: "JARVIS couldn't understand that recording.",
                     Toast.LENGTH_SHORT
                 ).show()
+            } finally {
+                if (generation == speechCaptureGeneration) activeSpeechCaptureJob = null
             }
+            if (generation != speechCaptureGeneration) return@launch
             callback(phrase)
             if (phrase.isBlank() && resumeWakeAfterTurn) resumeWakeListenerIfNeeded()
         }
