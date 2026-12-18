@@ -64,11 +64,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_NUMBER: ${{ github.run_number }}
-          VERSION_NAME: 0.14.0
+          VERSION_NAME: 0.15.0
         run: |
           TAG="jarvis-v${VERSION_NAME}-build-${RUN_NUMBER}"
           gh release create "$TAG" app/build/outputs/apk/debug/Jarvis.apk \
             --target "$GITHUB_SHA" \
             --title "JARVIS v${VERSION_NAME} build ${RUN_NUMBER}" \
-            --notes "JARVIS 0.14.0 adds predictive suggestions, multilingual speech settings, AI app-building drafts, music tools, and local self-diagnostics. Debug-signed." \
+            --notes "JARVIS 0.15.0 adds Live Vision using the back camera and on-demand AI frame analysis. Debug-signed." \
             --prerelease
