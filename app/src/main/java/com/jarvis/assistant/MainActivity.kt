@@ -114,7 +114,6 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private var activeSpeechCaptureJob: Job? = null
     private var speechCaptureGeneration = 0
     private var speechEngine: JarvisSpeechEngine? = null
-    private val speechEngineReady = CompletableDeferred<JarvisSpeechEngine?>()
     private val pendingSpeechCallbacks = mutableMapOf<String, () -> Unit>()
     private var speechUtteranceSequence = 0
     private var speechGeneration = 0
@@ -167,7 +166,6 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     .getOrNull()
             }
             speechEngine = initialized
-            speechEngineReady.complete(initialized)
         }
         brain = JarvisBrain(applicationContext)
         automation = JarvisAutomation(applicationContext)
@@ -1318,7 +1316,9 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         val generation = ++speechGeneration
         activeSpeechJob?.cancel()
         activeSpeechJob = scope.launch {
-            val engine = withTimeoutOrNull(30_000L) { speechEngineReady.await() }
+            // Never hold up the first reply while the optional offline voice loads.
+            // Use Android TTS immediately, then use Piper on later turns once ready.
+            val engine = speechEngine
             if (generation != speechGeneration) return@launch
             if (engine != null) {
                 val spoken = runCatching { engine.speak(text) }
