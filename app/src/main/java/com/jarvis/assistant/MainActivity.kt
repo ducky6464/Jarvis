@@ -78,6 +78,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var tts: TextToSpeech? = null
     private var ttsReady = false
+    private var ttsFailed = false
     private var pendingSpeech: String? = null
     private var recognizer: SpeechRecognizer? = null
     private var speechCallback: ((String) -> Unit)? = null
@@ -193,15 +194,17 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     }
 
     override fun onInit(status: Int) {
-        if (status == TextToSpeech.SUCCESS) {
-            ttsReady = true
+        ttsReady = status == TextToSpeech.SUCCESS
+        ttsFailed = !ttsReady
+        if (ttsReady) {
             pendingSpeech?.let { queued ->
                 pendingSpeech = null
-                speak(queued)
+                speakNow(queued)
             }
+        } else {
+            pendingSpeech = null
         }
     }
-
     private fun startSpeechRecognition() {
         val speech = recognizer
         if (speech == null) {
@@ -1033,19 +1036,38 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         else -> value.trim()
     }
     private fun speak(text: String) {
-        val voicePrefs = getSharedPreferences("jarvis_settings", MODE_PRIVATE)
-        tts?.setSpeechRate(voicePrefs.getFloat("speech_rate", 1.0f))
-        tts?.setPitch(voicePrefs.getFloat("speech_pitch", 1.0f))
-        val tag = voicePrefs.getString("speech_language", Locale.getDefault().toLanguageTag()) ?: Locale.getDefault().toLanguageTag()
-        val locale = Locale.forLanguageTag(tag)
-        if ((tts?.isLanguageAvailable(locale) ?: TextToSpeech.LANG_NOT_SUPPORTED) >= TextToSpeech.LANG_AVAILABLE) tts?.language = locale
         if (!ttsReady) {
-            pendingSpeech = text
+            if (!ttsFailed) pendingSpeech = text
             return
         }
-        tts?.speak(text.take(3000), TextToSpeech.QUEUE_FLUSH, null, "jarvis-reply")
+        speakNow(text)
     }
 
+    private fun speakRequestedPhrase(text: String): String {
+        if (ttsFailed || tts == null) {
+            return "JARVIS could not start Android text-to-speech. Check Settings > Text-to-speech output."
+        }
+        if (!ttsReady) {
+            pendingSpeech = text
+            return "Speech queued. Android voice is still starting."
+        }
+        return if (speakNow(text) == TextToSpeech.SUCCESS) {
+            "Speaking: $text"
+        } else {
+            "Android text-to-speech could not start speaking. Check Settings > Text-to-speech output."
+        }
+    }
+
+    private fun speakNow(text: String): Int {
+        val engine = tts ?: return TextToSpeech.ERROR
+        val voicePrefs = getSharedPreferences("jarvis_settings", MODE_PRIVATE)
+        engine.setSpeechRate(voicePrefs.getFloat("speech_rate", 1.0f))
+        engine.setPitch(voicePrefs.getFloat("speech_pitch", 1.0f))
+        val tag = voicePrefs.getString("speech_language", Locale.getDefault().toLanguageTag()) ?: Locale.getDefault().toLanguageTag()
+        val locale = Locale.forLanguageTag(tag)
+        if (engine.isLanguageAvailable(locale) >= TextToSpeech.LANG_AVAILABLE) engine.language = locale
+        return engine.speak(text.take(3000), TextToSpeech.QUEUE_FLUSH, null, "jarvis-reply")
+    }
     override fun onDestroy() {
         scope.cancel()
         recognizer?.destroy()
