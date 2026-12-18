@@ -98,6 +98,7 @@ class JarvisWakeWordService : Service() {
         }
         initializing = true
         thread(name = "jarvis-kws-init") {
+            var loadFailure: Throwable? = null
             val created = runCatching {
                 val type = 1 // English GigaSpeech keyword-spotting model
                 val modelDir = "sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01"
@@ -108,6 +109,13 @@ class JarvisWakeWordService : Service() {
                 modelConfig.transducer.encoder = "$modelDir/encoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx"
                 modelConfig.transducer.decoder = "$modelDir/decoder-epoch-12-avg-2-chunk-16-left-64.onnx"
                 modelConfig.transducer.joiner = "$modelDir/joiner-epoch-12-avg-2-chunk-16-left-64.int8.onnx"
+                listOf(
+                    "encoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx",
+                    "decoder-epoch-12-avg-2-chunk-16-left-64.onnx",
+                    "joiner-epoch-12-avg-2-chunk-16-left-64.int8.onnx",
+                    "tokens.txt",
+                    "keywords.txt"
+                ).forEach { fileName -> assets.open("$modelDir/$fileName").use { } }
                 KeywordSpotter(
                     assetManager = assets,
                     config = KeywordSpotterConfig(
@@ -116,6 +124,9 @@ class JarvisWakeWordService : Service() {
                         keywordsFile = getKeywordsFile(type = type)
                     )
                 )
+            }.onFailure { failure ->
+                loadFailure = failure
+                android.util.Log.e("JARVIS_WAKE", "Offline wake-word model initialization failed", failure)
             }.getOrNull()
             handler.post {
                 initializing = false
@@ -124,7 +135,12 @@ class JarvisWakeWordService : Service() {
                     return@post
                 }
                 if (created == null) {
-                    failWakeListener("The offline wake-word model could not be loaded.")
+                    val reason = loadFailure?.message?.take(140).orEmpty()
+                    failWakeListener(
+                        if (reason.isBlank()) "The offline wake-word model could not be loaded."
+                        else "The offline wake-word model could not be loaded: $reason",
+                        loadFailure
+                    )
                     return@post
                 }
                 spotter = created
