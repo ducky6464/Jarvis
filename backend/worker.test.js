@@ -31,6 +31,44 @@ test("Granite OpenAI-compatible chat response is returned with recent conversati
   assert.equal(received.messages.some(turn => turn.content === "Earlier question"), true);
 });
 
+test("voice transcription uses Cloudflare Whisper without a paid fallback", async () => {
+  let model = "";
+  let input;
+  const wav = new Uint8Array(320);
+  wav.set([82, 73, 70, 70, 1, 2, 3, 4], 0);
+  const response = await worker.fetch(new Request("https://jarvis.example/voice/transcribe", {
+    method: "POST",
+    headers: { "content-type": "audio/wav", "CF-Connecting-IP": "voice-" + (++requestId) },
+    body: wav
+  }), { AI: { async run(selectedModel, payload) {
+    model = selectedModel;
+    input = payload;
+    return { text: "Open YouTube and search for Minecraft." };
+  } } });
+  assert.equal(response.status, 200);
+  const data = await response.json();
+  assert.equal(data.text, "Open YouTube and search for Minecraft.");
+  assert.equal(model, "@cf/openai/whisper-large-v3-turbo");
+  assert.equal(input.task, "transcribe");
+  assert.equal(input.language, "en");
+  assert.equal(typeof input.audio, "string");
+  assert.ok(input.audio.length > 0);
+});
+
+test("voice transcription rejects non-WAV and oversized recordings before inference", async () => {
+  let called = false;
+  const env = { AI: { async run() { called = true; return { text: "unexpected" }; } } };
+  const wrongType = await worker.fetch(new Request("https://jarvis.example/voice/transcribe", {
+    method: "POST", headers: { "content-type": "text/plain" }, body: "hello"
+  }), env);
+  assert.equal(wrongType.status, 415);
+  const oversized = await worker.fetch(new Request("https://jarvis.example/voice/transcribe", {
+    method: "POST", headers: { "content-type": "audio/wav" }, body: new Uint8Array(1_500_001)
+  }), env);
+  assert.equal(oversized.status, 413);
+  assert.equal(called, false);
+});
+
 test("legacy Workers AI response shape remains supported", async () => {
   const response = await worker.fetch(request("legacy"), {
     AI: { async run() { return { response: "Legacy reply." }; } }
