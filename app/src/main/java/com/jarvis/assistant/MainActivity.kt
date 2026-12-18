@@ -269,12 +269,19 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             override fun onBufferReceived(buffer: ByteArray?) {}
             override fun onEndOfSpeech() {}
             override fun onError(error: Int) {
-                speechCallback?.invoke("I couldn't hear that. Please try again.")
+                Toast.makeText(this@MainActivity, "I couldn't hear that. Please try again.", Toast.LENGTH_SHORT).show()
+                speechCallback?.invoke("")
                 speechCallback = null
+                resumeWakeListenerIfNeeded()
             }
             override fun onResults(results: Bundle?) {
                 val phrase = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
-                speechCallback?.invoke(phrase)
+                if (phrase.isBlank()) {
+                    Toast.makeText(this@MainActivity, "No speech was recognized. Try again.", Toast.LENGTH_SHORT).show()
+                    resumeWakeListenerIfNeeded()
+                } else {
+                    speechCallback?.invoke(phrase)
+                }
                 speechCallback = null
             }
             override fun onPartialResults(partialResults: Bundle?) {}
