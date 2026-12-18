@@ -235,8 +235,9 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             val requested = languageMatch.groupValues[1].trim()
             val tag = languageTagFor(requested)
             val locale = Locale.forLanguageTag(tag)
-            if ((tts?.isLanguageAvailable(locale) ?: TextToSpeech.LANG_NOT_SUPPORTED) < TextToSpeech.LANG_AVAILABLE) callback("That speech voice is not installed on Android: $tag. Install it in Text-to-speech settings first.")
-            else { getSharedPreferences("jarvis_settings", MODE_PRIVATE).edit().putString("speech_language", tag).apply(); callback("Speech language saved as $tag. Voice input still depends on your Android speech provider supporting that language.") }
+            getSharedPreferences("jarvis_settings", MODE_PRIVATE).edit().putString("speech_language", tag).apply()
+            val voiceAvailable = (tts?.isLanguageAvailable(locale) ?: TextToSpeech.LANG_NOT_SUPPORTED) >= TextToSpeech.LANG_AVAILABLE
+            callback(if (voiceAvailable) "Speech input and spoken replies set to $tag, when supported by your Android speech provider." else "Speech input language set to $tag. Android does not currently have a matching TTS voice, so replies may remain text-only until you install one.")
             return
         }
         if (text.trim().equals("run diagnostics", true) || text.trim().equals("self diagnostic", true) || text.trim().equals("check jarvis system", true)) {
