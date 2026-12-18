@@ -192,6 +192,14 @@ class JarvisBrain(context: Context) {
             return Result(true, if (kept.length() < shortcuts.length()) "Removed shortcut '$trigger'." else "I couldn't find that shortcut.")
         }
 
+        if (lower in setOf(
+                "what ai are you using", "which ai are you using", "what model are you using",
+                "what model do you use", "what ai model are you", "who powers you",
+                "are you using cloudflare ai", "are you using the old ai"
+            )) {
+            return Result(true, "Sir, my chat and image AI is xKiro using Qwen 3.8 Omni Flash (qwen/qwen3.8-omni-flash:free). Cloudflare Workers only hosts my backend. Voice transcription separately uses Cloudflare Workers AI Whisper, and spoken replies use the phone's local voice engine or Android voice fallback.")
+        }
+
         if (lower in setOf("what are you", "what can you do", "help jarvis")) {
             return Result(true, "I'm JARVIS, an Android assistant with online AI chat through xKiro (Qwen 3.8 Omni Flash). I can also handle supported phone commands, remember facts stored on this device, keep workflow notes, learn safe phrase shortcuts, and calculate basic expressions. I don't have direct access to every app or your private accounts unless an integration is explicitly connected.")
         }
