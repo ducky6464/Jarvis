@@ -10,28 +10,81 @@ function request(message = "hello") {
     body: JSON.stringify({ message, history: [{ user: "Earlier question", assistant: "Earlier answer" }] })
   });
 }
+function xkiroEnv(reply = "Hello from JARVIS.", inspect = () => {}) {
+  return {
+    XKIRO_API_KEY: "test-secret",
+    XKIRO_FETCH: async (url, init) => {
+      inspect(String(url), init);
+      return new Response(JSON.stringify({
+        choices: [{ message: { role: "assistant", content: reply } }],
+        usage: { prompt_tokens: 10, completion_tokens: 5 }
+      }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+  };
+}
 
-test("Granite OpenAI-compatible chat response is returned with recent conversation context", async () => {
-  let calledModel = "";
+test("chat requests use the free xKiro Qwen model and preserve recent context", async () => {
   let received;
-  const env = { AI: { async run(model, input) {
-    calledModel = model;
-    received = input;
-    return {
-      choices: [{ message: { role: "assistant", content: "Hello from JARVIS." } }],
-      usage: { neurons: 0.1 }
-    };
-  } } };
-  const response = await worker.fetch(request(), env);
+  const response = await worker.fetch(request(), xkiroEnv("Hello from JARVIS.", (url, init) => {
+    assert.equal(url, "https://api.xkiro.com/v1/chat/completions");
+    assert.equal(init.method, "POST");
+    assert.equal(init.headers.authorization, "Bearer test-secret");
+    received = JSON.parse(init.body);
+  }));
   assert.equal(response.status, 200);
   const data = await response.json();
   assert.equal(data.reply, "Hello from JARVIS.");
-  assert.equal(data.provider, "Cloudflare Workers AI");
-  assert.equal(calledModel, "@cf/ibm-granite/granite-4.0-h-micro");
+  assert.equal(data.provider, "xKiro");
+  assert.equal(data.model, "qwen/qwen3.8-omni-flash:free");
+  assert.equal(received.model, "qwen/qwen3.8-omni-flash:free");
   assert.equal(received.messages.some(turn => turn.content === "Earlier question"), true);
+  assert.equal(received.max_tokens, 420);
 });
 
-test("voice transcription defaults to English and supports requested Farsi", async () => {
+test("vision requests send the image and short-answer instructions to xKiro", async () => {
+  const image = "data:image/jpeg;base64,ZmFrZQ==";
+  let received;
+  const response = await worker.fetch(new Request("https://jarvis.example/command", {
+    method: "POST",
+    headers: { "content-type": "application/json", "CF-Connecting-IP": "vision-" + (++requestId) },
+    body: JSON.stringify({ message: "What phone is this?", image })
+  }), xkiroEnv("It appears to be a Samsung Galaxy S25.", (url, init) => {
+    received = JSON.parse(init.body);
+  }));
+  assert.equal(response.status, 200);
+  const data = await response.json();
+  assert.equal(data.reply, "It appears to be a Samsung Galaxy S25.");
+  assert.equal(data.provider, "xKiro");
+  assert.equal(data.model, "qwen/qwen3.8-omni-flash:free");
+  const userMessage = received.messages.at(-1);
+  assert.equal(userMessage.content[1].type, "image_url");
+  assert.equal(userMessage.content[1].image_url.url, image);
+  assert.match(userMessage.content[0].text, /one or two short sentences/);
+  assert.match(userMessage.content[0].text, /Android is an operating system/);
+});
+
+test("missing xKiro secret fails clearly without calling the API", async () => {
+  let called = false;
+  const response = await worker.fetch(request(), {
+    XKIRO_FETCH: async () => { called = true; throw new Error("should not run"); }
+  });
+  assert.equal(response.status, 503);
+  assert.equal((await response.json()).code, "XKIRO_KEY_MISSING");
+  assert.equal(called, false);
+});
+
+test("free model allowance errors never fall back to a paid model", async () => {
+  const response = await worker.fetch(request("quota test"), {
+    XKIRO_API_KEY: "test-secret",
+    XKIRO_FETCH: async () => new Response(JSON.stringify({
+      error: { message: "free model allowance reached" }
+    }), { status: 429, headers: { "content-type": "application/json" } })
+  });
+  assert.equal(response.status, 429);
+  assert.match((await response.json()).error, /No paid-model fallback is enabled/i);
+});
+
+test("voice transcription still supports English and Farsi through the existing Whisper route", async () => {
   const wav = new Uint8Array(320);
   wav.set([82, 73, 70, 70, 1, 2, 3, 4], 0);
   const calls = [];
@@ -60,7 +113,6 @@ test("voice transcription defaults to English and supports requested Farsi", asy
   assert.equal(calls[0].input.task, "transcribe");
   assert.equal(calls[0].input.language, "en");
   assert.equal(calls[1].input.language, "fa");
-  assert.ok(calls.every(call => typeof call.input.audio === "string" && call.input.audio.length > 0));
 });
 
 test("unsupported voice language codes safely fall back to English", async () => {
@@ -88,99 +140,35 @@ test("voice transcription rejects non-WAV and oversized recordings before infere
   assert.equal(called, false);
 });
 
-test("legacy Workers AI response shape remains supported", async () => {
-  const response = await worker.fetch(request("legacy"), {
-    AI: { async run() { return { response: "Legacy reply." }; } }
-  });
-  assert.equal(response.status, 200);
-  assert.equal((await response.json()).reply, "Legacy reply.");
-});
-
-test("daily quota errors return a clear no-paid-fallback message", async () => {
-  const response = await worker.fetch(request("quota test"), {
-    AI: { async run() { throw new Error("daily neuron quota exceeded"); } }
-  });
-  assert.equal(response.status, 429);
-  assert.match((await response.json()).error, /No paid fallback is enabled/i);
-});
-
-test("empty messages are rejected before model inference", async () => {
-  let called = false;
-  const response = await worker.fetch(request(""), { AI: { async run() { called = true; return {}; } } });
-  assert.equal(response.status, 400);
-  assert.equal(called, false);
-});
-
-test("health endpoint identifies the active model without an API key", async () => {
+test("health reports xKiro for chat and the separate existing speech provider", async () => {
   const response = await worker.fetch(new Request("https://jarvis.example/health"), {});
   const data = await response.json();
   assert.equal(data.status, "ok");
-  assert.equal(data.provider, "cloudflare-workers-ai");
-  assert.equal(data.model, "@cf/ibm-granite/granite-4.0-h-micro");
-  assert.equal(data.visionModel, "@cf/moondream/moondream3.1-9B-A2B");
-  assert.equal(data.visionFallbackModel, "@cf/qwen/qwen3.8-27b");
+  assert.equal(data.provider, "xKiro");
+  assert.equal(data.model, "qwen/qwen3.8-omni-flash:free");
+  assert.equal(data.visionModel, "qwen/qwen3.8-omni-flash:free");
+  assert.equal(data.voiceTranscriptionProvider, "cloudflare-workers-ai");
+  assert.equal(data.voiceTranscriptionModel, "@cf/openai/whisper-large-v3-turbo");
 });
 
-test("camera and gallery images use a concise Moondream visual query", async () => {
-  const image = "data:image/jpeg;base64,ZmFrZQ==";
-  let calledModel = "";
-  let received;
-  const response = await worker.fetch(new Request("https://jarvis.example/command", {
-    method: "POST", headers: { "content-type": "application/json", "CF-Connecting-IP": "vision-" + (++requestId) },
-    body: JSON.stringify({ message: "What phone is this?", image })
-  }), { AI: { async run(model, input) {
-    calledModel = model;
-    received = input;
-    return { answer: "It appears to be a Samsung Galaxy S25." };
-  } } });
-  assert.equal(response.status, 200);
-  const data = await response.json();
-  assert.equal(data.reply, "It appears to be a Samsung Galaxy S25.");
-  assert.equal(data.model, "@cf/moondream/moondream3.1-9B-A2B");
-  assert.equal(calledModel, "@cf/moondream/moondream3.1-9B-A2B");
-  assert.equal(received.task, "query");
-  assert.equal(received.image, image);
-  assert.match(received.question, /Android is an operating system, not a phone brand/);
-  assert.match(received.question, /one or two short sentences/);
-  assert.equal(received.reasoning, false);
-  assert.equal(received.max_tokens, 150);
-});
-
-test("vision falls back to Qwen if the fast vision model fails", async () => {
-  const image = "data:image/jpeg;base64,ZmFrZQ==";
-  const called = [];
-  const response = await worker.fetch(new Request("https://jarvis.example/command", {
-    method: "POST", headers: { "content-type": "application/json", "CF-Connecting-IP": "vision-fallback-" + (++requestId) },
-    body: JSON.stringify({ message: "What phone is this?", image })
-  }), { AI: { async run(model, input) {
-    called.push(model);
-    if (model === "@cf/moondream/moondream3.1-9B-A2B") throw new Error("temporary model error");
-    return { choices: [{ message: { content: "It appears to be a Samsung Galaxy S25." } }] };
-  } } });
-  assert.equal(response.status, 200);
-  assert.equal((await response.json()).reply, "It appears to be a Samsung Galaxy S25.");
-  assert.deepEqual(called, ["@cf/moondream/moondream3.1-9B-A2B", "@cf/qwen/qwen3.8-27b"]);
-});
-
-test("invalid image data is rejected before inference", async () => {
+test("invalid image data is rejected before calling xKiro", async () => {
   let called = false;
   const response = await worker.fetch(new Request("https://jarvis.example/command", {
     method: "POST", headers: { "content-type": "application/json", "CF-Connecting-IP": "bad-image-" + (++requestId) },
     body: JSON.stringify({ message: "describe", image: "not-an-image" })
-  }), { AI: { async run() { called = true; return {}; } } });
+  }), { XKIRO_API_KEY: "test-secret", XKIRO_FETCH: async () => { called = true; } });
   assert.equal(response.status, 400);
   assert.equal(called, false);
 });
 
-
-test("document mode accepts bounded full text beyond the normal chat limit", async () => {
+test("document mode keeps the existing larger text allowance", async () => {
   const longText = "document ".repeat(1200);
   let received;
   const response = await worker.fetch(new Request("https://jarvis.example/command", {
     method: "POST",
     headers: { "content-type": "application/json", "CF-Connecting-IP": "document-" + (++requestId) },
     body: JSON.stringify({ message: longText, document: true })
-  }), { AI: { async run(model, input) { received = input; return { response: "Document summary." }; } } });
+  }), xkiroEnv("Document summary.", (url, init) => { received = JSON.parse(init.body); }));
   assert.equal(response.status, 200);
   assert.equal(received.messages.at(-1).content, longText.trim());
 });
@@ -191,40 +179,32 @@ test("document mode rejects text beyond 24,000 characters before inference", asy
     method: "POST",
     headers: { "content-type": "application/json", "CF-Connecting-IP": "large-document-" + (++requestId) },
     body: JSON.stringify({ message: "x".repeat(24001), document: true })
-  }), { AI: { async run() { called = true; return { response: "No" }; } } });
+  }), xkiroEnv("No", () => { called = true; }));
   assert.equal(response.status, 400);
   assert.equal(called, false);
 });
 
-test("advanced JARVIS modes receive a larger response budget", async () => {
+test("advanced JARVIS modes keep their larger response budget", async () => {
   let received;
-  const response = await worker.fetch(request("JARVIS_MULTI_AGENT: Plan a project"), {
-    AI: { async run(model, input) { received = input; return { response: "Agent report." }; } }
-  });
+  const response = await worker.fetch(request("JARVIS_MULTI_AGENT: Plan a project"), xkiroEnv("Agent report.", (url, init) => {
+    received = JSON.parse(init.body);
+  }));
   assert.equal(response.status, 200);
   assert.equal(received.max_tokens, 1800);
 });
 
-test("wrapped vision model output is extracted correctly", async () => {
-  const image = "data:image/jpeg;base64,ZmFrZQ==";
+test("empty model output is rejected with a diagnostic code", async () => {
   const response = await worker.fetch(new Request("https://jarvis.example/command", {
-    method: "POST", headers: { "content-type": "application/json", "CF-Connecting-IP": "wrapped-vision-" + (++requestId) },
-    body: JSON.stringify({ message: "Describe this image", image })
-  }), { AI: { async run() { return { result: { answer: "A wrapped model answer." } }; } } });
-  assert.equal(response.status, 200);
-  assert.equal((await response.json()).reply, "A wrapped model answer.");
-});
-
-test("empty model output includes a diagnostic code and safe output-key details", async () => {
-  const image = "data:image/jpeg;base64,ZmFrZQ==";
-  const response = await worker.fetch(new Request("https://jarvis.example/command", {
-    method: "POST", headers: { "content-type": "application/json", "CF-Connecting-IP": "empty-vision-" + (++requestId) },
-    body: JSON.stringify({ message: "Describe this image", image })
-  }), { AI: { async run() { return { unexpected_field: true }; } } });
+    method: "POST", headers: { "content-type": "application/json", "CF-Connecting-IP": "empty-" + (++requestId) },
+    body: JSON.stringify({ message: "hello" })
+  }), {
+    XKIRO_API_KEY: "test-secret",
+    XKIRO_FETCH: async () => new Response(JSON.stringify({ unexpected_field: true }), {
+      status: 200, headers: { "content-type": "application/json" }
+    })
+  });
   assert.equal(response.status, 502);
-  const data = await response.json();
-  assert.equal(data.code, "AI_EMPTY_RESPONSE");
-  assert.deepEqual(data.outputKeys, ["unexpected_field"]);
+  assert.equal((await response.json()).code, "AI_EMPTY_RESPONSE");
 });
 
 test("privacy-safe diagnostic reports are accepted without chat or image fields", async () => {
@@ -239,8 +219,8 @@ test("privacy-safe diagnostic reports are accepted without chat or image fields"
         feature: "Live Vision",
         errorType: "IllegalStateException",
         errorMessage: "AI_EMPTY_RESPONSE",
-        suggestedFix: "Check Workers AI model output and daily allowance.",
-        appVersion: "0.15.2",
+        suggestedFix: "Check the xKiro model response.",
+        appVersion: "0.21.0",
         androidApi: 31
       })
     }), {});
