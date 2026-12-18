@@ -10,6 +10,8 @@ import java.nio.ByteOrder
 import kotlin.math.sqrt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 
 /**
  * Records one speech turn from the microphone.
@@ -49,6 +51,7 @@ internal object JarvisAudioCapture {
         var totalMs = 0
         var noiseFloorRms = 25.0
         var speechThreshold = MIN_SPEECH_RMS_THRESHOLD
+        val coroutineContext = currentCoroutineContext()
 
         try {
             check(recorder.state == AudioRecord.STATE_INITIALIZED) {
@@ -56,6 +59,7 @@ internal object JarvisAudioCapture {
             }
             recorder.startRecording()
             while (totalMs < MAX_TURN_MS && (if (started) quietMs < END_SILENCE_MS else noSpeechMs < NO_SPEECH_TIMEOUT_MS)) {
+                coroutineContext.ensureActive()
                 val count = recorder.read(samples, 0, samples.size, AudioRecord.READ_BLOCKING)
                 if (count <= 0) continue
                 totalMs += count * 1000 / SAMPLE_RATE
