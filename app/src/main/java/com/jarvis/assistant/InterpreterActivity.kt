@@ -1,44 +1,87 @@
 package com.jarvis.assistant
 
-import android.content.Intent
 import android.os.Bundle
-import android.speech.RecognitionListener
-import android.speech.RecognizerIntent
-import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 import java.util.Locale
 
 private val InterpreterCyan = Color(0xFF58DFFF)
 private val InterpreterDark = Color(0xFF07111B)
+private val InterpreterPanel = Color(0xFF132331)
+
+private data class InterpreterLanguage(
+    val name: String,
+    val tag: String,
+    val whisperCode: String
+)
+
+private val interpreterLanguages = listOf(
+    InterpreterLanguage("English", "en-US", "en"),
+    InterpreterLanguage("Farsi", "fa-IR", "fa"),
+    InterpreterLanguage("Spanish", "es-ES", "es"),
+    InterpreterLanguage("Arabic", "ar-SA", "ar"),
+    InterpreterLanguage("Urdu", "ur-PK", "ur"),
+    InterpreterLanguage("Hindi", "hi-IN", "hi"),
+    InterpreterLanguage("Pashto", "ps-AF", "ps"),
+    InterpreterLanguage("French", "fr-FR", "fr"),
+    InterpreterLanguage("German", "de-DE", "de"),
+    InterpreterLanguage("Russian", "ru-RU", "ru"),
+    InterpreterLanguage("Chinese", "zh-CN", "zh"),
+    InterpreterLanguage("Japanese", "ja-JP", "ja"),
+    InterpreterLanguage("Turkish", "tr-TR", "tr"),
+    InterpreterLanguage("Italian", "it-IT", "it"),
+    InterpreterLanguage("Portuguese", "pt-PT", "pt")
+)
+
+private fun resolveInterpreterLanguage(value: String): InterpreterLanguage? {
+    val normalized = value.trim().lowercase(Locale.ROOT)
+        .replace(Regex("[^a-z]"), "")
+    val alias = when (normalized) {
+        "persian", "farsi", "فارسی" -> "farsi"
+        "mandarin" -> "chinese"
+        else -> normalized
+    }
+    return interpreterLanguages.firstOrNull {
+        it.name.lowercase(Locale.ROOT) == alias ||
+            it.tag.lowercase(Locale.ROOT).replace("-", "") == normalized
+    }
+}
 
 class InterpreterActivity : ComponentActivity() {
-    private var recognizer: SpeechRecognizer? = null
-    private var tts: TextToSpeech? = null
-    private val sessionHistory = mutableListOf<Pair<String, String>>()
     private val activityScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private var readyForSpeech = false
-    private var currentTargetLanguage = "es-ES"
-    private var currentSourceLanguage = "en-US"
+    private var captureJob: kotlinx.coroutines.Job? = null
+    private var speechJob: kotlinx.coroutines.Job? = null
+    private var englishVoice: JarvisSpeechEngine? = null
+    private var farsiVoice: JarvisPersianSpeechEngine? = null
+    private var activeOfflineLanguage: String? = null
+    private var tts: TextToSpeech? = null
+    private var ttsReady = false
+    private val sessionHistory = mutableListOf<Pair<String, String>>()
+    private var currentTargetLanguage = interpreterLanguages[1]
     private var onStatus: ((String) -> Unit)? = null
     private var onHeard: ((String) -> Unit)? = null
     private var onTranslated: ((String) -> Unit)? = null
@@ -46,14 +89,16 @@ class InterpreterActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), 7301)
-        }
         tts = TextToSpeech(this) { status ->
-            if (status == TextToSpeech.SUCCESS) tts?.language = Locale.US
+            ttsReady = status == TextToSpeech.SUCCESS
+            if (ttsReady) tts?.language = Locale.US
         }
         setContent {
-            MaterialTheme(colorScheme = darkColorScheme(primary = InterpreterCyan, background = InterpreterDark, surface = Color(0xFF132331))) {
+            MaterialTheme(colorScheme = darkColorScheme(
+                primary = InterpreterCyan,
+                background = InterpreterDark,
+                surface = InterpreterPanel
+            )) {
                 InterpreterScreen(
                     onListen = { source, target, heard, translated, status, error ->
                         startListening(source, target, heard, translated, status, error)
@@ -66,111 +111,149 @@ class InterpreterActivity : ComponentActivity() {
     }
 
     private fun startListening(
-        source: String, target: String,
-        heard: (String) -> Unit, translated: (String) -> Unit,
-        status: (String) -> Unit, error: (String) -> Unit
+        source: InterpreterLanguage,
+        target: InterpreterLanguage,
+        heard: (String) -> Unit,
+        translated: (String) -> Unit,
+        status: (String) -> Unit,
+        error: (String) -> Unit
     ) {
-        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
-            error("Speech recognition is unavailable on this device.")
+        if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            error("Allow microphone permission for JARVIS, then tap the language button again.")
+            requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), 7301)
             return
         }
         stopAudio()
-        currentSourceLanguage = source
         currentTargetLanguage = target
         onHeard = heard
         onTranslated = translated
         onStatus = status
         onError = error
-        try {
-            recognizer?.destroy()
-            recognizer = SpeechRecognizer.createSpeechRecognizer(this).also { speech ->
-                speech.setRecognitionListener(object : RecognitionListener {
-                    override fun onReadyForSpeech(params: Bundle?) { readyForSpeech = true; onStatus?.invoke("Listening…") }
-                    override fun onBeginningOfSpeech() { onStatus?.invoke("Hearing speech…") }
-                    override fun onRmsChanged(rmsdB: Float) {}
-                    override fun onBufferReceived(buffer: ByteArray?) {}
-                    override fun onEndOfSpeech() { onStatus?.invoke("Translating…") }
-                    override fun onError(errorCode: Int) {
-                        val message = when (errorCode) {
-                            SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "No clear speech detected. Tap the language button and try again."
-                            SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "Speech recognizer is busy. Try again."
-                            else -> "Speech recognition error ($errorCode). Check microphone permission and speech services."
-                        }
-                        onError?.invoke(message)
-                        onStatus?.invoke("Ready")
-                    }
-                    override fun onResults(results: Bundle?) {
-                        val phrase = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
-                        if (phrase.isNotBlank()) {
-                            onHeard?.invoke(phrase)
-                            translate(phrase, currentSourceLanguage, currentTargetLanguage)
-                        } else onStatus?.invoke("Ready")
-                    }
-                    override fun onPartialResults(partialResults: Bundle?) {
-                        val partial = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
-                        if (partial.isNotBlank()) {
-                            // A new speaker taking the floor interrupts any translation currently being spoken.
-                            tts?.stop()
-                            onStatus?.invoke("Listening…")
-                        }
-                    }
-                    override fun onEvent(eventType: Int, params: Bundle?) {}
-                })
-                val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, source)
-                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, source)
-                    putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-                    putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
-                }
-                speech.startListening(intent)
-            }
-        } catch (e: Exception) {
-            error(e.message ?: "Could not start speech recognition.")
-        }
-    }
-
-    private fun translate(phrase: String, source: String, target: String) {
-        onStatus?.invoke("Translating…")
-        activityScope.launch {
+        captureJob = activityScope.launch {
             try {
-                val instruction = "Translate the following spoken message from language code $source into language code $target. Return only the translation, preserving meaning, names, numbers, and tone. Use the recent conversation for context. Do not answer the message. Text: $phrase"
-                // Keep a short, in-memory bilingual context so pronouns and follow-up phrases
-                // are interpreted in the conversation rather than as unrelated sentences.
-                val contextTurns = sessionHistory.takeLast(8)
-                val result = CloudAiClient.reply(instruction, contextTurns, "under18")
-                sessionHistory.add("[$source] $phrase" to "[$target] $result")
-                while (sessionHistory.size > 12) sessionHistory.removeAt(0)
-                onTranslated?.invoke(result)
-                onStatus?.invoke("Translation ready")
-                speak(result, target)
-            } catch (e: Exception) {
-                onError?.invoke("Translation failed: ${e.message ?: "unknown error"}")
-                onStatus?.invoke("Ready")
+                status("Listening in ${source.name}…")
+                val wav = JarvisAudioCapture.captureTurn(this@InterpreterActivity)
+                    ?: throw IllegalStateException("I didn't hear speech. Please try again.")
+                status("Recognizing ${source.name} speech…")
+                val phrase = CloudAiClient.transcribeWav(wav, source.whisperCode)
+                if (phrase.isBlank()) throw IllegalStateException("No clear speech was recognized.")
+                heard(phrase)
+                translate(phrase, source, target)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                error(failure.message ?: "Speech recognition failed. Please try again.")
+                status("Ready")
+            } finally {
+                captureJob = null
             }
         }
     }
 
-    private fun speak(text: String, language: String) {
-        val locale = Locale.forLanguageTag(language)
-        val result = tts?.setLanguage(locale)
-        if (result == TextToSpeech.LANG_MISSING_DATA || result == TextToSpeech.LANG_NOT_SUPPORTED) {
-            onError?.invoke("Text-to-speech does not support ${locale.displayLanguage} on this phone. Install its voice data in Android settings.")
+    private suspend fun translate(
+        phrase: String,
+        source: InterpreterLanguage,
+        target: InterpreterLanguage
+    ) {
+        onStatus?.invoke("Translating ${source.name} to ${target.name}…")
+        try {
+            val instruction = """
+                Translate the following spoken message from ${source.name} into ${target.name}.
+                Return only the translation, in the normal writing system used for ${target.name}.
+                Preserve the speaker's meaning, names, numbers, politeness and tone.
+                Do not answer the message and do not add an explanation.
+                Recent bilingual context may help resolve references:
+                ${sessionHistory.takeLast(6).joinToString("\n") { (a, b) -> "Earlier: $a\nTranslation: $b" }}
+                Spoken message: $phrase
+            """.trimIndent()
+            val result = CloudAiClient.reply(instruction, emptyList(), "under18")
+            sessionHistory.add("[${source.name}] $phrase" to "[${target.name}] $result")
+            while (sessionHistory.size > 12) sessionHistory.removeAt(0)
+            onTranslated?.invoke(result)
+            onStatus?.invoke("Translation ready • speaking aloud")
+            speak(result, target)
+        } catch (failure: Exception) {
+            onError?.invoke("Translation failed: ${failure.message ?: "unknown error"}")
+            onStatus?.invoke("Ready")
+        }
+    }
+
+    private fun speak(text: String, language: InterpreterLanguage) {
+        speechJob?.cancel()
+        speechJob = activityScope.launch {
+            try {
+                when (language.whisperCode) {
+                    "en" -> {
+                        releaseOfflineVoiceExcept("en")
+                        val engine = englishVoice ?: withContext(Dispatchers.IO) {
+                            JarvisSpeechEngine(applicationContext).also { it.initialize() }
+                        }.also { englishVoice = it }
+                        engine.speak(text)
+                    }
+                    "fa" -> {
+                        releaseOfflineVoiceExcept("fa")
+                        val engine = farsiVoice ?: withContext(Dispatchers.IO) {
+                            JarvisPersianSpeechEngine(applicationContext).also { it.initialize() }
+                        }.also { farsiVoice = it }
+                        engine.speak(text)
+                    }
+                    else -> speakWithAndroidVoice(text, language)
+                }
+                onStatus?.invoke("Translation spoken • ready")
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                onError?.invoke("Could not play the ${language.name} voice: ${failure.message ?: "voice playback failed"}")
+                onStatus?.invoke("Translation ready • voice unavailable")
+            }
+        }
+    }
+
+    private fun releaseOfflineVoiceExcept(language: String) {
+        if (activeOfflineLanguage == language) return
+        if (language != "en") {
+            englishVoice?.close()
+            englishVoice = null
+        }
+        if (language != "fa") {
+            farsiVoice?.close()
+            farsiVoice = null
+        }
+        activeOfflineLanguage = language
+    }
+
+    private fun speakWithAndroidVoice(text: String, language: InterpreterLanguage) {
+        val engine = tts
+        if (!ttsReady || engine == null) {
+            onError?.invoke("The Android speech service is not ready. English and Farsi voices are built into JARVIS.")
             return
         }
-        tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "jarvis-interpreter")
+        val locale = Locale.forLanguageTag(language.tag)
+        val result = engine.setLanguage(locale)
+        if (result == TextToSpeech.LANG_MISSING_DATA || result == TextToSpeech.LANG_NOT_SUPPORTED) {
+            onError?.invoke("This phone has no installed ${language.name} voice. JARVIS includes offline English and Farsi voices.")
+            return
+        }
+        engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, "jarvis-interpreter")
     }
 
     private fun stopAudio() {
-        recognizer?.cancel()
+        captureJob?.cancel()
+        captureJob = null
+        speechJob?.cancel()
+        speechJob = null
+        englishVoice?.stop()
+        farsiVoice?.stop()
         tts?.stop()
-        readyForSpeech = false
+        onStatus?.invoke("Stopped")
     }
 
     override fun onDestroy() {
         stopAudio()
-        recognizer?.destroy()
-        recognizer = null
+        englishVoice?.close()
+        farsiVoice?.close()
+        englishVoice = null
+        farsiVoice = null
         tts?.shutdown()
         tts = null
         activityScope.cancel()
@@ -180,27 +263,26 @@ class InterpreterActivity : ComponentActivity() {
 
 @Composable
 private fun InterpreterScreen(
-    onListen: (String, String, (String) -> Unit, (String) -> Unit, (String) -> Unit, (String) -> Unit) -> Unit,
+    onListen: (InterpreterLanguage, InterpreterLanguage, (String) -> Unit, (String) -> Unit, (String) -> Unit, (String) -> Unit) -> Unit,
     onStop: () -> Unit,
-    onSpeak: (String, String) -> Unit
+    onSpeak: (String, InterpreterLanguage) -> Unit
 ) {
-    var firstLanguage by remember { mutableStateOf("en-US") }
-    var secondLanguage by remember { mutableStateOf("es-ES") }
+    var firstLanguage by remember { mutableStateOf("English") }
+    var secondLanguage by remember { mutableStateOf("Farsi") }
     var heard by remember { mutableStateOf("") }
     var translated by remember { mutableStateOf("") }
-    var translatedLanguage by remember { mutableStateOf("es-ES") }
+    var translatedLanguage by remember { mutableStateOf(interpreterLanguages[1]) }
     var status by remember { mutableStateOf("Ready") }
     var error by remember { mutableStateOf("") }
     var saveTranscript by remember { mutableStateOf(false) }
     var transcript by remember { mutableStateOf(mutableListOf<Pair<String, String>>()) }
-    val scope = rememberCoroutineScope()
     val context = androidx.compose.ui.platform.LocalContext.current
     val prefs = remember { context.getSharedPreferences("jarvis_interpreter", android.content.Context.MODE_PRIVATE) }
 
     LaunchedEffect(Unit) {
         val saved = prefs.getString("saved_transcript", null)
         if (!saved.isNullOrBlank()) {
-            try {
+            runCatching {
                 val arr = JSONArray(saved)
                 val loaded = mutableListOf<Pair<String, String>>()
                 for (i in 0 until arr.length()) {
@@ -208,13 +290,25 @@ private fun InterpreterScreen(
                     loaded.add(row.optString("heard") to row.optString("translated"))
                 }
                 transcript = loaded
-            } catch (_: Exception) { }
+            }
         }
     }
 
-    fun begin(source: String, target: String) {
-        translatedLanguage = target
+    fun begin(sourceText: String, targetText: String) {
+        val source = resolveInterpreterLanguage(sourceText)
+        val target = resolveInterpreterLanguage(targetText)
+        if (source == null || target == null) {
+            error = "Enter supported language names, such as English, Farsi, Spanish, or Arabic."
+            status = "Check language names"
+            return
+        }
+        if (source.whisperCode == target.whisperCode) {
+            error = "Choose two different languages."
+            status = "Check language selection"
+            return
+        }
         error = ""
+        translatedLanguage = target
         onListen(source, target,
             { heard = it },
             { result ->
@@ -231,53 +325,85 @@ private fun InterpreterScreen(
     }
 
     Column(
-        Modifier.fillMaxSize().background(InterpreterDark).verticalScroll(rememberScrollState()).padding(20.dp)
+        Modifier.fillMaxSize()
+            .background(InterpreterDark)
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 18.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Text("JARVIS INTERPRETER", color = InterpreterCyan, fontSize = 22.sp)
-        Text("TWO-WAY VOICE TRANSLATION", color = Color.LightGray, fontSize = 10.sp, letterSpacing = 2.sp)
-        Spacer(Modifier.height(18.dp))
-        Text("Language A (spoken)", color = Color.LightGray)
-        OutlinedTextField(firstLanguage, { firstLanguage = it }, modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("Language code, e.g. en-US") })
-        Text("Language B (translation)", color = Color.LightGray, modifier = Modifier.padding(top = 10.dp))
-        OutlinedTextField(secondLanguage, { secondLanguage = it }, modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("Language code, e.g. es-ES") })
-        Spacer(Modifier.height(12.dp))
-        Text("Tap the matching button when each person speaks. JARVIS translates and reads the result aloud.", color = Color(0xFFB3C4D0), fontSize = 13.sp)
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = { begin(firstLanguage, secondLanguage) }, modifier = Modifier.weight(1f)) { Text("A → B") }
-            Button(onClick = { begin(secondLanguage, firstLanguage) }, modifier = Modifier.weight(1f)) { Text("B → A") }
-        }
-        OutlinedButton(onClick = onStop, modifier = Modifier.fillMaxWidth()) { Text("STOP LISTENING / SPEECH") }
-        Text("Status: $status", color = InterpreterCyan, modifier = Modifier.padding(top = 8.dp))
-        if (error.isNotBlank()) Text(error, color = Color(0xFFFFB4AB), modifier = Modifier.padding(top = 8.dp))
-        Spacer(Modifier.height(16.dp))
-        Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF132331)), modifier = Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(14.dp)) {
-                Text("HEARD", color = Color.LightGray, fontSize = 11.sp)
-                Text(heard.ifBlank { "Waiting for speech…" }, color = Color.White)
-                Spacer(Modifier.height(10.dp))
-                Text("TRANSLATION", color = InterpreterCyan, fontSize = 11.sp)
-                Text(translated.ifBlank { "Translation appears here." }, color = Color.White)
-                if (translated.isNotBlank()) TextButton(onClick = { onSpeak(translated, translatedLanguage) }) { Text("Repeat translation") }
+        Text("JARVIS", color = InterpreterCyan, fontSize = 12.sp, letterSpacing = 3.sp, fontWeight = FontWeight.Bold)
+        Text("LIVE TRANSLATOR", color = Color.White, fontSize = 25.sp, fontWeight = FontWeight.Bold)
+        Text("Speak in one language and hear the translation aloud.", color = Color(0xFFB3C4D0), fontSize = 13.sp)
+        Card(colors = CardDefaults.cardColors(containerColor = InterpreterPanel), shape = RoundedCornerShape(18.dp)) {
+            Column(Modifier.fillMaxWidth().padding(15.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                Text("LANGUAGES", color = InterpreterCyan, fontSize = 11.sp, letterSpacing = 1.5.sp, fontWeight = FontWeight.Bold)
+                OutlinedTextField(
+                    value = firstLanguage,
+                    onValueChange = { firstLanguage = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    label = { Text("Spoken language") },
+                    placeholder = { Text("English") }
+                )
+                OutlinedTextField(
+                    value = secondLanguage,
+                    onValueChange = { secondLanguage = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    label = { Text("Translate to") },
+                    placeholder = { Text("Farsi") }
+                )
+                Text("Type language names, not language codes. Farsi and Persian are both accepted.", color = Color(0xFF9CB3C3), fontSize = 11.sp)
+                Button(
+                    onClick = { begin(firstLanguage, secondLanguage) },
+                    modifier = Modifier.fillMaxWidth().height(50.dp),
+                    shape = RoundedCornerShape(13.dp)
+                ) { Text("${firstLanguage.trim()}  →  ${secondLanguage.trim()}", fontWeight = FontWeight.Bold) }
+                OutlinedButton(
+                    onClick = { begin(secondLanguage, firstLanguage) },
+                    modifier = Modifier.fillMaxWidth().height(46.dp),
+                    shape = RoundedCornerShape(13.dp)
+                ) { Text("${secondLanguage.trim()}  →  ${firstLanguage.trim()}") }
+                OutlinedButton(onClick = onStop, modifier = Modifier.fillMaxWidth()) { Text("STOP LISTENING / SPEECH") }
+                Text("Status: $status", color = InterpreterCyan, fontSize = 12.sp)
+                if (error.isNotBlank()) Text(error, color = Color(0xFFFFB4AB), fontSize = 12.sp)
             }
         }
-        Spacer(Modifier.height(12.dp))
-        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-            Checkbox(checked = saveTranscript, onCheckedChange = { saveTranscript = it })
-            Text("Save transcript on this phone", color = Color.White, fontSize = 13.sp)
+        Card(colors = CardDefaults.cardColors(containerColor = InterpreterPanel), shape = RoundedCornerShape(18.dp)) {
+            Column(Modifier.fillMaxWidth().padding(15.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("CONVERSATION", color = InterpreterCyan, fontSize = 11.sp, letterSpacing = 1.5.sp, fontWeight = FontWeight.Bold)
+                Text("YOU SAID", color = Color(0xFF9CB3C3), fontSize = 10.sp)
+                Text(heard.ifBlank { "Waiting for speech…" }, color = Color.White, fontSize = 15.sp)
+                HorizontalDivider(color = Color(0xFF2B4355))
+                Text("TRANSLATION", color = InterpreterCyan, fontSize = 10.sp)
+                Text(translated.ifBlank { "Your translated text will appear here." }, color = Color.White, fontSize = 17.sp)
+                if (translated.isNotBlank()) {
+                    OutlinedButton(onClick = { onSpeak(translated, translatedLanguage) }, modifier = Modifier.fillMaxWidth()) {
+                        Text("Play translation again")
+                    }
+                }
+            }
         }
-        Text("Only new turns are saved after you enable this. Ask everyone before saving a conversation. Transcripts stay on this device until cleared.", color = Color(0xFF9FB2C2), fontSize = 11.sp)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = {
-                transcript = mutableListOf()
-                prefs.edit().remove("saved_transcript").apply()
-                heard = ""; translated = ""
-            }) { Text("Clear saved transcript") }
-        }
-        if (transcript.isNotEmpty()) {
-            Text("SAVED SESSION", color = InterpreterCyan, modifier = Modifier.padding(top = 12.dp))
-            transcript.forEachIndexed { index, pair ->
-                Text("${index + 1}. ${pair.first}", color = Color.White, modifier = Modifier.padding(top = 6.dp))
-                Text(pair.second, color = Color(0xFFB8DCE8))
+        Card(colors = CardDefaults.cardColors(containerColor = InterpreterPanel), shape = RoundedCornerShape(18.dp)) {
+            Column(Modifier.fillMaxWidth().padding(12.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = saveTranscript, onCheckedChange = { saveTranscript = it })
+                    Text("Save transcript on this phone", color = Color.White, fontSize = 12.sp)
+                }
+                Text("Only new turns are saved after you enable this. Ask everyone before saving a conversation.", color = Color(0xFF9CB3C3), fontSize = 10.sp)
+                OutlinedButton(onClick = {
+                    transcript = mutableListOf()
+                    prefs.edit().remove("saved_transcript").apply()
+                    heard = ""
+                    translated = ""
+                }) { Text("Clear saved transcript") }
+                if (transcript.isNotEmpty()) {
+                    Text("SAVED SESSION", color = InterpreterCyan, modifier = Modifier.padding(top = 8.dp))
+                    transcript.forEachIndexed { index, pair ->
+                        Text("${index + 1}. ${pair.first}", color = Color.White, modifier = Modifier.padding(top = 6.dp))
+                        Text(pair.second, color = Color(0xFFB8DCE8))
+                    }
+                }
             }
         }
     }
