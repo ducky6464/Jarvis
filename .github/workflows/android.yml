@@ -38,7 +38,7 @@ jobs:
           });
           const data = await response.json();
           if (!response.ok) {
-            if (response.status === 429 && \/xKiro free-model allowance\/i.test(data.error || "")) {
+            if (response.status === 429 && /xKiro free-model allowance/i.test(data.error || "")) {
               console.log("Live vision model test deferred: the xKiro free-model allowance is exhausted. The APK build will continue; vision must be retested after the daily reset.");
             } else {
               throw new Error(`Live vision request failed (${response.status}): ${JSON.stringify(data)}`);
