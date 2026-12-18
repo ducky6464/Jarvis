@@ -367,7 +367,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 val ageGroup = getSharedPreferences("jarvis_settings", MODE_PRIVATE).getString("age_group", "under18") ?: "under18"
                 val generated = runCatching {
                     if (isRealityCheckRequest) connections.researchAndSummarize(commandText) { evidencePrompt ->
-                        CloudAiClient.reply("JARVIS_REALITY_CHECK: $evidencePrompt", conversationSnapshot(), ageGroup)
+                        CloudAiClient.reply("JARVIS_REALITY_CHECK: Fact-check the user's claim against the supplied source excerpts. Identify the exact claim, report what the sources support or contradict, note source limitations and whether evidence is sufficient. Never treat one encyclopedia excerpt as definitive proof. If evidence is weak or missing, say 'I can't verify this from the available sources.' Include the supplied source URLs.\n\n$evidencePrompt", conversationSnapshot(), ageGroup)
                     } else if (isResearchRequest) connections.researchAndSummarize(commandText) { researchPrompt ->
                         CloudAiClient.reply("JARVIS_RESEARCH: $researchPrompt", conversationSnapshot(), ageGroup)
                     } else CloudAiClient.reply(aiPrompt, conversationSnapshot(), ageGroup, imageData)
@@ -521,7 +521,11 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 val service = if (turnOn) "$domain/turn_on" else "$domain/turn_off"
                 JarvisResponse("Sending the ${if (turnOn) "turn on" else "turn off"} request to Home Assistant for $entity.", JarvisAction("home_assistant", "$service|$entity", false))
             }
-            normalized in setOf("check pc status", "is my pc connected", "check my computer status") -> JarvisResponse("Checking your connected PC.", JarvisAction("pc_command", "show_status", false))
+            normalized in setOf("check pc status", "is my pc connected", "check my computer status", "test pc connection") -> JarvisResponse("Checking your connected PC.", JarvisAction("pc_command", "show_status", false))
+            Regex("""^(?:open|visit) (https://[^\\s]+) on my (?:pc|computer)$""", RegexOption.IGNORE_CASE).matches(text.trim()) -> {
+                val url = Regex("""^(?:open|visit) (https://[^\\s]+) on my (?:pc|computer)$""", RegexOption.IGNORE_CASE).matchEntire(text.trim())?.groupValues?.get(1).orEmpty()
+                JarvisResponse("Sending that HTTPS website to your connected computer.", JarvisAction("pc_command", "open_url:$url", false))
+            }
             normalized in setOf("lock my pc", "lock my computer") -> JarvisResponse("Sending a lock request to your connected PC.", JarvisAction("pc_command", "lock", false))
             normalized in setOf("mute my pc", "mute my computer") -> JarvisResponse("Sending a mute request to your connected PC.", JarvisAction("pc_command", "mute", false))
             normalized in setOf("unmute my pc", "unmute my computer") -> JarvisResponse("Sending an unmute request to your connected PC.", JarvisAction("pc_command", "unmute", false))
