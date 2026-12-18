@@ -277,7 +277,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             startService(Intent(this, JarvisWakeWordService::class.java).setAction(JarvisWakeWordService.ACTION_PAUSE))
         }
         // Let the service cancel its recognizer before MainActivity claims the microphone.
-        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(onPaused, 300)
+        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(onPaused, 150)
     }
 
     private fun resumeWakeListenerIfNeeded() {
