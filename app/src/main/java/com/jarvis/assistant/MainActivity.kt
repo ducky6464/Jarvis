@@ -23,6 +23,11 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.Canvas
 import androidx.compose.animation.core.LinearEasing
@@ -68,7 +73,17 @@ import java.util.Locale
 import java.net.HttpURLConnection
 import java.net.URL
 
-private data class ChatMessage(val text: String, val fromUser: Boolean)
+private data class ChatMessage(
+    val text: String,
+    val fromUser: Boolean,
+    val visualPayload: JarvisVisualPayload? = null
+)
+
+private fun assistantMessage(reply: String): ChatMessage {
+    val visual = JarvisVisualSearch.decode(reply)
+    return if (visual == null) ChatMessage(reply, false)
+    else ChatMessage(visual.summary, false, visual)
+}
 private data class JarvisAction(val type: String, val value: String, val needsConfirmation: Boolean)
 private data class JarvisResponse(val reply: String, val action: JarvisAction?)
 
@@ -143,6 +158,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         automation = JarvisAutomation(applicationContext)
         connections = JarvisConnections(applicationContext)
         predictor = JarvisPredictor(applicationContext)
+        utilities = JarvisUtilities(applicationContext)
         refreshNotifications()
         setContent {
             JarvisScreen(
@@ -319,6 +335,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private lateinit var automation: JarvisAutomation
     private lateinit var connections: JarvisConnections
     private lateinit var predictor: JarvisPredictor
+    private lateinit var utilities: JarvisUtilities
 
     private fun handleMessage(text: String, imageUri: Uri?, callback: (String) -> Unit) {
         // Spoken-output commands are handled locally instead of being sent to cloud AI.
@@ -381,21 +398,26 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             callback(JarvisSystemIntelligence.snapshot(this))
             return
         }
+
+        val utilityReply = utilities.process(text)
+        if (utilityReply != null) {
+            addConversationTurn(text, utilityReply)
+            callback(utilityReply)
+            return
+        }
         if (normalizedLocalRequest in setOf("what should i do now", "predict my next action")) {
             callback(predictor.suggestion())
             return
         }
-        if (normalizedLocalRequest in setOf("what can you do", "what are your abilities", "what are your capabilities", "list your abilities", "list your capabilities", "show me your features")) {
+        if (normalizedLocalRequest in setOf(
+                "what can you do", "what are your abilities", "what are your capabilities",
+                "list your abilities", "list your capabilities", "show me your features",
+                "show me 100 capabilities", "show your 100 capabilities", "list 100 capabilities"
+            )) {
             callback(
-                "JARVIS APP CAPABILITIES (from the installed Android code)\\n" +
-                "• Local phone commands: app launching, navigation controls, alarms, timers, reminders and supported settings actions.\\n" +
-                "• Device diagnostics: Android version, network, speech provider, microphone permission, text-to-speech, accessibility and notification access.\\n" +
-                "• Device status: RAM, storage, battery and network snapshot.\\n" +
-                "• Screen awareness and visual app guidance: requires Accessibility permission and may be blocked by secure apps.\\n" +
-                "• Live Vision: camera preview and user-triggered still-frame analysis, when the Live Vision screen is installed and camera permission is granted.\\n" +
-                "• Routines, notification reading, clipboard reading and daily briefing: require their relevant setup or permissions.\\n" +
-                "• Optional integrations: Home Assistant and PC companion require user configuration.\\n" +
-                "Cloud AI is used for open-ended language, explanations, image interpretation and research. It does not determine which Android actions are implemented."
+                JarvisCapabilityCatalog.directoryText() +
+                "\\n\\nANDROID FEATURES ALREADY IN THE APP\\n" +
+                "Voice wake word and multi-turn voice sessions; offline British voice output; live camera/image understanding; visual web-reference search; web search links; app launching; supported phone settings; alarms, timers and reminders; private on-device memory; routines; task lists; calculator and unit conversion; notifications and calendar briefing; accessibility-based screen guidance; and optional Home Assistant or PC companion connections. Some features need Android permissions or connection setup."
             )
             return
         }
@@ -429,6 +451,26 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         }
         val commandText = brain.resolveLearnedPhrase(text) ?: text
         scope.launch {
+            val visualQuery = if (imageUri == null) JarvisVisualSearch.queryFromRequest(commandText) else null
+            if (visualQuery != null) {
+                val visual = runCatching { JarvisVisualSearch.search(visualQuery) }.getOrElse { failure ->
+                    JarvisVisualPayload(
+                        visualQuery,
+                        "Visual search failed: ${failure.message ?: "the search services could not be reached."}",
+                        emptyList(),
+                        emptyList()
+                    )
+                }
+                val resultNames = (visual.images + visual.articles).take(12)
+                    .joinToString("; ") { it.title }
+                addConversationTurn(
+                    text,
+                    visual.summary + if (resultNames.isBlank()) "" else "\\nSearch results: $resultNames"
+                )
+                callback(JarvisVisualSearch.encode(visual))
+                return@launch
+            }
+
             val commandResponse = localResponse(commandText, JarvisScreenContext.snapshot())
             val normalizedCommand = commandText.trim().lowercase(Locale.ROOT).trimEnd('?', '.', '!', ' ')
             val asksAboutScreen = normalizedCommand in setOf(
@@ -462,7 +504,9 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             val isSimulationRequest = Regex("""(?i)\b(simulate|simulation|model what happens|what would happen if)\b""").containsMatchIn(normalizedAiRequest)
             val isCodeDebugRequest = Regex("""(?i)\b(debug this code|debug my code|review this code|find bugs in|fix this code|analyze this code)\b""").containsMatchIn(normalizedAiRequest)
             val isRealityCheckRequest = Regex("""(?i)\b(fact check|fact-check|verify this claim|check if this is true|is this actually true|reality check)\b""").containsMatchIn(normalizedAiRequest)
+            val capabilityPrompt = JarvisCapabilityCatalog.promptFor(commandText)
             val aiPrompt = when {
+                capabilityPrompt != null -> capabilityPrompt
                 asksAboutScreen -> {
                     val visualNote = if (imageData == null) "\nA visual screenshot was not available. Do not guess about icons, images, layout, or other visual details."
                         else "\nA screenshot of the current phone display is attached. Describe only what is visibly shown."
@@ -1354,7 +1398,7 @@ private fun JarvisScreen(
             messages.add(ChatMessage("Summarize selected file", true))
             val responseIndex = messages.size
             messages.add(ChatMessage("Reading file…", false))
-            onFileSelected(uri) { messages[responseIndex] = ChatMessage(it, false) }
+            onFileSelected(uri) { messages[responseIndex] = assistantMessage(it) }
         }
     }
     LaunchedEffect(initialImageUri) {
@@ -1418,10 +1462,11 @@ private fun JarvisScreen(
         val image = selectedImage
         selectedImage = null
         onSend(phrase, image) { reply ->
-            messages[responseIndex] = ChatMessage(reply, false)
-            if (!isJarvisProgressUpdate(reply)) {
+            val assistant = assistantMessage(reply)
+            messages[responseIndex] = assistant
+            if (!isJarvisProgressUpdate(assistant.text)) {
                 if (continueSession && voiceSessionActive) {
-                    onSpeakAndThen(reply) {
+                    onSpeakAndThen(assistant.text) {
                         if (voiceSessionActive) startSessionListening()
                     }
                 } else {
@@ -1490,8 +1535,9 @@ private fun JarvisScreen(
                 val responseIndex = messages.size
                 messages.add(ChatMessage("Thinking…", false))
                 onSend(command, null) { reply ->
-                    messages[responseIndex] = ChatMessage(reply, false)
-                    if (!isJarvisProgressUpdate(reply)) onSpeak(reply)
+                    val assistant = assistantMessage(reply)
+                    messages[responseIndex] = assistant
+                    if (!isJarvisProgressUpdate(assistant.text)) onSpeak(assistant.text)
                 }
             }
             onWakeCommandConsumed()
@@ -1573,6 +1619,7 @@ private fun JarvisScreen(
                                 Column(Modifier.padding(horizontal = 15.dp, vertical = 11.dp)) {
                                     Text(if (message.fromUser) "YOU" else "J.A.R.V.I.S", color = if (message.fromUser) Color(0xFF75B8D3) else Color(0xFF5DDFFF), style = MaterialTheme.typography.labelSmall, letterSpacing = 1.5.sp)
                                     Text(message.text, Modifier.padding(top = 5.dp), color = Color(0xFFEAF4FF))
+                                    message.visualPayload?.let { JarvisVisualResultsPanel(it) }
                                 }
                             }
                             if (!message.fromUser && message.text != "Thinking…") {
@@ -1602,6 +1649,7 @@ private fun JarvisScreen(
                 }
                 Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.Start) {
                     TextButton(onClick = { appContext.startActivity(Intent(appContext, LiveVisionActivity::class.java)) }) { Text("Live Vision") }
+                    TextButton(onClick = { input = "show me your features" }) { Text("100 Skills") }
                     TextButton(onClick = { imagePicker.launch("image/*") }) { Text("Attach image") }
                     TextButton(onClick = { filePicker.launch(arrayOf("text/*", "application/pdf", "application/json", "application/xml", "application/vnd.openxmlformats-officedocument.wordprocessingml.document")) }) { Text("Summarize file") }
                     if (selectedImage != null) TextButton(onClick = { selectedImage = null }) { Text("Remove") }
@@ -1620,7 +1668,7 @@ private fun JarvisScreen(
                             messages.add(ChatMessage("Thinking…", false))
                             val image = selectedImage
                             selectedImage = null
-                            onSend(phrase, image) { messages[responseIndex] = ChatMessage(it, false) }
+                            onSend(phrase, image) { messages[responseIndex] = assistantMessage(it) }
                         }
                     }) { Icon(Icons.Default.Send, contentDescription = "Send", tint = Color(0xFF54D6FF)) }
                 }
@@ -1783,4 +1831,149 @@ object JarvisNotificationStore {
         while (values.size > 50) values.removeLast()
     }
     @Synchronized fun latest(limit: Int): List<String> = values.take(limit)
+}
+
+
+@Composable
+private fun JarvisVisualResultsPanel(payload: JarvisVisualPayload) {
+    val context = LocalContext.current
+    val googleSearch = remember(payload.query) {
+        Uri.parse("https://www.google.com/search?q=" + Uri.encode(payload.query))
+    }
+    val googleImages = remember(payload.query) {
+        Uri.parse("https://www.google.com/search?tbm=isch&q=" + Uri.encode(payload.query))
+    }
+    Column(
+        modifier = Modifier
+            .width(278.dp)
+            .padding(top = 10.dp)
+            .animateContentSize(animationSpec = tween(180)),
+        verticalArrangement = Arrangement.spacedBy(7.dp)
+    ) {
+        Text(
+            "VISUAL SEARCH • " + payload.query.uppercase(Locale.ROOT),
+            color = Color(0xFF72E7FF),
+            style = MaterialTheme.typography.labelMedium,
+            letterSpacing = 1.sp
+        )
+        if (payload.images.isNotEmpty()) {
+            Text(
+                "IMAGE RESULTS • ${payload.images.size}",
+                color = Color(0xFF8BAFC2),
+                style = MaterialTheme.typography.labelSmall
+            )
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                items(payload.images, key = { it.pageUrl }) { item ->
+                    JarvisVisualResultCard(item)
+                }
+            }
+        }
+        if (payload.articles.isNotEmpty()) {
+            Text(
+                "REFERENCE RESULTS • ${payload.articles.size}",
+                color = Color(0xFF8BAFC2),
+                style = MaterialTheme.typography.labelSmall
+            )
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                items(payload.articles, key = { it.pageUrl }) { item ->
+                    JarvisVisualResultCard(item)
+                }
+            }
+        }
+        if (payload.images.isEmpty() && payload.articles.isEmpty()) {
+            Text(payload.summary, color = Color(0xFFCBD8E2), style = MaterialTheme.typography.bodySmall)
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            TextButton(
+                onClick = { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, googleSearch)) } }
+            ) { Text("Google Search", color = Color(0xFF70DFFF), style = MaterialTheme.typography.labelSmall) }
+            TextButton(
+                onClick = { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, googleImages)) } }
+            ) { Text("Google Images", color = Color(0xFF70DFFF), style = MaterialTheme.typography.labelSmall) }
+        }
+        Text(
+            "Cards use Wikimedia Commons images and Wikipedia reference pages. Google buttons open current Google results.",
+            color = Color(0xFF718A9A),
+            style = MaterialTheme.typography.labelSmall
+        )
+    }
+}
+
+@Composable
+private fun JarvisVisualResultCard(item: JarvisVisualEntry) {
+    val context = LocalContext.current
+    Surface(
+        modifier = Modifier
+            .width(202.dp)
+            .clickable {
+                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(item.pageUrl))) }
+            }
+            .animateContentSize(animationSpec = tween(160)),
+        color = Color(0xFF0B1D2A),
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.dp, Color(0xFF1D6179).copy(alpha = 0.8f))
+    ) {
+        Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            if (item.imageUrl.isNotBlank()) {
+                JarvisRemoteThumbnail(item.imageUrl)
+            } else {
+                Box(
+                    Modifier.fillMaxWidth().height(92.dp).background(Color(0xFF102B3A), RoundedCornerShape(8.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("REFERENCE", color = Color(0xFF5CCCEB), style = MaterialTheme.typography.labelSmall)
+                }
+            }
+            Text(item.title, color = Color(0xFFE6F5FF), style = MaterialTheme.typography.titleSmall, maxLines = 2)
+            Text(
+                item.description,
+                color = Color(0xFFB4C8D6),
+                style = MaterialTheme.typography.bodySmall,
+                maxLines = 4
+            )
+            Text(
+                item.source + if (item.license.isBlank()) "" else " • " + item.license,
+                color = Color(0xFF65CFEA),
+                style = MaterialTheme.typography.labelSmall,
+                maxLines = 2
+            )
+            Text("OPEN SOURCE ↗", color = Color(0xFF73DDF5), style = MaterialTheme.typography.labelSmall)
+        }
+    }
+}
+
+@Composable
+private fun JarvisRemoteThumbnail(imageUrl: String) {
+    val bitmap = produceState<Bitmap?>(initialValue = null, key1 = imageUrl) {
+        value = withContext(Dispatchers.IO) {
+            runCatching {
+                val connection = URL(imageUrl).openConnection() as HttpURLConnection
+                try {
+                    connection.connectTimeout = 6000
+                    connection.readTimeout = 7000
+                    connection.setRequestProperty("User-Agent", "JARVIS-Android/0.18.2")
+                    val size = connection.contentLength
+                    if (size > 2_000_000) null
+                    else connection.inputStream.use { BitmapFactory.decodeStream(it) }
+                } finally {
+                    connection.disconnect()
+                }
+            }.getOrNull()
+        }
+    }.value
+    if (bitmap != null) {
+        Image(
+            bitmap = bitmap.asImageBitmap(),
+            contentDescription = "Search result image",
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxWidth().height(116.dp)
+        )
+    } else {
+        Box(
+            Modifier.fillMaxWidth().height(116.dp).background(Color(0xFF102B3A), RoundedCornerShape(8.dp)),
+            contentAlignment = Alignment.Center
+        ) {
+            Text("LOADING VISUAL", color = Color(0xFF5CCCEB), style = MaterialTheme.typography.labelSmall)
+        }
+    }
 }
