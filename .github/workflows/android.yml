@@ -76,6 +76,31 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.9"
+      - name: Download local JARVIS voice models
+        run: |
+          mkdir -p app/libs app/src/main/assets
+          curl --fail --location --retry 3 \
+            https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-2.0.4.aar \
+            --output app/libs/sherpa-onnx-2.0.4.aar
+          curl --fail --location --retry 3 \
+            https://github.com/k2-fsa/sherpa-onnx/releases/download/kws-models/sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01-mobile.tar.bz2 \
+            --output /tmp/jarvis-kws.tar.bz2
+          tar -xjf /tmp/jarvis-kws.tar.bz2 -C app/src/main/assets
+          KWS_ENCODER=$(find app/src/main/assets -type f -name 'encoder-epoch-12-avg-2-chunk-16-left-64.onnx' -print -quit)
+          test -n "$KWS_ENCODER"
+          KWS_DIR=$(dirname "$KWS_ENCODER")
+          EXPECTED_KWS_DIR="app/src/main/assets/sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01"
+          if [ "$KWS_DIR" != "$EXPECTED_KWS_DIR" ]; then
+            mkdir -p "$(dirname "$EXPECTED_KWS_DIR")"
+            mv "$KWS_DIR" "$EXPECTED_KWS_DIR"
+          fi
+          curl --fail --location --retry 3 \
+            https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-en_GB-southern_english_male-medium-int8.tar.bz2 \
+            --output /tmp/jarvis-british-voice.tar.bz2
+          tar -xjf /tmp/jarvis-british-voice.tar.bz2 -C app/src/main/assets
+          test -s app/src/main/assets/vits-piper-en_GB-southern_english_male-medium-int8/en_GB-southern_english_male-medium.onnx
+          echo "Bundled KWS and British TTS models:"
+          du -sh app/src/main/assets/*
       - name: Build debug APK
         run: gradle --no-daemon :app:assembleDebug
       - name: Verify APK package, signature, alignment, and device compatibility
@@ -96,7 +121,7 @@ jobs:
       - name: Upload APK build artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Jarvis-v0.17.2-build-${{ github.run_number }}
+          name: Jarvis-v0.18.0-build-${{ github.run_number }}
           path: app/build/outputs/apk/debug/Jarvis.apk
           if-no-files-found: error
           retention-days: 30
@@ -105,11 +130,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_NUMBER: ${{ github.run_number }}
-          VERSION_NAME: 0.17.2
+          VERSION_NAME: 0.18.0
         run: |
           TAG="jarvis-v${VERSION_NAME}-build-${RUN_NUMBER}"
           gh release create "$TAG" app/build/outputs/apk/debug/Jarvis.apk \
             --target "$GITHUB_SHA" \
             --title "JARVIS v${VERSION_NAME} build ${RUN_NUMBER}" \
-            --notes "JARVIS 0.17.2 adds a calm British English TTS voice when installed, full TTS speech-volume level, and more flexible Jarvis wake-word recognition. Debug-signed." \
+            --notes "JARVIS 0.18.0 adds local JARVIS wake-word detection, Cloudflare Whisper transcription, a bundled British English voice, and multi-turn voice conversations. Debug-signed." \
             --prerelease
