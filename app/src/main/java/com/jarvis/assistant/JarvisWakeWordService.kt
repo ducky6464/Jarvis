@@ -17,6 +17,7 @@ import android.os.Looper
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
+import android.speech.tts.TextToSpeech
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import java.util.Locale
@@ -34,6 +35,7 @@ class JarvisWakeWordService : Service() {
     private var wakeTriggeredForUtterance = false
     private var retryDelayMs = 700L
     private var audioManager: AudioManager? = null
+    private var promptTts: TextToSpeech? = null
 
     private fun isMediaPlaying(): Boolean {
         // Use the public Android API rather than hidden playback-state methods.
@@ -78,11 +80,12 @@ class JarvisWakeWordService : Service() {
         val command = wakeCommandFrom(transcript) ?: return
         wakeTriggeredForUtterance = true
         awaitingCommand = command.isBlank()
-        val launch = Intent(this@JarvisWakeWordService, MainActivity::class.java)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-            .putExtra(EXTRA_WAKE_COMMAND, command)
-        runCatching { startActivity(launch) }
-        if (command.isNotBlank()) stopSelf()
+        if (command.isBlank()) {
+            // A wake phrase by itself should not bring the chat UI to the foreground.
+            speakWakePrompt()
+        } else {
+            launchCommand(command)
+        }
     }
     private val playbackCallback = object : AudioManager.AudioPlaybackCallback() {
         override fun onPlaybackConfigChanged(configs: MutableList<AudioPlaybackConfiguration>?) {
@@ -117,14 +120,19 @@ class JarvisWakeWordService : Service() {
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .build()
         startForeground(NOTIFICATION_ID, notification)
+        promptTts = TextToSpeech(applicationContext) { status ->
+            if (status == TextToSpeech.SUCCESS) {
+                promptTts?.language = Locale.getDefault()
+            }
+        }
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED ||
             !SpeechRecognizer.isRecognitionAvailable(this)) {
             stopSelf()
             return
         }
-        recognizer = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && SpeechRecognizer.isOnDeviceRecognitionAvailable(this))
-            SpeechRecognizer.createOnDeviceSpeechRecognizer(this)
-        else SpeechRecognizer.createSpeechRecognizer(this)
+        // Prefer the device's configured recognition provider; forced offline mode
+        // can be less accurate when the required language pack is missing.
+        recognizer = SpeechRecognizer.createSpeechRecognizer(this)
         audioManager = getSystemService(AudioManager::class.java)
         audioManager?.registerAudioPlaybackCallback(playbackCallback, handler)
         pausedForMedia = isMediaPlaying()
@@ -149,10 +157,12 @@ class JarvisWakeWordService : Service() {
         wakeTriggeredForUtterance = false
         val speechIntent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault())
+            val speechTag = getSharedPreferences("jarvis_settings", MODE_PRIVATE)
+                .getString("speech_language", Locale.getDefault().toLanguageTag()) ?: Locale.getDefault().toLanguageTag()
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, speechTag)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
-            putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+            putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, false)
             // Longer silence windows reduce rapid recognizer restarts and mic-indicator flicker.
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 3500L)
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 2200L)
@@ -178,7 +188,7 @@ class JarvisWakeWordService : Service() {
                 retryDelayMs = 700L
                 if (wakeTriggeredForUtterance) {
                     if (awaitingCommand && !pausedForMedia && !isMediaPlaying()) {
-                        handler.postDelayed({ listenAgain() }, 350)
+                        handler.postDelayed({ listenAgain() }, 450)
                     }
                     return
                 }
@@ -187,11 +197,7 @@ class JarvisWakeWordService : Service() {
                     val command = candidates.firstOrNull { it.isNotBlank() }?.trim().orEmpty()
                     if (command.isNotBlank()) {
                         awaitingCommand = false
-                        val launch = Intent(this@JarvisWakeWordService, MainActivity::class.java)
-                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                            .putExtra(EXTRA_WAKE_COMMAND, command)
-                        runCatching { startActivity(launch) }
-                        stopSelf()
+                        launchCommand(command)
                         return
                     }
                 } else if (!wakeTriggeredForUtterance) {
@@ -204,8 +210,8 @@ class JarvisWakeWordService : Service() {
                 }
             }
             override fun onPartialResults(partialResults: android.os.Bundle?) {
-                val candidates = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
-                candidates.firstOrNull { wakeCommandFrom(it) != null }?.let { handleWakeTranscript(it) }
+                // Wait for final recognition results so a partial "Hey JARVIS"
+                // does not trigger before the rest of the spoken command arrives.
             }
             override fun onEvent(eventType: Int, params: android.os.Bundle?) {}
         })
@@ -217,6 +223,24 @@ class JarvisWakeWordService : Service() {
                 handler.postDelayed({ listenAgain() }, delay)
             }
         }
+    }
+
+    private fun speakWakePrompt() {
+        val engine = promptTts
+        if (engine == null) {
+            handler.postDelayed({ listenAgain() }, 900)
+            return
+        }
+        engine.speak("I'm listening. What can I do for you?", TextToSpeech.QUEUE_FLUSH, null, "jarvis-wake-prompt")
+        handler.postDelayed({ if (awaitingCommand && !pausedForMedia) listenAgain() }, 1800)
+    }
+
+    private fun launchCommand(command: String) {
+        val launch = Intent(this, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            .putExtra(EXTRA_WAKE_COMMAND, command)
+        runCatching { startActivity(launch) }
+        stopSelf()
     }
 
     private fun createNotificationChannel() {
@@ -233,6 +257,9 @@ class JarvisWakeWordService : Service() {
         runCatching { recognizer?.cancel() }
         recognizer?.destroy()
         recognizer = null
+        promptTts?.stop()
+        promptTts?.shutdown()
+        promptTts = null
         super.onDestroy()
     }
 
