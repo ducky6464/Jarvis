@@ -81,6 +81,8 @@ class JarvisWakeWordService : Service() {
         pausedForMedia = isMediaPlaying()
 
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            getSharedPreferences("jarvis_settings", MODE_PRIVATE).edit().putBoolean("wake_enabled", false).apply()
+            android.util.Log.e("JARVIS_WAKE", "Wake listening stopped because microphone permission is missing.")
             stopSelf()
             return
         }
@@ -247,15 +249,17 @@ class JarvisWakeWordService : Service() {
         }
         preWakeFrames.forEach { writeFrame(it) }
         val frame = ShortArray(FRAME_SAMPLES)
-        // Do not count the wake phrase itself as the user's command. The previous
-        // implementation treated the buffered "Hey JARVIS" audio as command speech,
-        // then stopped after the first short pause and often clipped the actual request.
-        var speechSeen = false
+        // The rolling pre-wake buffer can already contain the beginning or all
+        // of the command (for example, "Hey JARVIS, open YouTube"). Treat that
+        // buffered speech as the start of the utterance, then allow a full 2 seconds
+        // of silence after detection so a short pause after the wake phrase does
+        // not cut off the command. New speech resets the silence timer.
+        var speechSeen = preWakeFrames.isNotEmpty()
         var quietMs = 0
         var noSpeechMs = 0
         var totalMs = 0
         var noiseFloor = 24.0
-        while (totalMs < 8_000 && (if (speechSeen) quietMs < 1_200 else noSpeechMs < 2_500)) {
+        while (totalMs < 8_000 && (if (speechSeen) quietMs < 2_000 else noSpeechMs < 3_500)) {
             val count = audio.read(frame, 0, frame.size, AudioRecord.READ_BLOCKING)
             if (count < 0) break
             if (count == 0) continue
