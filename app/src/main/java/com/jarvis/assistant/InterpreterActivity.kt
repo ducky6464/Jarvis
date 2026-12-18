@@ -19,6 +19,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
@@ -31,6 +35,7 @@ class InterpreterActivity : ComponentActivity() {
     private var recognizer: SpeechRecognizer? = null
     private var tts: TextToSpeech? = null
     private val sessionHistory = mutableListOf<Pair<String, String>>()
+    private val activityScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var readyForSpeech = false
     private var currentTargetLanguage = "es-ES"
     private var currentSourceLanguage = "en-US"
@@ -127,7 +132,7 @@ class InterpreterActivity : ComponentActivity() {
 
     private fun translate(phrase: String, source: String, target: String) {
         onStatus?.invoke("Translating…")
-        kotlinx.coroutines.GlobalScope.launch(kotlinx.coroutines.Dispatchers.Main) {
+        activityScope.launch {
             try {
                 val instruction = "Translate the following spoken message from language code $source into language code $target. Return only the translation, preserving meaning, names, numbers, and tone. Use the recent conversation for context. Do not answer the message. Text: $phrase"
                 val result = CloudAiClient.reply(instruction, emptyList(), "under18")
@@ -163,6 +168,7 @@ class InterpreterActivity : ComponentActivity() {
         recognizer = null
         tts?.shutdown()
         tts = null
+        activityScope.cancel()
         super.onDestroy()
     }
 }
@@ -257,7 +263,7 @@ private fun InterpreterScreen(
         Text("Only new turns are saved after you enable this. Ask everyone before saving a conversation. Transcripts stay on this device until cleared.", color = Color(0xFF9FB2C2), fontSize = 11.sp)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = {
-                transcript.clear()
+                transcript = mutableListOf()
                 prefs.edit().remove("saved_transcript").apply()
                 heard = ""; translated = ""
             }) { Text("Clear saved transcript") }
