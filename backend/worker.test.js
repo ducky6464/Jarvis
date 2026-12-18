@@ -149,3 +149,31 @@ test("empty model output includes a diagnostic code and safe output-key details"
   assert.equal(data.code, "AI_EMPTY_RESPONSE");
   assert.deepEqual(data.outputKeys, ["unexpected_field"]);
 });
+
+test("privacy-safe diagnostic reports are accepted without chat or image fields", async () => {
+  const originalError = console.error;
+  let logged = "";
+  console.error = (...args) => { logged = args.join(" "); };
+  try {
+    const response = await worker.fetch(new Request("https://jarvis.example/report", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        feature: "Live Vision",
+        errorType: "IllegalStateException",
+        errorMessage: "AI_EMPTY_RESPONSE",
+        suggestedFix: "Check Workers AI model output and daily allowance.",
+        appVersion: "0.15.2",
+        androidApi: 31
+      })
+    }), {});
+    assert.equal(response.status, 200);
+    const data = await response.json();
+    assert.equal(data.ok, true);
+    assert.ok(data.reportId);
+    assert.match(logged, /JARVIS_DIAGNOSTIC_REPORT/);
+    assert.doesNotMatch(logged, /conversation|imageData|clipboardContents/);
+  } finally {
+    console.error = originalError;
+  }
+});
