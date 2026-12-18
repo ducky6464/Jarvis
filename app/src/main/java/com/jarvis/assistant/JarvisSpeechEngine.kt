@@ -21,6 +21,7 @@ internal class JarvisSpeechEngine(context: Context) {
     private val appContext = context.applicationContext
     @Volatile private var engine: OfflineTts? = null
     @Volatile private var activeTrack: AudioTrack? = null
+    @Volatile private var playbackGeneration: Long = 0
 
     suspend fun initialize() = withContext(Dispatchers.IO) {
         if (engine != null) return@withContext
@@ -36,6 +37,7 @@ internal class JarvisSpeechEngine(context: Context) {
 
     suspend fun speak(text: String) = withContext(Dispatchers.IO) {
         val tts = engine ?: error("The JARVIS British voice has not finished loading.")
+        val generation = playbackGeneration
         val clean = text.trim().take(2_500)
         if (clean.isEmpty()) return@withContext
 
@@ -51,7 +53,7 @@ internal class JarvisSpeechEngine(context: Context) {
             "",
             GenerationConfig(sid = 0, speed = 0.94f, phonemeCodepoints = codepoints)
         )
-        if (generated.samples.isEmpty()) return@withContext
+        if (generated.samples.isEmpty() || generation != playbackGeneration) return@withContext
 
         val minBuffer = AudioTrack.getMinBufferSize(
             generated.sampleRate,
@@ -76,6 +78,10 @@ internal class JarvisSpeechEngine(context: Context) {
             AudioTrack.MODE_STREAM,
             AudioManager.AUDIO_SESSION_ID_GENERATE
         )
+        if (generation != playbackGeneration) {
+            track.release()
+            return@withContext
+        }
         activeTrack = track
         try {
             track.setVolume(1.0f)
@@ -89,7 +95,7 @@ internal class JarvisSpeechEngine(context: Context) {
                     count,
                     AudioTrack.WRITE_BLOCKING
                 )
-                if (written < 0 && activeTrack !== track) return@withContext
+                if (generation != playbackGeneration || activeTrack !== track) return@withContext
                 check(written > 0) { "Audio playback stopped unexpectedly." }
                 offset += written
             }
@@ -102,7 +108,10 @@ internal class JarvisSpeechEngine(context: Context) {
 
     /** Stops current playback so a user can take the next voice turn immediately. */
     fun stop() {
-        val track = activeTrack ?: return
+        playbackGeneration++
+        val track = activeTrack
+        activeTrack = null
+        if (track == null) return
         runCatching { track.pause() }
         runCatching { track.flush() }
         runCatching { track.stop() }
