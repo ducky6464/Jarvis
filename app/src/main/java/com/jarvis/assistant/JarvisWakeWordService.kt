@@ -33,6 +33,7 @@ class JarvisWakeWordService : Service() {
     private var listening = false
     private var awaitingCommand = false
     private var pausedForMedia = false
+    private var commandInProgress = false
     private var wakeTriggeredForUtterance = false
     private var retryDelayMs = 700L
     private var audioManager: AudioManager? = null
@@ -159,15 +160,23 @@ class JarvisWakeWordService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_STOP) {
-            stopSelf()
-            return START_NOT_STICKY
+        when (intent?.action) {
+            ACTION_STOP -> {
+                getSharedPreferences("jarvis_settings", MODE_PRIVATE).edit().putBoolean("wake_enabled", false).apply()
+                stopSelf()
+                return START_NOT_STICKY
+            }
+            ACTION_RESUME -> {
+                commandInProgress = false
+                pausedForMedia = isMediaPlaying()
+                if (!pausedForMedia) handler.postDelayed({ listenAgain() }, 500)
+            }
         }
         return START_STICKY
     }
 
     private fun listenAgain() {
-        if (listening || recognizer == null || pausedForMedia || wakePromptActive) return
+        if (listening || recognizer == null || pausedForMedia || wakePromptActive || commandInProgress) return
         if (isMediaPlaying()) {
             pausedForMedia = true
             return
@@ -194,6 +203,7 @@ class JarvisWakeWordService : Service() {
             override fun onEndOfSpeech() {}
             override fun onError(error: Int) {
                 listening = false
+                if (commandInProgress) return
                 if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
                     stopSelf()
                 } else if (!pausedForMedia && !isMediaPlaying() && !wakePromptActive) {
@@ -204,6 +214,7 @@ class JarvisWakeWordService : Service() {
             }
             override fun onResults(results: android.os.Bundle?) {
                 listening = false
+                if (commandInProgress) return
                 retryDelayMs = 700L
                 if (wakeTriggeredForUtterance) {
                     if (awaitingCommand && !wakePromptActive && !pausedForMedia && !isMediaPlaying()) {
@@ -236,7 +247,7 @@ class JarvisWakeWordService : Service() {
                 }
             }
             override fun onPartialResults(partialResults: android.os.Bundle?) {
-                if (awaitingCommand || wakeTriggeredForUtterance || pausedForMedia || isMediaPlaying()) return
+                if (commandInProgress || awaitingCommand || wakeTriggeredForUtterance || pausedForMedia || isMediaPlaying()) return
                 val candidates = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
                 // Trigger early only when the partial transcript already contains
                 // both the wake phrase and a command. A bare "Hey JARVIS" waits
@@ -273,11 +284,20 @@ class JarvisWakeWordService : Service() {
     }
 
     private fun launchCommand(command: String) {
+        // Keep the foreground service alive. MainActivity resumes listening after
+        // its spoken reply finishes, so the microphone is not shared by both screens.
+        commandInProgress = true
+        awaitingCommand = false
+        listening = false
+        runCatching { recognizer?.cancel() }
         val launch = Intent(this, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
             .putExtra(EXTRA_WAKE_COMMAND, command)
-        runCatching { startActivity(launch) }
-        stopSelf()
+        val opened = runCatching { startActivity(launch); true }.getOrDefault(false)
+        if (!opened) {
+            commandInProgress = false
+            handler.postDelayed({ listenAgain() }, 900)
+        }
     }
 
     private fun createNotificationChannel() {
@@ -304,6 +324,7 @@ class JarvisWakeWordService : Service() {
 
     companion object {
         const val ACTION_STOP = "com.jarvis.assistant.STOP_WAKE_LISTENING"
+        const val ACTION_RESUME = "com.jarvis.assistant.RESUME_WAKE_LISTENING"
         const val EXTRA_WAKE_COMMAND = "jarvis_wake_command"
         private const val CHANNEL_ID = "jarvis_wake_listener"
         private const val NOTIFICATION_ID = 7401
