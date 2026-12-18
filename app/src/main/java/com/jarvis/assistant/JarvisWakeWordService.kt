@@ -236,8 +236,14 @@ class JarvisWakeWordService : Service() {
                 }
             }
             override fun onPartialResults(partialResults: android.os.Bundle?) {
-                // Wait for final recognition results so a partial "Hey JARVIS"
-                // does not trigger before the rest of the spoken command arrives.
+                if (awaitingCommand || wakeTriggeredForUtterance || pausedForMedia || isMediaPlaying()) return
+                val candidates = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
+                // Trigger early only when the partial transcript already contains
+                // both the wake phrase and a command. A bare "Hey JARVIS" waits
+                // for final results so the user can finish the same utterance.
+                candidates.firstNotNullOfOrNull { wakeCommandFrom(it)?.takeIf(String::isNotBlank) }?.let { command ->
+                    handleWakeTranscript("jarvis $command")
+                }
             }
             override fun onEvent(eventType: Int, params: android.os.Bundle?) {}
         })
