@@ -1,4 +1,4 @@
-# JARVIS Android v0.12.0
+# JARVIS Android v0.14.0
 
 JARVIS is a Kotlin + Jetpack Compose Android assistant with a lightweight chat app, a futuristic home dashboard, local phone commands, on-device memory, speech input, and optional spoken replies.
 
@@ -27,6 +27,11 @@ The free allowance is limited and may change if Cloudflare changes its pricing o
 ## Android assistant features
 
 - Push-to-talk speech recognition and manual text-to-speech.
+- Predictive Assistant learns broad command categories and approximate time patterns locally. It does not store full command text or location.
+- Multilingual AI replies follow the language of the user's message when possible. Set voice language with `set speech language to Farsi` or a BCP-47 tag such as `fa-IR`; Android speech recognition and TTS must support that language.
+- AI App Builder drafts an Android project outline and compact Kotlin + Jetpack Compose starter code in chat. It does not compile, install, or publish APKs.
+- Music Intelligence searches music, drafts playlists, and can read song titles from supported media notifications when Notification Access is enabled. It does not continuously listen to music or identify songs acoustically.
+- Local self-diagnostics: `run diagnostics` checks app version, internet connectivity, speech-recognition availability, microphone permission, TTS initialization, accessibility, and notification access. It does not test the live AI backend or automatically repair problems.
 - Open Android Settings, installed apps, YouTube, and Snapchat profile links when a username is supplied.
 - Optional Android Accessibility Service: tap visible text/buttons, enter text in the focused field, scroll up/down, go Back/Home/Recents, open notifications and quick settings, lock the phone, and open the system power menu.
 - Accessibility control is opt-in and must be enabled manually in Android Settings. It acts only on explicit commands typed or spoken to JARVIS; it is not an autonomous screen reader or background controller.
