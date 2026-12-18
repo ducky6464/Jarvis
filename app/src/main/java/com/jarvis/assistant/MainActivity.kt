@@ -525,7 +525,9 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                             "Check the configured service connection and network, then retry the action.")
                         "I couldn't complete that request: ${failure.message ?: "unknown error"}."
                     }
-                    callback(prefix + "\n" + result)
+                    val finalReply = prefix + "\n" + result
+                    updateLastAssistantResponse(finalReply)
+                    callback(finalReply)
                 }
             } else if (action.type == "youtube_latest_video") {
                 callback(prefix + "\nChecking the channel's latest public upload…")
@@ -535,10 +537,15 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                             "Verify YouTube is reachable and the creator's public channel can be resolved.")
                         "I couldn't open that YouTube video: ${failure.message ?: "unknown error"}."
                     }
-                    callback(prefix + "\n" + result)
+                    val finalReply = prefix + "\n" + result
+                    updateLastAssistantResponse(finalReply)
+                    callback(finalReply)
                 }
             } else {
-                callback(prefix + "\n" + executeAction(action))
+                val result = executeAction(action)
+                val finalReply = prefix + "\n" + result
+                updateLastAssistantResponse(finalReply)
+                callback(finalReply)
             }
         }
     }
@@ -625,6 +632,16 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         synchronized(recentConversation) {
             recentConversation.add(user.take(1200) to assistant.take(1600))
             while (recentConversation.size > 8) recentConversation.removeAt(0)
+        }
+    }
+
+    private fun updateLastAssistantResponse(assistant: String) {
+        synchronized(recentConversation) {
+            val lastIndex = recentConversation.lastIndex
+            if (lastIndex >= 0) {
+                val last = recentConversation[lastIndex]
+                recentConversation[lastIndex] = last.first to assistant.take(1600)
+            }
         }
     }
 
@@ -1104,7 +1121,9 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private fun runPendingAction() {
         val action = pendingAction ?: return
         pendingAction = null
-        pendingReply?.invoke(executeAction(action))
+        val result = executeAction(action)
+        updateLastAssistantResponse(result)
+        pendingReply?.invoke(result)
         pendingReply = null
     }
 
