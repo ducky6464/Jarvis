@@ -301,6 +301,11 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 callback("I couldn't read that image. Try choosing another picture.")
                 return@launch
             }
+            val normalizedAiRequest = commandText.trim()
+            val isResearchRequest = Regex("""(?i)\b(research|investigate|deep dive|find sources about)\b""").containsMatchIn(normalizedAiRequest)
+            val isMultiAgentRequest = Regex("""(?i)\b(multi[- ]agent|use your agents|agent team|multiple agents)\b""").containsMatchIn(normalizedAiRequest)
+            val isSimulationRequest = Regex("""(?i)\b(simulate|simulation|model what happens|what would happen if)\b""").containsMatchIn(normalizedAiRequest)
+            val isCodeDebugRequest = Regex("""(?i)\b(debug this code|debug my code|review this code|find bugs in|fix this code|analyze this code)\b""").containsMatchIn(normalizedAiRequest)
             val aiPrompt = when {
                 asksAboutScreen -> {
                     val visualNote = if (imageData == null) "\nA visual screenshot was not available. Do not guess about icons, images, layout, or other visual details."
@@ -308,6 +313,14 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     if (screenContext.isBlank()) "$commandText$visualNote"
                     else "$commandText\n\nCurrent app and visible text from Android Accessibility:\n$screenContext$visualNote"
                 }
+                isMultiAgentRequest ->
+                    "JARVIS_MULTI_AGENT: Coordinate five specialist roles: researcher, planner, analyst, implementer, and critical reviewer. Each role contributes concise findings. The reviewer checks unsupported claims, missing steps, and contradictions. Combine the work into one practical answer. Be honest: this is a structured multi-role reasoning workflow in one AI request, not separate background models. User task: $commandText"
+                isResearchRequest ->
+                    "JARVIS_RESEARCH: Produce a source-grounded report from supplied search excerpts. Separate facts from uncertainty, include source titles and URLs, compare evidence, and state what remains unconfirmed. Never invent sources or claim broader web coverage than supplied. Research request: $commandText"
+                isSimulationRequest ->
+                    "JARVIS_SIMULATION: Build a transparent scenario model. State assumptions, variables, step-by-step logic, plausible outcomes, uncertainty, and what could change the result. This is a reasoning-based simulation, not a real experiment or guaranteed prediction. Do not model harmful attacks or dangerous procedures. Scenario: $commandText"
+                isCodeDebugRequest ->
+                    "JARVIS_CODE_DEBUGGER: Review supplied code as a static code review. Identify likely bugs, explain why, propose corrected code or a focused patch, and list tests to run. Never claim code was executed or compiled unless a tool actually did so. If credentials appear, tell the user to replace them and do not repeat them. Code request: $commandText"
                 Regex("""(?i)^(?:create|build|make) (?:me )?(?:an? )?(?:android )?app\b.*""").matches(commandText.trim()) ->
                     "JARVIS_APP_BUILDER: Design a starter Android app. Give a project structure, key screens, a simple data model, and a compact Kotlin + Jetpack Compose example. Do not claim it was compiled, installed, or published. User request: $commandText"
                 Regex("""(?i).*(?:playlist|songs like|recommend music|music recommendations).*""").matches(commandText.trim()) ->
@@ -334,7 +347,11 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 commandResponse
             } else {
                 val ageGroup = getSharedPreferences("jarvis_settings", MODE_PRIVATE).getString("age_group", "under18") ?: "under18"
-                val generated = runCatching { CloudAiClient.reply(aiPrompt, conversationSnapshot(), ageGroup, imageData) }
+                val generated = runCatching {
+                    if (isResearchRequest) connections.researchAndSummarize(commandText) { researchPrompt ->
+                        CloudAiClient.reply("JARVIS_RESEARCH: $researchPrompt", conversationSnapshot(), ageGroup)
+                    } else CloudAiClient.reply(aiPrompt, conversationSnapshot(), ageGroup, imageData)
+                }
                 if (generated.isSuccess) JarvisResponse(generated.getOrThrow(), null)
                 else JarvisResponse("I couldn't reach JARVIS AI: ${generated.exceptionOrNull()?.message ?: "unknown error"}", null)
             }
