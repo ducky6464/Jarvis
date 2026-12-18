@@ -1273,6 +1273,7 @@ private fun JarvisScreen(
                     Text("Image attached. It will be sent with your next message.", color = Color(0xFF8DEFC2), modifier = Modifier.padding(bottom = 6.dp))
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Start) {
+                    TextButton(onClick = { appContext.startActivity(Intent(appContext, LiveVisionActivity::class.java)) }) { Text("Live Vision") }
                     TextButton(onClick = { imagePicker.launch("image/*") }) { Text("Attach image") }
                     TextButton(onClick = { filePicker.launch(arrayOf("text/*", "application/pdf", "application/json", "application/xml", "application/vnd.openxmlformats-officedocument.wordprocessingml.document")) }) { Text("Summarize file") }
                     if (selectedImage != null) TextButton(onClick = { selectedImage = null }) { Text("Remove") }
