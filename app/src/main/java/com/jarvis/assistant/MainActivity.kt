@@ -230,6 +230,15 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private lateinit var predictor: JarvisPredictor
 
     private fun handleMessage(text: String, imageUri: Uri?, callback: (String) -> Unit) {
+        val languageMatch = Regex("(?i)^set (?:my )?(?:speech )?language to (.+)$").matchEntire(text.trim())
+        if (languageMatch != null) {
+            val requested = languageMatch.groupValues[1].trim()
+            val tag = languageTagFor(requested)
+            val locale = Locale.forLanguageTag(tag)
+            if ((tts?.isLanguageAvailable(locale) ?: TextToSpeech.LANG_NOT_SUPPORTED) < TextToSpeech.LANG_AVAILABLE) callback("That speech voice is not installed on Android: $tag. Install it in Text-to-speech settings first.")
+            else { getSharedPreferences("jarvis_settings", MODE_PRIVATE).edit().putString("speech_language", tag).apply(); callback("Speech language saved as $tag. Voice input still depends on your Android speech provider supporting that language.") }
+            return
+        }
         if (text.trim().equals("run diagnostics", true) || text.trim().equals("self diagnostic", true) || text.trim().equals("check jarvis system", true)) {
             callback(JarvisDiagnostics.report(this, ttsReady))
             return
@@ -306,7 +315,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     "Act as JARVIS Mission Control. Turn the goal into a practical numbered plan, identify the first action, track constraints, and do not claim to execute tasks that the app cannot actually perform. Goal: $commandText"
                 commandText.contains("this app", ignoreCase = true) || commandText.contains("current app", ignoreCase = true) || commandText.contains("what am I doing", ignoreCase = true) ->
                     "$commandText\n\nCurrent Android app context (may be incomplete):\n${JarvisScreenContext.snapshot()}\nUse only the supplied context and say when it is unavailable."
-                else -> commandText
+                else -> "Reply in the same language as the user's message whenever possible. Understand multilingual text and answer naturally. Request: $commandText"
             }
             val deterministicCommand = commandResponse.action != null ||
                 normalizedCommand in setOf("time", "date", "help") ||
@@ -875,10 +884,20 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         }
     }
 
+    private fun languageTagFor(value: String): String = when (value.trim().lowercase(Locale.ROOT)) {
+        "english" -> "en-US"; "farsi", "persian" -> "fa-IR"; "spanish" -> "es-ES"
+        "arabic" -> "ar-SA"; "urdu" -> "ur-PK"; "hindi" -> "hi-IN"; "pashto" -> "ps-AF"
+        "french" -> "fr-FR"; "german" -> "de-DE"; "russian" -> "ru-RU"
+        "chinese", "mandarin" -> "zh-CN"; "japanese" -> "ja-JP"; "turkish" -> "tr-TR"
+        else -> value.trim()
+    }
     private fun speak(text: String) {
         val voicePrefs = getSharedPreferences("jarvis_settings", MODE_PRIVATE)
         tts?.setSpeechRate(voicePrefs.getFloat("speech_rate", 1.0f))
         tts?.setPitch(voicePrefs.getFloat("speech_pitch", 1.0f))
+        val tag = voicePrefs.getString("speech_language", Locale.getDefault().toLanguageTag()) ?: Locale.getDefault().toLanguageTag()
+        val locale = Locale.forLanguageTag(tag)
+        if ((tts?.isLanguageAvailable(locale) ?: TextToSpeech.LANG_NOT_SUPPORTED) >= TextToSpeech.LANG_AVAILABLE) tts?.language = locale
         if (!ttsReady) {
             pendingSpeech = text
             return
