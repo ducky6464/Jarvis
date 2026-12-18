@@ -38,8 +38,8 @@ jobs:
           });
           const data = await response.json();
           if (!response.ok) {
-            if (response.status === 429 && /free AI allowance/i.test(data.error || "")) {
-              console.log("Live vision model test deferred: the Cloudflare daily free AI allowance is exhausted. The APK build will continue; vision must be retested after the daily reset.");
+            if (response.status === 429 && \/xKiro free-model allowance\/i.test(data.error || "")) {
+              console.log("Live vision model test deferred: the xKiro free-model allowance is exhausted. The APK build will continue; vision must be retested after the daily reset.");
             } else {
               throw new Error(`Live vision request failed (${response.status}): ${JSON.stringify(data)}`);
             }
@@ -47,9 +47,9 @@ jobs:
             if (typeof data.reply !== "string" || !data.reply.trim()) {
               throw new Error(`Live vision returned no answer: ${JSON.stringify(data)}`);
             }
-            if (!["@cf/moondream/moondream3.1-9B-A2B", "@cf/qwen/qwen3.8-27b"].includes(data.model)) {
-              throw new Error(`Unexpected vision model: ${data.model || "missing"}`);
-            }
+            if (data.provider !== "xKiro" || data.model !== "qwen/qwen3.8-omni-flash:free") {
+  throw new Error(`Unexpected vision provider/model: ${data.provider || "missing"} / ${data.model || "missing"}`);
+}
             console.log("Live vision smoke test passed:", data.model);
             console.log("Model reply:", data.reply);
           }
