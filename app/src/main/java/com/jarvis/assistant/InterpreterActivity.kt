@@ -30,6 +30,7 @@ private val InterpreterDark = Color(0xFF07111B)
 class InterpreterActivity : ComponentActivity() {
     private var recognizer: SpeechRecognizer? = null
     private var tts: TextToSpeech? = null
+    private val sessionHistory = mutableListOf<Pair<String, String>>()
     private var readyForSpeech = false
     private var currentTargetLanguage = "es-ES"
     private var currentSourceLanguage = "en-US"
@@ -40,7 +41,7 @@ class InterpreterActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        tts = TextToSpeech(this) { status ->
+        if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {\n            requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), 7301)\n        }\n        tts = TextToSpeech(this) { status ->
             if (status == TextToSpeech.SUCCESS) tts?.language = Locale.US
         }
         setContent {
@@ -179,7 +180,7 @@ private fun InterpreterScreen(
     var transcript by remember { mutableStateOf(mutableListOf<Pair<String, String>>()) }
     val scope = rememberCoroutineScope()
     val context = androidx.compose.ui.platform.LocalContext.current
-    val prefs = remember { context.getSharedPreferences("jarvis_interpreter", MODE_PRIVATE) }
+    val prefs = remember { context.getSharedPreferences("jarvis_interpreter", android.content.Context.MODE_PRIVATE) }
 
     LaunchedEffect(Unit) {
         val saved = prefs.getString("saved_transcript", null)
