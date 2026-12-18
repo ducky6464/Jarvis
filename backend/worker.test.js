@@ -60,10 +60,10 @@ test("health endpoint identifies the active model without an API key", async () 
   assert.equal(data.status, "ok");
   assert.equal(data.provider, "cloudflare-workers-ai");
   assert.equal(data.model, "@cf/ibm-granite/granite-4.0-h-micro");
-  assert.equal(data.visionModel, "@cf/moondream/moondream3.1-9B-A2B");
+  assert.equal(data.visionModel, "@cf/qwen/qwen3.8-27b");
 });
 
-test("camera and gallery images use Moondream documented query input", async () => {
+test("camera and gallery images use Qwen multimodal chat input", async () => {
   const image = "data:image/jpeg;base64,ZmFrZQ==";
   let calledModel = "";
   let received;
@@ -78,12 +78,11 @@ test("camera and gallery images use Moondream documented query input", async () 
   assert.equal(response.status, 200);
   const data = await response.json();
   assert.equal(data.reply, "It is a test image.");
-  assert.equal(data.model, "@cf/moondream/moondream3.1-9B-A2B");
-  assert.equal(calledModel, "@cf/moondream/moondream3.1-9B-A2B");
-  assert.equal(received.task, "query");
-  assert.equal(received.image, image);
-  assert.equal(received.question.includes("What is in this picture?"), true);
-  assert.equal(received.messages, undefined);
+  assert.equal(data.model, "@cf/qwen/qwen3.8-27b");
+  assert.equal(calledModel, "@cf/qwen/qwen3.8-27b");
+  assert.equal(received.messages.at(-1).content[0].text.includes("What is in this picture?"), true);
+  assert.deepEqual(received.messages.at(-1).content[1], { type: "image_url", image_url: { url: image } });
+  assert.equal(received.reasoning_effort, "low");
 });
 
 test("invalid image data is rejected before inference", async () => {
