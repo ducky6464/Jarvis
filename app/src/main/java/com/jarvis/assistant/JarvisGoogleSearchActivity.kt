@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material3.DarkColorScheme
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -60,13 +59,14 @@ class JarvisGoogleSearchActivity : ComponentActivity() {
             val holder = remember { mutableStateOf<WebView?>(null) }
             var progress by remember { mutableIntStateOf(0) }
             var pageTitle by remember { mutableStateOf(if (imageSearch) "Google Images" else "Google Search") }
+            var canGoBack by remember { mutableStateOf(false) }
             val destination = remember(query, imageSearch) {
                 val base = if (imageSearch) "https://www.google.com/search?tbm=isch&q="
                     else "https://www.google.com/search?q="
                 base + Uri.encode(query)
             }
 
-            BackHandler(enabled = holder.value?.canGoBack() == true) {
+            BackHandler(enabled = canGoBack) {
                 holder.value?.goBack()
             }
 
@@ -125,7 +125,7 @@ class JarvisGoogleSearchActivity : ComponentActivity() {
                     Column(Modifier.fillMaxSize().padding(padding)) {
                         if (progress in 1..99) {
                             LinearProgressIndicator(
-                                progress = { progress / 100f },
+                                progress = progress / 100f,
                                 modifier = Modifier.fillMaxWidth(),
                                 color = Color(0xFF49CFFF),
                                 trackColor = Color(0xFF142B3A)
@@ -154,6 +154,9 @@ class JarvisGoogleSearchActivity : ComponentActivity() {
                                             val scheme = request?.url?.scheme?.lowercase()
                                             return scheme != "https" && scheme != "http"
                                         }
+                                        override fun onPageFinished(view: WebView?, url: String?) {
+                                            canGoBack = view?.canGoBack() == true
+                                        }
                                     }
                                     webChromeClient = object : WebChromeClient() {
                                         override fun onProgressChanged(view: WebView?, newProgress: Int) {
@@ -162,6 +165,7 @@ class JarvisGoogleSearchActivity : ComponentActivity() {
                                         override fun onReceivedTitle(view: WebView?, title: String?) {
                                             if (!title.isNullOrBlank()) pageTitle = title.take(70)
                                         }
+                                        override fun onReceivedIcon(view: WebView?, icon: android.graphics.Bitmap?) { }
                                     }
                                     holder.value = this
                                     loadUrl(destination)
