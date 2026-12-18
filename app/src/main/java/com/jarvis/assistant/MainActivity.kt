@@ -1382,18 +1382,23 @@ private fun JarvisScreen(
     fun isVoiceSessionEndPhrase(phrase: String): Boolean {
         val clean = phrase.lowercase(Locale.ROOT)
             .replace("’", "'")
+            .replace("'", "")
             .replace(Regex("[^a-z0-9 ]"), " ")
             .replace(Regex("\\s+"), " ")
             .trim()
-            .replace(" ", "")
         val endSignals = listOf(
-            "imdone", "iamdone", "thatsall", "thatisall",
-            "idontneedanymorehelp", "idontneedmorehelp", "idontneedanymorehelpnow",
-            "thatsallineed", "thatsallthankyou", "nomorehelp",
-            "stoplistening", "youcanstoplistening", "endconversation",
-            "goodbye", "goodbyejarvis", "gotostandby", "standbyjarvis"
+            "im done", "i am done", "thats all", "that is all",
+            "i dont need any more help", "i dont need more help",
+            "thats all i need", "thats all thank you", "no more help",
+            "stop listening", "you can stop listening", "end conversation",
+            "goodbye", "goodbye jarvis", "go to standby", "standby jarvis",
+            "thats all for now", "im all set", "thats it"
         )
-        return endSignals.any { clean == it || clean.contains(it) }
+        // Match a complete command or a phrase at either edge, not an accidental
+        // substring in an unrelated sentence (for example, "goodbye song").
+        return endSignals.any {
+            clean == it || clean.startsWith("$it ") || clean.endsWith(" $it")
+        }
     }
 
     fun stopVoiceSession() {
