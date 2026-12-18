@@ -244,6 +244,15 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             callback(JarvisDiagnostics.report(this, ttsReady))
             return
         }
+        val deviceStatusRequest = text.trim().lowercase(Locale.ROOT) in setOf(
+            "device status", "system status", "phone status", "check device health",
+            "check phone resources", "how much ram is available", "how much storage is free",
+            "check my battery", "check battery and storage"
+        )
+        if (deviceStatusRequest) {
+            callback(JarvisSystemIntelligence.snapshot(this))
+            return
+        }
         if (text.trim().equals("what should i do now", true) || text.trim().equals("predict my next action", true)) {
             callback(predictor.suggestion())
             return
@@ -284,11 +293,15 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 "what's on my screen", "what is on my screen", "what am i looking at",
                 "what app is open", "which app is open", "describe my screen",
                 "read my screen", "look at my screen", "analyze my screen",
-                "what does my screen show", "what is this app showing"
+                "what does my screen show", "what is this app showing",
+                "help me navigate this app", "guide me through this app",
+                "what should i tap next", "where should i tap", "how do i use this app"
             ) || normalizedCommand.contains("what's on the screen") ||
                 normalizedCommand.contains("what is on the screen") ||
                 normalizedCommand.contains("describe this screen") ||
-                normalizedCommand.contains("what am i seeing on")
+                normalizedCommand.contains("what am i seeing on") ||
+                normalizedCommand.contains("help me navigate") ||
+                normalizedCommand.contains("what should i tap")
             val screenContext = if (asksAboutScreen) JarvisScreenContext.snapshot() else ""
             val capturedScreen = if (asksAboutScreen && imageUri == null) {
                 JarvisAccessibilityService.captureScreenshot()
@@ -309,9 +322,13 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             val aiPrompt = when {
                 asksAboutScreen -> {
                     val visualNote = if (imageData == null) "\nA visual screenshot was not available. Do not guess about icons, images, layout, or other visual details."
-                        else "\nA screenshot of the current phone display is attached. Describe what is visibly shown."
-                    if (screenContext.isBlank()) "$commandText$visualNote"
-                    else "$commandText\n\nCurrent app and visible text from Android Accessibility:\n$screenContext$visualNote"
+                        else "\nA screenshot of the current phone display is attached. Describe only what is visibly shown."
+                    val navigatorInstruction = if (normalizedCommand.contains("navigate") || normalizedCommand.contains("guide me") ||
+                        normalizedCommand.contains("tap") || normalizedCommand.contains("how do i use")) {
+                        "\nAct as JARVIS Visual App Navigator. Explain the next 1-3 steps using visible labels only. If a button is unclear, say so. Do not claim to tap anything. The user can ask JARVIS to tap a visible label separately."
+                    } else ""
+                    if (screenContext.isBlank()) "$commandText$visualNote$navigatorInstruction"
+                    else "$commandText\n\nCurrent app and visible text from Android Accessibility:\n$screenContext$visualNote$navigatorInstruction"
                 }
                 isMultiAgentRequest ->
                     "JARVIS_MULTI_AGENT: Coordinate five specialist roles: researcher, planner, analyst, implementer, and critical reviewer. Each role contributes concise findings. The reviewer checks unsupported claims, missing steps, and contradictions. Combine the work into one practical answer. Be honest: this is a structured multi-role reasoning workflow in one AI request, not separate background models. User task: $commandText"
