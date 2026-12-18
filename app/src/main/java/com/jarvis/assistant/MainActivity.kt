@@ -88,6 +88,13 @@ private fun assistantMessage(reply: String): ChatMessage {
 private data class JarvisAction(val type: String, val value: String, val needsConfirmation: Boolean)
 private data class JarvisResponse(val reply: String, val action: JarvisAction?)
 
+private fun conciseVoiceReply(reply: String): String {
+    val cleaned = reply.replace(Regex("""\s+"""), " ").trim()
+    if (cleaned.length <= 280) return cleaned
+    val sentences = Regex("""(?<=[.!?])\s+""").split(cleaned).filter { it.isNotBlank() }
+    return sentences.take(2).joinToString(" ").take(280).ifBlank { cleaned.take(280) }
+}
+
 private fun isJarvisProgressUpdate(reply: String): Boolean {
     val finalLine = reply.lineSequence().lastOrNull()?.trim().orEmpty()
     return finalLine == "Working on that…" ||
@@ -891,6 +898,13 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     .find(text.trim())?.groupValues?.get(1)?.trim().orEmpty()
                 JarvisResponse("Searching YouTube for $query.", JarvisAction("youtube_search", query, false))
             }
+            Regex("""^(?:please\s+)?(?:open|play|watch|find)(?:\s+me)?\s+(?:the\s+)?(.+?)(?:\s+video)?\s+(?:on|in)\s+youtube$""", RegexOption.IGNORE_CASE).matches(text.trim()) -> {
+                val match = Regex("""^(?:please\s+)?(?:open|play|watch|find)(?:\s+me)?\s+(?:the\s+)?(.+?)(?:\s+video)?\s+(?:on|in)\s+youtube$""", RegexOption.IGNORE_CASE).matchEntire(text.trim())
+                val query = match?.groupValues?.get(1)?.trim().orEmpty()
+                if (query.isBlank() || query.equals("a", true) || query.equals("a video", true)) {
+                    JarvisResponse("Which video should I find on YouTube?", null)
+                } else JarvisResponse("Finding $query on YouTube.", JarvisAction("youtube_search", query, false))
+            }
             normalized.startsWith("youtube search for ") || normalized.startsWith("search youtube for ") || normalized.startsWith("play ") -> {
                 val query = when {
                     normalized.startsWith("youtube search for ") -> text.substringAfter("youtube search for ").trim()
@@ -1506,6 +1520,7 @@ private fun JarvisScreen(
     val agePrefs = remember { appContext.getSharedPreferences("jarvis_settings", android.content.Context.MODE_PRIVATE) }
     var ageGroup by remember { mutableStateOf(agePrefs.getString("age_group", "under18") ?: "under18") }
     var ageMenuExpanded by remember { mutableStateOf(false) }
+    var settingsSection by remember { mutableStateOf("General") }
     var speechRate by remember { mutableFloatStateOf(agePrefs.getFloat("speech_rate", 0.92f)) }
     var speechPitch by remember { mutableFloatStateOf(agePrefs.getFloat("speech_pitch", 0.95f)) }
     var haUrl by remember { mutableStateOf(agePrefs.getString("ha_url_draft", "") ?: "") }
@@ -1569,12 +1584,12 @@ private fun JarvisScreen(
                 thinking = false
                 if (continueSession && voiceSessionActive) {
                     speaking = true
-                    onSpeakAndThen(assistant.text) {
+                    onSpeakAndThen(conciseVoiceReply(assistant.text)) {
                         speaking = false
                         if (voiceSessionActive) startSessionListening()
                     }
                 } else {
-                    onSpeak(assistant.text)
+                    onSpeak(conciseVoiceReply(assistant.text))
                 }
             }
         }
@@ -1665,7 +1680,12 @@ private fun JarvisScreen(
         if (!audioPath.isNullOrBlank()) {
             onWakeAudioConsumed()
             onTranscribeWakeAudio(audioPath) { command ->
-                startVoiceSession(command.takeIf { it.isNotBlank() })
+                if (command.isNotBlank()) {
+                    startVoiceSession(command)
+                } else {
+                    messages.add(ChatMessage("I heard the wake word, but missed the command. Listening again.", false))
+                    startVoiceInput()
+                }
             }
         }
     }
@@ -1955,11 +1975,23 @@ private fun JarvisScreen(
                         Spacer(Modifier.height(10.dp))
                         HorizontalDivider(color = Color(0xFF244155))
                         Spacer(Modifier.height(12.dp))
-                        Column(
+                        Row(
+                             Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                             horizontalArrangement = Arrangement.spacedBy(5.dp)
+                         ) {
+                             listOf("General", "Voice", "Connections", "Automation", "Android", "Privacy").forEach { section ->
+                                 TextButton(onClick = { settingsSection = section }) {
+                                     Text(section, color = if (settingsSection == section) Color(0xFF75E8FF) else Color(0xFF8FA9B9),
+                                         fontWeight = if (settingsSection == section) FontWeight.Bold else FontWeight.Normal)
+                                 }
+                             }
+                         }
+                         Column(
                             Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
                             verticalArrangement = Arrangement.spacedBy(13.dp)
                         ) {
-                        Text("AGE SETTINGS", color = Color(0xFF54D6FF), style = MaterialTheme.typography.labelLarge)
+                        if (settingsSection == "General") {
+                         Text("AGE SETTINGS", color = Color(0xFF54D6FF), style = MaterialTheme.typography.labelLarge)
                         Text("Choose the age group JARVIS should use for age-appropriate replies. This is self-declared and is not age verification.", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
                         Box {
                             OutlinedButton(onClick = { ageMenuExpanded = true }, modifier = Modifier.fillMaxWidth()) {
@@ -1980,14 +2012,20 @@ private fun JarvisScreen(
                         }
                         Text("The adult setting supports mature, non-explicit discussions. It does not disable safety protections or verify anyone's age.", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
 
-                        Text("VOICE PERSONALITY", color = Color(0xFF54D6FF), style = MaterialTheme.typography.labelLarge)
+                        
+                         }
+                         if (settingsSection == "Voice") {
+                         Text("VOICE PERSONALITY", color = Color(0xFF54D6FF), style = MaterialTheme.typography.labelLarge)
                         Text("Speech speed: " + String.format(Locale.ROOT, "%.1f", speechRate) + "x", color = Color.White)
                         Slider(value = speechRate, onValueChange = { speechRate = it; agePrefs.edit().putFloat("speech_rate", it).apply() }, valueRange = 0.7f..1.5f)
                         Text("Voice pitch: " + String.format(Locale.ROOT, "%.1f", speechPitch) + "x", color = Color.White)
                         Slider(value = speechPitch, onValueChange = { speechPitch = it; agePrefs.edit().putFloat("speech_pitch", it).apply() }, valueRange = 0.7f..1.4f)
                         Text("These controls adjust the Android text-to-speech voice installed on your phone.", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
 
-                        Text("AI CONNECTIONS", color = Color(0xFF54D6FF), style = MaterialTheme.typography.labelLarge)
+                        
+                         }
+                         if (settingsSection == "Connections") {
+                         Text("AI CONNECTIONS", color = Color(0xFF54D6FF), style = MaterialTheme.typography.labelLarge)
                         Surface(color = Color(0xFF102638), shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
                             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -2008,7 +2046,10 @@ private fun JarvisScreen(
                             }
                         }
 
-                        Text("APP CONNECTIONS", color = Color(0xFF54D6FF), style = MaterialTheme.typography.labelLarge)
+                        
+                         }
+                         if (settingsSection == "Connections") {
+                         Text("APP CONNECTIONS", color = Color(0xFF54D6FF), style = MaterialTheme.typography.labelLarge)
                         Surface(color = Color(0xFF18212D), shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
                             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Text("YouTube", color = Color.White, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
@@ -2022,10 +2063,16 @@ private fun JarvisScreen(
                             }
                         }
 
-                        Text("AUTOMATION COMMANDS", color = Color(0xFF54D6FF), style = MaterialTheme.typography.labelLarge)
+                        
+                         }
+                         if (settingsSection == "Automation") {
+                         Text("AUTOMATION COMMANDS", color = Color(0xFF54D6FF), style = MaterialTheme.typography.labelLarge)
                         Text("Create routine morning: open YouTube; search YouTube for news. Run routine morning. List routines. You can also say: open YouTube then search YouTube for music. Routines only allow safe app-opening and search steps.", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
                         Text("Clipboard reading happens only when you explicitly ask. Daily briefing includes time, date, and notifications. Ask 'weather in [city]' for a live weather report. 'Search for [topic]' now returns an AI summary of Wikipedia search results. File summarizing supports text, Markdown, CSV, JSON, HTML, XML, and DOCX; PDFs are not supported yet.", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
-                        Text("CONNECTED SERVICES", color = Color(0xFF54D6FF), style = MaterialTheme.typography.labelLarge)
+                        
+                         }
+                         if (settingsSection == "Connections") {
+                         Text("CONNECTED SERVICES", color = Color(0xFF54D6FF), style = MaterialTheme.typography.labelLarge)
                         Text("Home Assistant URL", color = Color.White)
                         OutlinedTextField(value = haUrl, onValueChange = { haUrl = it; agePrefs.edit().putString("ha_url_draft", it).apply() }, modifier = Modifier.fillMaxWidth(), singleLine = true, placeholder = { Text("http://homeassistant.local:8123") })
                         OutlinedTextField(value = haToken, onValueChange = { haToken = it }, modifier = Modifier.fillMaxWidth(), singleLine = true, placeholder = { Text("Long-lived access token") }, visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation())
@@ -2043,14 +2090,20 @@ private fun JarvisScreen(
                         }, modifier = Modifier.fillMaxWidth()) { Text("Save PC companion connection") }
                         Text("Try: lock my PC, turn up my PC volume, mute my PC, or check PC status.", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
                         Text("Tokens are encrypted with Android Keystore. The PC shared secret must be at least 20 characters. Home Assistant must be reachable on your network. PC control needs the companion program running on your computer. Home Assistant HTTP sends its token unencrypted over your LAN, so use HTTPS when possible and only connect on trusted networks. The sample PC companion uses plain HTTP, so keep it on trusted private Wi-Fi.", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
-                        Text("TRUSTED EMERGENCY CONTACT", color = Color(0xFF54D6FF), style = MaterialTheme.typography.labelLarge)
+                        
+                         }
+                         if (settingsSection == "General") {
+                         Text("TRUSTED EMERGENCY CONTACT", color = Color(0xFF54D6FF), style = MaterialTheme.typography.labelLarge)
                         OutlinedTextField(value = emergencyNumber, onValueChange = { emergencyNumber = it }, modifier = Modifier.fillMaxWidth(), singleLine = true, placeholder = { Text("Phone number") })
                         OutlinedButton(onClick = {
                             runCatching { JarvisConnections(appContext).saveEmergencyNumber(emergencyNumber); Toast.makeText(appContext, "Emergency contact saved", Toast.LENGTH_SHORT).show() }
                                 .onFailure { Toast.makeText(appContext, "Enter a valid phone number", Toast.LENGTH_SHORT).show() }
                         }, modifier = Modifier.fillMaxWidth()) { Text("Save emergency contact") }
                         Text("The emergency shortcut only opens the phone dialer. JARVIS never places the call automatically. Use 911 for immediate danger in the United States.", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
-                        Text("VOICE PROFILES", color = Color(0xFF54D6FF), style = MaterialTheme.typography.labelLarge)
+                        
+                         }
+                         if (settingsSection == "Voice") {
+                         Text("VOICE PROFILES", color = Color(0xFF54D6FF), style = MaterialTheme.typography.labelLarge)
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             OutlinedButton(onClick = { speechRate = 1.0f; speechPitch = 1.0f; agePrefs.edit().putFloat("speech_rate", 1.0f).putFloat("speech_pitch", 1.0f).apply() }, modifier = Modifier.weight(1f)) { Text("Standard") }
                             OutlinedButton(onClick = { speechRate = 0.92f; speechPitch = 0.95f; agePrefs.edit().putFloat("speech_rate", 0.92f).putFloat("speech_pitch", 0.95f).apply() }, modifier = Modifier.weight(1f)) { Text("Calm British") }
@@ -2058,7 +2111,10 @@ private fun JarvisScreen(
                         }
                         Text("JARVIS has manual voice presets through speech speed and pitch. Automatic speaker identification is not supported by Android's standard speech recognition service, so it will not guess who is speaking.", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
                         Text("Change speech language by typing: set speech language to Farsi, Spanish, Arabic, Urdu, or a tag such as fa-IR. The selected language is used for voice input and spoken replies when Android supports it.", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
-                        Text("ANDROID ASSISTANT", color = Color(0xFF54D6FF), style = MaterialTheme.typography.labelLarge)
+                        
+                         }
+                         if (settingsSection == "Android") {
+                         Text("ANDROID ASSISTANT", color = Color(0xFF54D6FF), style = MaterialTheme.typography.labelLarge)
                         OutlinedButton(onClick = onNotifications, modifier = Modifier.fillMaxWidth()) { Text("Notification access") }
                         OutlinedButton(onClick = onCalendarAccess, modifier = Modifier.fillMaxWidth()) { Text("Allow calendar access") }
                         OutlinedButton(onClick = onRequestNotifications, modifier = Modifier.fillMaxWidth()) { Text("Allow reminders") }
@@ -2070,8 +2126,13 @@ private fun JarvisScreen(
                         Text("Hey JARVIS uses Android speech recognition, not a dedicated low-power wake-word chip. When enabled, it resumes listening after JARVIS finishes each reply. It pauses while JARVIS is processing or speaking and while media is playing, then resumes when those tasks finish. Android shows its microphone privacy indicator while listening; this cannot be hidden. Continuous listening can use battery and depends on the speech recognition service installed on your phone.", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
                         OutlinedButton(onClick = { showWakeInfo = true; showSettings = false }, modifier = Modifier.fillMaxWidth()) { Text("Hey JARVIS information") }
 
-                        Text("PRIVACY", color = Color(0xFF54D6FF), style = MaterialTheme.typography.labelLarge)
+                        
+                         }
+                         if (settingsSection == "Privacy") {
+                         Text("PRIVACY", color = Color(0xFF54D6FF), style = MaterialTheme.typography.labelLarge)
                         Text("Your messages and recent chat context are sent over HTTPS to Cloudflare. Images, selected document text, and the cached app screenshot are sent only when you submit a request that uses them. Screen text and the latest screenshot stay in memory. JARVIS does not save a cloud chat history. Home Assistant and PC tokens, plus the saved emergency number, are encrypted with Android Keystore.", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
+                         }
+                         
                         }
                     }
                 }
