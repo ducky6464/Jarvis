@@ -155,6 +155,8 @@ test("health reports xKiro and whether its secret is configured without exposing
   assert.equal(data.voiceTranscriptionModel, "@cf/openai/whisper-large-v3-turbo");
   assert.equal(data.imageGenerationProvider, "cloudflare-workers-ai");
   assert.equal(data.imageGenerationModel, "@cf/black-forest-labs/flux-1-schnell");
+  assert.equal(data.imageEditingProvider, "cloudflare-workers-ai");
+  assert.equal(data.imageEditingModel, "@cf/black-forest-labs/flux-2-klein-4b");
 });
 
 test("invalid image data is rejected before calling xKiro", async () => {
@@ -341,3 +343,48 @@ test("image generation rejects missing prompts", async () => {
   assert.equal(called, false);
 });
 
+test("image editing sends the reference image using FLUX.2 klein 4B multipart input", async () => {
+  let usedModel = "";
+  let formInput;
+  const expectedBytes = new TextEncoder().encode("E".repeat(4096));
+  const encodedOutput = btoa("E".repeat(4096));
+  const inputBytes = new TextEncoder().encode("reference image bytes");
+  const reference = "data:image/jpeg;base64," + btoa(String.fromCharCode(...inputBytes));
+  const response = await worker.fetch(new Request("https://jarvis.example/image/edit", {
+    method: "POST",
+    headers: { "content-type": "application/json", "CF-Connecting-IP": "image-edit-" + (++requestId) },
+    body: JSON.stringify({ prompt: "Make this a watercolor illustration.", image: reference })
+  }), {
+    AI: {
+      async run(model, input) {
+        usedModel = model;
+        const wrapped = new Response(input.multipart.body, {
+          headers: { "content-type": input.multipart.contentType }
+        });
+        formInput = await wrapped.formData();
+        return { image: encodedOutput };
+      }
+    }
+  });
+  assert.equal(response.status, 200);
+  assert.equal(usedModel, "@cf/black-forest-labs/flux-2-klein-4b");
+  assert.equal(formInput.get("prompt"), "Make this a watercolor illustration.");
+  assert.equal(formInput.get("width"), "1024");
+  assert.equal(formInput.get("height"), "1024");
+  assert.equal(formInput.get("input_image_0").size, inputBytes.length);
+  assert.equal(response.headers.get("content-type"), "image/jpeg");
+  assert.deepEqual(new Uint8Array(await response.arrayBuffer()), expectedBytes);
+});
+
+test("image editing rejects missing or oversized reference images", async () => {
+  let called = false;
+  const response = await worker.fetch(new Request("https://jarvis.example/image/edit", {
+    method: "POST",
+    headers: { "content-type": "application/json", "CF-Connecting-IP": "image-edit-empty-" + (++requestId) },
+    body: JSON.stringify({ prompt: "Make it a watercolor painting.", image: "" })
+  }), {
+    AI: { async run() { called = true; return { image: btoa("invalid") }; } }
+  });
+  assert.equal(response.status, 400);
+  assert.equal(called, false);
+});
