@@ -116,6 +116,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private var pendingWakeCommand by mutableStateOf<String?>(null)
     private var pendingStartMic by mutableStateOf(false)
     private var pendingStartVoiceSession by mutableStateOf(false)
+    private var pendingWakeAudioPath by mutableStateOf<String?>(null)
     private var pendingScreenImageUri by mutableStateOf<Uri?>(null)
     private var startWakeAfterPermission = false
     // Recent turns are held in memory only and discarded when the process ends.
@@ -146,6 +147,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         wakeResumePending = !pendingWakeCommand.isNullOrBlank()
         pendingStartMic = intent?.getBooleanExtra(EXTRA_START_MIC, false) == true
         pendingStartVoiceSession = intent?.getBooleanExtra(JarvisWakeWordService.EXTRA_START_VOICE_SESSION, false) == true
+        pendingWakeAudioPath = intent?.getStringExtra(JarvisWakeWordService.EXTRA_WAKE_AUDIO_PATH)
         wakeResumePending = !pendingStartVoiceSession && !pendingWakeCommand.isNullOrBlank()
         pendingScreenImageUri = intent?.getStringExtra(JarvisVoiceSession.EXTRA_SCREENSHOT_PATH)?.let { Uri.fromFile(java.io.File(it)) }
         tts = TextToSpeech(this, this)
@@ -207,6 +209,9 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 voiceSessionStart = pendingStartVoiceSession,
                 onVoiceSessionConsumed = { pendingStartVoiceSession = false },
                 onVoiceSessionEnd = { resumeWakeListenerAfterVoiceSession() },
+                wakeAudioPath = pendingWakeAudioPath,
+                onWakeAudioConsumed = { pendingWakeAudioPath = null },
+                onTranscribeWakeAudio = { path, callback -> transcribeWakeAudio(path, callback) },
                 startMic = pendingStartMic,
                 onStartMicConsumed = { pendingStartMic = false },
                 initialImageUri = pendingScreenImageUri,
@@ -222,6 +227,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         setIntent(intent)
         pendingWakeCommand = intent.getStringExtra(JarvisWakeWordService.EXTRA_WAKE_COMMAND)
         pendingStartVoiceSession = intent.getBooleanExtra(JarvisWakeWordService.EXTRA_START_VOICE_SESSION, false)
+        pendingWakeAudioPath = intent.getStringExtra(JarvisWakeWordService.EXTRA_WAKE_AUDIO_PATH)
         wakeResumePending = !pendingStartVoiceSession && !pendingWakeCommand.isNullOrBlank()
         pendingStartMic = intent.getBooleanExtra(EXTRA_START_MIC, false)
         pendingScreenImageUri = intent.getStringExtra(JarvisVoiceSession.EXTRA_SCREENSHOT_PATH)?.let { Uri.fromFile(java.io.File(it)) }
@@ -339,7 +345,9 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             try {
                 val wav = JarvisAudioCapture.captureTurn(this@MainActivity)
                     ?: throw IllegalStateException("I didn't hear speech. Please try again.")
-                phrase = CloudAiClient.transcribeWav(wav)
+                val speechTag = getSharedPreferences("jarvis_settings", MODE_PRIVATE)
+                    .getString("speech_language", "en-GB") ?: "en-GB"
+                phrase = CloudAiClient.transcribeWav(wav, whisperLanguageCodeForTag(speechTag))
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
@@ -355,6 +363,36 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             callback(phrase)
             if (phrase.isBlank() && resumeWakeAfterTurn) resumeWakeListenerIfNeeded()
         }
+    }
+
+    private fun transcribeWakeAudio(path: String, callback: (String) -> Unit) {
+        scope.launch {
+            var phrase = ""
+            try {
+                val wav = withContext(Dispatchers.IO) {
+                    val file = java.io.File(path)
+                    try { file.readBytes() } finally { file.delete() }
+                }
+                val speechTag = getSharedPreferences("jarvis_settings", MODE_PRIVATE)
+                    .getString("speech_language", "en-GB") ?: "en-GB"
+                phrase = CloudAiClient.transcribeWav(wav, whisperLanguageCodeForTag(speechTag))
+                    .replace(Regex("""(?i)^\s*(?:hey\s+)?jarvis[\s,.:;!?-]*"""), "")
+                    .trim()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                android.util.Log.w("JARVIS", "Wake command transcription failed", failure)
+                Toast.makeText(this@MainActivity, failure.message?.take(120) ?: "JARVIS couldn't hear the wake command.", Toast.LENGTH_SHORT).show()
+            }
+            callback(phrase)
+        }
+    }
+
+    private fun whisperLanguageCodeForTag(tag: String): String = when (tag.substringBefore("-").lowercase(Locale.ROOT)) {
+        "fa" -> "fa"; "en" -> "en"; "es" -> "es"; "ar" -> "ar"; "ur" -> "ur"
+        "hi" -> "hi"; "ps" -> "ps"; "fr" -> "fr"; "de" -> "de"; "ru" -> "ru"
+        "zh" -> "zh"; "ja" -> "ja"; "tr" -> "tr"; "it" -> "it"; "pt" -> "pt"
+        else -> "en"
     }
 
     // Offline-first chat. When the local model is installed, prompts stay on this device.
@@ -1425,6 +1463,9 @@ private fun JarvisScreen(
     voiceSessionStart: Boolean,
     onVoiceSessionConsumed: () -> Unit,
     onVoiceSessionEnd: () -> Unit,
+    wakeAudioPath: String?,
+    onWakeAudioConsumed: () -> Unit,
+    onTranscribeWakeAudio: (String, (String) -> Unit) -> Unit,
     initialImageUri: Uri?,
     onInitialImageConsumed: () -> Unit,
     onWakeStart: () -> Unit,
@@ -1541,7 +1582,12 @@ private fun JarvisScreen(
         listening = true
         onMic { phrase ->
             listening = false
-            submitVoicePhrase(phrase)
+            if (phrase.isBlank()) {
+                messages.add(ChatMessage("I didn't catch that. Tap the core and try again.", false))
+                onSpeak("I didn't catch that. Please try again.")
+            } else {
+                submitVoicePhrase(phrase)
+            }
         }
     }
 
@@ -1554,7 +1600,14 @@ private fun JarvisScreen(
                 listening = false
                 if (voiceSessionActive) {
                     when {
-                        phrase.isBlank() -> startSessionListening()
+                        phrase.isBlank() -> {
+                            messages.add(ChatMessage("I didn't catch that. Please try again.", false))
+                            speaking = true
+                            onSpeakAndThen("I didn't catch that. Please try again.") {
+                                speaking = false
+                                if (voiceSessionActive) startSessionListening()
+                            }
+                        }
                         isVoiceSessionEndPhrase(phrase) -> {
                             messages.add(ChatMessage(phrase, true))
                             stopVoiceSession()
@@ -1566,16 +1619,20 @@ private fun JarvisScreen(
         }
     }
 
-    fun startVoiceSession() {
+    fun startVoiceSession(initialCommand: String? = null) {
         if (voiceSessionActive) return
         voiceOnlyMode = true
         voiceSessionActive = true
         listening = false
         thinking = false
-        speaking = true
-        onSpeakAndThen("I'm here, sire. How can I help?") {
-            speaking = false
-            if (voiceSessionActive) startSessionListening()
+        if (!initialCommand.isNullOrBlank()) {
+            submitVoicePhrase(initialCommand, continueSession = true)
+        } else {
+            speaking = true
+            onSpeakAndThen("I'm here, sire. How can I help?") {
+                speaking = false
+                if (voiceSessionActive) startSessionListening()
+            }
         }
     }
 
@@ -1598,6 +1655,16 @@ private fun JarvisScreen(
         if (voiceSessionStart) {
             startVoiceSession()
             onVoiceSessionConsumed()
+        }
+    }
+
+    LaunchedEffect(wakeAudioPath) {
+        val audioPath = wakeAudioPath
+        if (!audioPath.isNullOrBlank()) {
+            onWakeAudioConsumed()
+            onTranscribeWakeAudio(audioPath) { command ->
+                startVoiceSession(command.takeIf { it.isNotBlank() })
+            }
         }
     }
 
