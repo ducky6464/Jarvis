@@ -7,7 +7,8 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 
 internal data class JarvisVisualEntry(
     val title: String,
@@ -36,9 +37,10 @@ internal object JarvisVisualSearch {
         ).matchEntire(clean) ?: return null
         var query = match.groupValues[1].trim()
         query = query.replace(
-            Regex("""^(?:me\s+)?(?:pictures?|images?|photos?)\s+of\s+""", RegexOption.IGNORE_CASE),
+            Regex("""^(?:(?:some|a few)\s+)?(?:pictures?|images?|photos?)\s+of\s+""", RegexOption.IGNORE_CASE),
             ""
         ).trim()
+        query = query.replace(Regex("""^(?:a|an|some)\s+""", RegexOption.IGNORE_CASE), "").trim()
         query = query.replace(
             Regex("""\s+(?:and\s+(?:tell\s+me|explain)\s+(?:about\s+)?(?:them|it|the\s+results))$""", RegexOption.IGNORE_CASE),
             ""
@@ -51,9 +53,11 @@ internal object JarvisVisualSearch {
         return query
     }
 
-    suspend fun search(query: String): JarvisVisualPayload = withContext(Dispatchers.IO) {
-        val images = runCatching { searchCommons(query) }.getOrDefault(emptyList())
-        val articles = runCatching { searchWikipedia(query) }.getOrDefault(emptyList())
+    suspend fun search(query: String): JarvisVisualPayload = coroutineScope {
+        val imageJob = async(Dispatchers.IO) { runCatching { searchCommons(query) } }
+        val articleJob = async(Dispatchers.IO) { runCatching { searchWikipedia(query) } }
+        val images = imageJob.await().getOrDefault(emptyList())
+        val articles = articleJob.await().getOrDefault(emptyList())
         val summary = when {
             images.isEmpty() && articles.isEmpty() ->
                 "I couldn't retrieve visual search results for \"$query\". Check your internet connection and try again."
@@ -121,7 +125,7 @@ internal object JarvisVisualSearch {
             .sortedBy { it.optInt("index", Int.MAX_VALUE) }
             .mapNotNull { page ->
                 val info = page.optJSONArray("imageinfo")?.optJSONObject(0) ?: return@mapNotNull null
-                val thumb = info.optString("thumburl").ifBlank { info.optString("url") }
+                val thumb = info.optString("thumburl")
                 val pageUrl = info.optString("descriptionurl")
                 if (!thumb.startsWith("https://") || !pageUrl.startsWith("https://")) return@mapNotNull null
                 val meta = info.optJSONObject("extmetadata")
