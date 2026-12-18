@@ -138,7 +138,7 @@ private fun JarvisLabScreen(appVersion: String, onOpenChat: () -> Unit, onOpenVi
         Spacer(Modifier.height(10.dp))
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             ModuleCard("AI ASSISTANT", "Chat, voice conversations and phone commands",
-                "Granite AI • Hey JARVIS • Hands-free sessions",
+                "xKiro Qwen • Hey JARVIS • Hands-free sessions",
                 { Icon(Icons.Filled.Chat, null, tint = Cyan) }, Modifier.fillMaxWidth(), onOpenChat)
             ModuleCard("VISUAL ASSISTANT", "Text-first control with a living particle core",
                 "Screen context • photos • files • visual search • phone tools",
@@ -158,8 +158,8 @@ private fun JarvisLabScreen(appVersion: String, onOpenChat: () -> Unit, onOpenVi
         Column(Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(16.dp))
             .border(1.dp, Color(0xFF1B3548), RoundedCornerShape(16.dp)).padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(13.dp)) {
-            SystemLine("AI ENGINE", "Granite 4.0 H Micro", "CLOUDFLARE", Green)
-            SystemLine("VOICE INPUT", "Whisper multilingual recognition", "CLOUD", Cyan)
+            SystemLine("AI ENGINE", "Qwen 3.8 Omni Flash (Free)", "xKIRO", Green)
+            SystemLine("VOICE INPUT", "Whisper multilingual recognition", "CLOUDFLARE", Cyan)
             SystemLine("VOICE OUTPUT", "Offline English + Farsi voices", "ON DEVICE", Green)
             SystemLine("CONNECTION", "Encrypted HTTPS", "SECURE", Green)
             SystemLine("PRIVACY", "No saved cloud chat history", "LOCAL SETTINGS", Cyan)
