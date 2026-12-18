@@ -47,6 +47,7 @@ STYLE (IMPORTANT):
 
 `;
 const MODEL = "@cf/ibm-granite/granite-4.0-h-micro";
+const VISION_MODEL = "@cf/moondream/moondream3.1-9B-A2B";
 const buckets = new Map();
 function json(data, status = 200) {
   return new Response(JSON.stringify(data), { status, headers: {
@@ -62,7 +63,7 @@ function extractReply(result) {
   const content = Array.isArray(choiceContent)
     ? choiceContent.map(part => typeof part === "string" ? part : part?.text || "").join("")
     : choiceContent;
-  return String(content || result?.response || result?.output_text || "").trim();
+  return String(content || result?.answer || result?.caption || result?.response || result?.output_text || "").trim();
 }
 export default {
   async fetch(request, env) {
@@ -70,6 +71,7 @@ export default {
     if (request.method === "OPTIONS") return json({ ok: true });
     if (request.method === "GET" && url.pathname === "/health") return json({
       status: "ok", service: "jarvis-backend", provider: "cloudflare-workers-ai", model: MODEL,
+      visionModel: VISION_MODEL, version: "0.15.1",
       freeDailyLimit: "10,000 neurons; requests stop at the limit on Workers Free"
     });
     if (request.method !== "POST" || url.pathname !== "/command") return json({ error: "Not found" }, 404);
@@ -97,33 +99,50 @@ export default {
       const ageGuidance = ageGroup === "adult"
         ? "The user selected the 18-or-older age group. Mature non-explicit discussion is allowed, but do not generate explicit sexual content or bypass other safety requirements."
         : "The user selected the under-18 age group. Keep responses age-appropriate and do not generate explicit sexual content.";
-      const messages = [{ role: "system", content: `${SYSTEM}\\nAGE CONTEXT (self-declared, not verified): ${ageGuidance}` }];
-      for (const turn of history) {
-        const user = String(turn?.user || "").slice(0, 900);
-        const assistant = String(turn?.assistant || "").slice(0, 1200);
-        if (user && assistant) { messages.push({ role: "user", content: user }); messages.push({ role: "assistant", content: assistant }); }
-      }
+      let model = MODEL;
+      let result;
       if (image) {
-        messages.push({ role: "user", content: [
-          { type: "text", text: message || "Describe this image and answer any question about it." },
-          { type: "image_url", image_url: { url: image } }
-        ] });
+        // Moondream accepts a base64 data URI directly in its documented image/query input.
+        // This avoids the Meta Llama model first-use agreement and its chat-image payload.
+        model = VISION_MODEL;
+        const recentContext = history.slice(-2).map(turn => {
+          const user = String(turn?.user || "").slice(0, 500);
+          const assistant = String(turn?.assistant || "").slice(0, 500);
+          return user && assistant ? "User: " + user + "\nJARVIS: " + assistant : "";
+        }).filter(Boolean).join("\n");
+        const question = [
+          "You are JARVIS, a clear and helpful visual assistant.",
+          ageGuidance,
+          recentContext ? "Recent conversation context:\n" + recentContext : "",
+          "User question: " + (message || "Describe what is visible in this camera image."),
+          "Describe only details that can actually be seen. If something is unclear, say so."
+        ].filter(Boolean).join("\n\n");
+        result = await env.AI.run(model, {
+          task: "query", image, question, reasoning: false,
+          max_tokens: 420, temperature: 0.2, top_p: 0.9
+        });
       } else {
+        const messages = [{ role: "system", content: SYSTEM + "\nAGE CONTEXT (self-declared, not verified): " + ageGuidance }];
+        for (const turn of history) {
+          const user = String(turn?.user || "").slice(0, 900);
+          const assistant = String(turn?.assistant || "").slice(0, 1200);
+          if (user && assistant) { messages.push({ role: "user", content: user }); messages.push({ role: "assistant", content: assistant }); }
+        }
         messages.push({ role: "user", content: message });
+        const appBuilderMode = message.startsWith("JARVIS_APP_BUILDER:");
+        const advancedMode = /^(JARVIS_MULTI_AGENT:|JARVIS_RESEARCH:|JARVIS_SIMULATION:|JARVIS_CODE_DEBUGGER:|JARVIS_REALITY_CHECK:)/.test(message);
+        const maxTokens = appBuilderMode ? 1400 : advancedMode ? 1800 : 420;
+        result = await env.AI.run(model, { messages, max_tokens: maxTokens, temperature: 0.55, top_p: 0.9 });
       }
-      const model = image ? "@cf/meta/llama-3.2-11b-vision-instruct" : MODEL;
-      const appBuilderMode = !image && message.startsWith("JARVIS_APP_BUILDER:");
-      const advancedMode = !image && /^(JARVIS_MULTI_AGENT:|JARVIS_RESEARCH:|JARVIS_SIMULATION:|JARVIS_CODE_DEBUGGER:|JARVIS_REALITY_CHECK:)/.test(message);
-      const maxTokens = appBuilderMode ? 1400 : advancedMode ? 1800 : 420;
-      const result = await env.AI.run(model, { messages, max_tokens: maxTokens, temperature: 0.55, top_p: 0.9 });
       const reply = extractReply(result);
       if (!reply) return json({ error: "The AI service returned no text. Please try again." }, 502);
-      return json({ reply, provider: "Cloudflare Workers AI", model, usage: result?.usage || null });
+      return json({ reply, provider: "Cloudflare Workers AI", model, usage: result?.usage || result?.metrics || null });
     } catch (error) {
       const detail = String(error?.message || error || "");
+      console.error("JARVIS Workers AI inference failed", detail.slice(0, 800));
       if (/quota|limit|neuron|billing/i.test(detail)) return json({ error: "JARVIS has reached the free AI allowance for today. It will be available again after the daily reset. No paid fallback is enabled." }, 429);
       if (/license|acceptable use|terms|agree/i.test(detail)) return json({ error: "Image AI needs its one-time model license approval in your Cloudflare AI settings before it can read images." }, 403);
-      return json({ error: "JARVIS couldn't reach the AI service. Check your internet connection and try again." }, 502);
+      return json({ error: "JARVIS could not process that AI request. Check the free AI allowance and try again. The failure has been recorded in Cloudflare logs." }, 502);
     }
   }
 };
