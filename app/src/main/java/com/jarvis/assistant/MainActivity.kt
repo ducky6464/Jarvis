@@ -54,6 +54,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.VolumeUp
@@ -1732,27 +1733,42 @@ private fun JarvisScreen(
                 androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color(0xFF07131F), Color(0xFF050A11), Color(0xFF0A1722)))
             ).padding(padding).padding(12.dp)) {
                 Surface(
-                    color = Color(0xFF0B1C2A),
-                    shape = RoundedCornerShape(18.dp),
-                    border = BorderStroke(1.dp, Color(0xFF1B6682).copy(alpha = 0.65f)),
-                    modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp)
+                    color = Color(0xFF0B1A27),
+                    shape = RoundedCornerShape(20.dp),
+                    border = BorderStroke(1.dp, Color(0xFF1B536C).copy(alpha = 0.72f)),
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
                 ) {
-                    Row(Modifier.padding(horizontal = 13.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
-                        ReactorCore(modifier = Modifier.size(70.dp).clickable { startVoiceInput() })
+                    Row(
+                        Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Surface(
+                            color = Color(0xFF102C3D),
+                            shape = RoundedCornerShape(15.dp),
+                            modifier = Modifier.size(52.dp).clickable { startVoiceInput() }
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                ReactorCore(modifier = Modifier.size(49.dp).clickable { startVoiceInput() })
+                            }
+                        }
                         Column(Modifier.weight(1f).padding(start = 12.dp)) {
-                            Text("J.A.R.V.I.S", color = Color(0xFF75E8FF), fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
-                            Text("STARK INDUSTRIES  /  AI CORE", color = Color(0xFF7896AC), style = MaterialTheme.typography.labelSmall, letterSpacing = 1.sp)
-                            Text("SYSTEM ONLINE  •  GRANITE 4.0", color = Color(0xFF8DEFC2), style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(top = 4.dp))
+                            Text("J.A.R.V.I.S", color = Color(0xFFE8F8FF), fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
+                            Text("PERSONAL AI ASSISTANT", color = Color(0xFF7F9FB3), style = MaterialTheme.typography.labelSmall, letterSpacing = 1.15.sp)
                             Text(
-                                if (voiceSessionActive) "VOICE SESSION ACTIVE • SAY I'M DONE TO END" else "TAP CORE TO SPEAK",
-                                color = Color(0xFF54D6FF),
+                                if (voiceSessionActive) "VOICE SESSION ACTIVE" else "READY FOR YOUR REQUEST",
+                                color = if (voiceSessionActive) Color(0xFF8DEFC2) else Color(0xFF58DFFF),
                                 style = MaterialTheme.typography.labelSmall,
-                                letterSpacing = 0.5.sp,
+                                letterSpacing = 0.65.sp,
                                 modifier = Modifier.padding(top = 5.dp)
                             )
                         }
-                        Surface(color = Color(0xFF103849), shape = RoundedCornerShape(50.dp)) {
-                            Text("LIVE", color = Color(0xFF79E8FF), style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp))
+                        Surface(
+                            color = Color(0xFF103629),
+                            shape = RoundedCornerShape(50.dp),
+                            border = BorderStroke(1.dp, Color(0xFF397B65))
+                        ) {
+                            Text("READY", color = Color(0xFF9CEBCB), style = MaterialTheme.typography.labelSmall,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp))
                         }
                     }
                 }
@@ -1810,44 +1826,138 @@ private fun JarvisScreen(
                 selectedImage?.let {
                     Text("Image attached. It will be sent with your next message.", color = Color(0xFF8DEFC2), modifier = Modifier.padding(bottom = 6.dp))
                 }
-                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.Start) {
-                    TextButton(onClick = { appContext.startActivity(Intent(appContext, LiveVisionActivity::class.java)) }) { Text("Live Vision") }
-                    TextButton(onClick = { input = "show me your features" }) { Text("100 Skills") }
-                    TextButton(onClick = { imagePicker.launch("image/*") }) { Text("Attach image") }
-                    TextButton(onClick = { filePicker.launch(arrayOf("text/*", "application/pdf", "application/json", "application/xml", "application/vnd.openxmlformats-officedocument.wordprocessingml.document")) }) { Text("Summarize file") }
-                    if (selectedImage != null) TextButton(onClick = { selectedImage = null }) { Text("Remove") }
-                }
-                if (listening) Text("Listening…", color = Color(0xFF54D6FF))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(value = input, onValueChange = { input = it }, modifier = Modifier.weight(1f),
-                        placeholder = { Text("Talk to JARVIS") }, maxLines = 4)
-                    IconButton(onClick = { startVoiceInput() }) { Icon(Icons.Default.Mic, contentDescription = "Speak", tint = Color(0xFF54D6FF)) }
-                    IconButton(onClick = {
-                        val phrase = input.trim().ifBlank { if (selectedImage != null) "Describe this image." else "" }
-                        if (phrase.isNotEmpty()) {
-                            messages.add(ChatMessage(phrase, true))
-                            input = ""
-                            val responseIndex = messages.size
-                            messages.add(ChatMessage("Thinking…", false))
-                            val image = selectedImage
-                            selectedImage = null
-                            onSend(phrase, image) { messages[responseIndex] = assistantMessage(it) }
+                Column(
+                    Modifier.fillMaxWidth()
+                        .background(Color(0xFF0A1520), RoundedCornerShape(20.dp))
+                        .border(1.dp, Color(0xFF1B394C), RoundedCornerShape(20.dp))
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        AssistChip(
+                            onClick = { appContext.startActivity(Intent(appContext, LiveVisionActivity::class.java)) },
+                            label = { Text("Live Vision") },
+                            colors = AssistChipDefaults.assistChipColors(
+                                containerColor = Color(0xFF112A3A),
+                                labelColor = Color(0xFF9DEBFF)
+                            )
+                        )
+                        AssistChip(
+                            onClick = { input = "show me your features" },
+                            label = { Text("Skill library") },
+                            colors = AssistChipDefaults.assistChipColors(
+                                containerColor = Color(0xFF112A3A),
+                                labelColor = Color(0xFF9DEBFF)
+                            )
+                        )
+                        AssistChip(
+                            onClick = { imagePicker.launch("image/*") },
+                            label = { Text("Add image") },
+                            colors = AssistChipDefaults.assistChipColors(
+                                containerColor = Color(0xFF112A3A),
+                                labelColor = Color(0xFF9DEBFF)
+                            )
+                        )
+                        AssistChip(
+                            onClick = { filePicker.launch(arrayOf("text/*", "application/pdf", "application/json", "application/xml", "application/vnd.openxmlformats-officedocument.wordprocessingml.document")) },
+                            label = { Text("Add file") },
+                            colors = AssistChipDefaults.assistChipColors(
+                                containerColor = Color(0xFF112A3A),
+                                labelColor = Color(0xFF9DEBFF)
+                            )
+                        )
+                        if (selectedImage != null) {
+                            AssistChip(
+                                onClick = { selectedImage = null },
+                                label = { Text("Remove image") },
+                                colors = AssistChipDefaults.assistChipColors(
+                                    containerColor = Color(0xFF3A2026),
+                                    labelColor = Color(0xFFFFB7B7)
+                                )
+                            )
                         }
-                    }) { Icon(Icons.Default.Send, contentDescription = "Send", tint = Color(0xFF54D6FF)) }
+                    }
+                    if (listening) {
+                        Text("LISTENING • SPEAK NOW", color = Color(0xFF8DEFC2),
+                            style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(start = 5.dp))
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                        OutlinedTextField(
+                            value = input,
+                            onValueChange = { input = it },
+                            modifier = Modifier.weight(1f),
+                            placeholder = { Text("Message JARVIS…") },
+                            maxLines = 4,
+                            shape = RoundedCornerShape(16.dp),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = Color(0xFF49BDE0),
+                                unfocusedBorderColor = Color(0xFF29465A),
+                                focusedContainerColor = Color(0xFF0D1D2B),
+                                unfocusedContainerColor = Color(0xFF0D1D2B)
+                            )
+                        )
+                        IconButton(
+                            onClick = { startVoiceInput() },
+                            modifier = Modifier.size(46.dp).background(Color(0xFF123448), RoundedCornerShape(15.dp))
+                        ) {
+                            Icon(Icons.Default.Mic, contentDescription = "Speak", tint = Color(0xFF9DEBFF))
+                        }
+                        IconButton(
+                            onClick = {
+                                val phrase = input.trim().ifBlank { if (selectedImage != null) "Describe this image." else "" }
+                                if (phrase.isNotEmpty()) {
+                                    messages.add(ChatMessage(phrase, true))
+                                    input = ""
+                                    val responseIndex = messages.size
+                                    messages.add(ChatMessage("Thinking…", false))
+                                    val image = selectedImage
+                                    selectedImage = null
+                                    onSend(phrase, image) { messages[responseIndex] = assistantMessage(it) }
+                                }
+                            },
+                            modifier = Modifier.size(46.dp).background(Color(0xFF087A9B), RoundedCornerShape(15.dp))
+                        ) {
+                            Icon(Icons.Default.Send, contentDescription = "Send", tint = Color.White)
+                        }
+                    }
                 }
             }
             }
         }
 
         if (showSettings) {
-            AlertDialog(
-                onDismissRequest = { showSettings = false },
-                title = { Text("JARVIS settings") },
-                text = {
-                    Column(
-                        Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
+            androidx.compose.ui.window.Dialog(onDismissRequest = { showSettings = false }) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth().fillMaxHeight(0.92f),
+                    color = Color(0xFF0B1520),
+                    shape = RoundedCornerShape(26.dp),
+                    border = BorderStroke(1.dp, Color(0xFF24516A))
+                ) {
+                    Column(Modifier.fillMaxSize().padding(horizontal = 17.dp, vertical = 14.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text("J.A.R.V.I.S", color = Color(0xFF9DEBFF),
+                                    style = MaterialTheme.typography.labelMedium, letterSpacing = 2.sp)
+                                Text("Settings", color = Color.White,
+                                    style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                                Text("Personalize your assistant", color = Color(0xFF91A9B9),
+                                    style = MaterialTheme.typography.bodySmall)
+                            }
+                            IconButton(onClick = { showSettings = false }) {
+                                Icon(Icons.Default.Close, contentDescription = "Close settings", tint = Color(0xFFB8D0DD))
+                            }
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        HorizontalDivider(color = Color(0xFF244155))
+                        Spacer(Modifier.height(12.dp))
+                        Column(
+                            Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(13.dp)
+                        ) {
                         Text("AGE SETTINGS", color = Color(0xFF54D6FF), style = MaterialTheme.typography.labelLarge)
                         Text("Choose the age group JARVIS should use for age-appropriate replies. This is self-declared and is not age verification.", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
                         Box {
@@ -1961,10 +2071,10 @@ private fun JarvisScreen(
 
                         Text("PRIVACY", color = Color(0xFF54D6FF), style = MaterialTheme.typography.labelLarge)
                         Text("Your messages and recent chat context are sent over HTTPS to Cloudflare. Images, selected document text, and the cached app screenshot are sent only when you submit a request that uses them. Screen text and the latest screenshot stay in memory. JARVIS does not save a cloud chat history. Home Assistant and PC tokens, plus the saved emergency number, are encrypted with Android Keystore.", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
+                        }
                     }
-                },
-                confirmButton = { TextButton(onClick = { showSettings = false }) { Text("Close") } }
-            )
+                }
+            }
         }
         if (showWakeInfo) {
             AlertDialog(
