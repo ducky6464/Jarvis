@@ -50,6 +50,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Mic
@@ -259,8 +260,10 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private fun startSpeechRecognition() {
         val speech = recognizer
         if (speech == null) {
-            speechCallback?.invoke("Speech recognition is unavailable on this device.")
+            Toast.makeText(this, "Speech recognition is unavailable on this device.", Toast.LENGTH_SHORT).show()
+            speechCallback?.invoke("")
             speechCallback = null
+            resumeWakeListenerIfNeeded()
             return
         }
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
@@ -293,7 +296,12 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             override fun onPartialResults(partialResults: Bundle?) {}
             override fun onEvent(eventType: Int, params: Bundle?) {}
         })
-        speech.startListening(intent)
+        runCatching { speech.startListening(intent) }.onFailure { failure ->
+            Toast.makeText(this, "Couldn't start speech recognition: ${failure.message ?: "try again"}", Toast.LENGTH_SHORT).show()
+            speechCallback?.invoke("")
+            speechCallback = null
+            resumeWakeListenerIfNeeded()
+        }
     }
 
     // Offline-first chat. When the local model is installed, prompts stay on this device.
@@ -1299,6 +1307,10 @@ private fun JarvisScreen(
     var input by remember { mutableStateOf("") }
     var selectedImage by remember { mutableStateOf<Uri?>(null) }
     val messages = remember { mutableStateListOf(ChatMessage("JARVIS is online. Ask me anything.", false)) }
+    val messageListState = rememberLazyListState()
+    LaunchedEffect(messages.size) {
+        if (messages.isNotEmpty()) messageListState.animateScrollToItem(messages.lastIndex)
+    }
     val imagePicker = androidx.activity.compose.rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { selectedImage = it }
     val filePicker = androidx.activity.compose.rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
@@ -1412,7 +1424,11 @@ private fun JarvisScreen(
                     }
                 }
 
-                LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(top = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                LazyColumn(
+                    state = messageListState,
+                    modifier = Modifier.weight(1f).fillMaxWidth().padding(top = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     items(messages) { message ->
                         Row(
                             Modifier.fillMaxWidth(),
@@ -1460,7 +1476,7 @@ private fun JarvisScreen(
                 selectedImage?.let {
                     Text("Image attached. It will be sent with your next message.", color = Color(0xFF8DEFC2), modifier = Modifier.padding(bottom = 6.dp))
                 }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Start) {
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.Start) {
                     TextButton(onClick = { appContext.startActivity(Intent(appContext, LiveVisionActivity::class.java)) }) { Text("Live Vision") }
                     TextButton(onClick = { imagePicker.launch("image/*") }) { Text("Attach image") }
                     TextButton(onClick = { filePicker.launch(arrayOf("text/*", "application/pdf", "application/json", "application/xml", "application/vnd.openxmlformats-officedocument.wordprocessingml.document")) }) { Text("Summarize file") }
