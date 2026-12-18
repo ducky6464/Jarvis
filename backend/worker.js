@@ -57,6 +57,7 @@ const XKIRO_MODEL = "qwen/qwen3.8-omni-flash:free";
 const XKIRO_ENDPOINT = "https://api.xkiro.com/v1/chat/completions";
 const SPEECH_MODEL = "@cf/openai/whisper-large-v3-turbo";
 const IMAGE_MODEL = "@cf/black-forest-labs/flux-1-schnell";
+const IMAGE_EDIT_MODEL = "@cf/black-forest-labs/flux-2-klein-4b";
 const buckets = new Map();
 const imageBuckets = new Map();
 function json(data, status = 200) {
@@ -121,47 +122,59 @@ export default {
       voiceTranscriptionModel: SPEECH_MODEL,
       imageGenerationProvider: "cloudflare-workers-ai",
       imageGenerationModel: IMAGE_MODEL,
+      imageEditingProvider: "cloudflare-workers-ai",
+      imageEditingModel: IMAGE_EDIT_MODEL,
       version: "0.23.0"
     });
-    if (request.method === "POST" && url.pathname === "/image/generate") {
+    if (request.method === "POST" && ["/image/generate", "/image/edit"].includes(url.pathname)) {
+      const editing = url.pathname === "/image/edit";
+      const modelName = editing ? IMAGE_EDIT_MODEL : IMAGE_MODEL;
       const ip = request.headers.get("CF-Connecting-IP") || "unknown";
       const now = Date.now();
-      let bucket = imageBuckets.get(ip);
+      const rateKey = ip + (editing ? ":edit" : ":generate");
+      let bucket = imageBuckets.get(rateKey);
       if (!bucket || now - bucket.startedAt >= 60000) bucket = { startedAt: now, count: 0 };
       bucket.count += 1;
-      imageBuckets.set(ip, bucket);
-      if (bucket.count > 2) {
-        return json({ error: "Image generation is limited to two requests per minute. Please wait and try again." }, 429);
-      }
+      imageBuckets.set(rateKey, bucket);
+      if (bucket.count > 2) return json({ error: "Image requests are limited to two per minute. Please wait and try again." }, 429);
       if (imageBuckets.size > 1000) {
-        for (const [key, value] of imageBuckets) {
-          if (now - value.startedAt >= 60000) imageBuckets.delete(key);
-        }
+        for (const [key, value] of imageBuckets) if (now - value.startedAt >= 60000) imageBuckets.delete(key);
       }
       try {
         const body = await request.json();
         const prompt = String(body?.prompt || "").trim();
-        if (!prompt || prompt.length > 2048) {
-          return json({ error: "Enter an image prompt between 1 and 2,048 characters." }, 400);
+        const image = typeof body?.image === "string" ? body.image : "";
+        if (!prompt || prompt.length > 2048) return json({ error: "Enter an image prompt between 1 and 2,048 characters." }, 400);
+        if (editing && (!/^data:image\/(jpeg|png|webp);base64,/i.test(image) || image.length > 1_500_000)) {
+          return json({ error: "Choose a JPEG, PNG, or WebP image smaller than the editing limit." }, 400);
         }
-        // Keep the built-in image tool suitable for an under-18 user.
         const restrictedContent = /\b(?:nude|nudity|explicit sexual|porn(?:ography)?|gore|graphic violence|self[- ]?harm|suicide|weapon|firearm|gun|knife|bomb|explosive|drug|cocaine|methamphetamine)\b/i;
-        if (restrictedContent.test(prompt)) {
-          return json({ error: "That image request is not supported. Try a safe, non-violent image prompt." }, 400);
+        if (restrictedContent.test(prompt)) return json({ error: "That image request is not supported. Try a safe, non-violent image prompt." }, 400);
+        if (!env.AI || typeof env.AI.run !== "function") return json({ error: "Cloudflare image generation is not available on this Worker." }, 503);
+        let result;
+        if (editing) {
+          const encoded = image.slice(image.indexOf(",") + 1);
+          const binary = atob(encoded);
+          const imageBytes = Uint8Array.from(binary, character => character.charCodeAt(0));
+          const form = new FormData();
+          form.append("prompt", prompt);
+          form.append("width", "1024");
+          form.append("height", "1024");
+          form.append("input_image_0", new Blob([imageBytes], { type: "image/jpeg" }), "input.jpg");
+          const wrapped = new Request("https://jarvis-image-edit.invalid/", { method: "POST", body: form });
+          result = await env.AI.run(IMAGE_EDIT_MODEL, {
+            multipart: {
+              body: wrapped.body,
+              contentType: wrapped.headers.get("content-type") || "multipart/form-data"
+            }
+          });
+        } else {
+          result = await env.AI.run(IMAGE_MODEL, { prompt, steps: 4 });
         }
-        if (!env.AI || typeof env.AI.run !== "function") {
-          return json({ error: "Cloudflare image generation is not available on this Worker." }, 503);
-        }
-        const result = await env.AI.run(IMAGE_MODEL, {
-          prompt,
-          steps: 4
-        });
-        const encoded = String(result?.image || "").trim();
-        if (!encoded) {
-          return json({ error: "The image model returned an empty image. Please try a different prompt." }, 502);
-        }
-        const binary = atob(encoded);
-        const imageBytes = Uint8Array.from(binary, character => character.charCodeAt(0));
+        const encodedOutput = String(result?.image || "").trim();
+        if (!encodedOutput) return json({ error: "The image model returned an empty image. Please try a different prompt." }, 502);
+        const binaryOutput = atob(encodedOutput);
+        const imageBytes = Uint8Array.from(binaryOutput, character => character.charCodeAt(0));
         if (imageBytes.byteLength < 4096 || imageBytes.byteLength > 8_000_000) {
           return json({ error: "The image model returned an invalid image size." }, 502);
         }
@@ -170,17 +183,17 @@ export default {
           headers: {
             "content-type": "image/jpeg",
             "cache-control": "no-store",
-            "x-jarvis-image-model": IMAGE_MODEL,
+            "x-jarvis-image-model": modelName,
             "access-control-allow-origin": "*"
           }
         });
       } catch (error) {
         const detail = String(error?.message || error || "");
-        console.error("JARVIS image generation failed", detail.slice(0, 500));
+        console.error("JARVIS image request failed", detail.slice(0, 500));
         if (/quota|limit|neuron|billing|daily allocation|free allowance/i.test(detail)) {
           return json({ error: "Cloudflare's free daily image allowance is unavailable right now. It resets daily. JARVIS will not switch to a paid image model." }, 429);
         }
-        return json({ error: "JARVIS could not generate that image. Please try another prompt." }, 502);
+        return json({ error: "JARVIS image request failed: " + detail.slice(0, 180) }, 502);
       }
     }
     if (request.method === "POST" && url.pathname === "/report") {
