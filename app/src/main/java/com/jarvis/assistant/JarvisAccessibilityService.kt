@@ -191,7 +191,7 @@ class JarvisAccessibilityService : AccessibilityService() {
         "power_menu" -> global(GLOBAL_ACTION_POWER_DIALOG, "Opened the Android power menu. Choose an option on screen.")
         "screenshot", "clip" -> {
             captureCurrentScreenAsync { result ->
-                android.widget.Toast.makeText(this, result, Toast.LENGTH_LONG).show()
+                android.widget.Toast.makeText(this, result, android.widget.Toast.LENGTH_LONG).show()
             }
             "Capturing the current screen. JARVIS will confirm when the image is saved."
         }
