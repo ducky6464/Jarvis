@@ -42,6 +42,7 @@ private data class InterpreterLanguage(
 
 private val interpreterLanguages = listOf(
     InterpreterLanguage("English", "en-US", "en"),
+    InterpreterLanguage("Persian (General)", "fa", "fa"),
     InterpreterLanguage("Iranian Farsi", "fa-IR", "fa", "iranian_persian"),
     InterpreterLanguage("Afghan Dari", "fa-AF", "fa", "afghan_dari"),
     InterpreterLanguage("Spanish", "es-ES", "es"),
@@ -63,7 +64,7 @@ private fun resolveInterpreterLanguage(value: String): InterpreterLanguage? {
     val normalized = value.trim().lowercase(Locale.ROOT)
         .replace(Regex("[^a-z]"), "")
     val alias = when (normalized) {
-        "persian", "farsi", "فارسی" -> "iranian farsi"
+        "persian", "farsi", "فارسی" -> "persian (general)"
         "dari", "afghandari", "afghanfarsi", "afghanpersian", "دری" -> "afghan dari"
         "iranianfarsi", "iranianpersian" -> "iranian farsi"
         "mandarin" -> "chinese"
@@ -277,7 +278,7 @@ private fun InterpreterScreen(
     onSpeak: (String, InterpreterLanguage) -> Unit
 ) {
     var firstLanguage by remember { mutableStateOf("English") }
-    var secondLanguage by remember { mutableStateOf("Farsi") }
+    var secondLanguage by remember { mutableStateOf("Afghan Dari") }
     var heard by remember { mutableStateOf("") }
     var translated by remember { mutableStateOf("") }
     var translatedLanguage by remember { mutableStateOf(interpreterLanguages[1]) }
