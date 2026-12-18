@@ -138,6 +138,8 @@ class JarvisWakeWordService : Service() {
             }
             ACTION_RESUME -> {
                 commandInProgress = false
+                handler.removeCallbacks(wakeHandoffTimeout)
+                getSystemService(NotificationManager::class.java).cancel(RESULT_NOTIFICATION_ID)
                 pausedForMedia = isMediaPlaying()
                 if (!pausedForMedia) startCaptureWhenReady()
             }
@@ -347,10 +349,14 @@ class JarvisWakeWordService : Service() {
         } else {
             launch.putExtra(EXTRA_WAKE_AUDIO_PATH, commandAudioPath)
         }
-        val opened = runCatching { startActivity(launch); true }.getOrDefault(false)
-        if (!opened) {
-            commandInProgress = false
-            handler.postDelayed({ startCaptureWhenReady() }, 900)
+        if (JarvisAppVisibility.isVisible()) {
+            val opened = runCatching { startActivity(launch); true }.getOrDefault(false)
+            if (!opened) showWakeHandoffNotification(commandAudioPath)
+        } else {
+            // Android can block background activity launches even from a foreground
+            // service. Use a user-tapped notification instead of assuming startActivity
+            // succeeded; the listener has a timeout so it cannot remain stuck forever.
+            showWakeHandoffNotification(commandAudioPath)
         }
     }
 
@@ -374,6 +380,48 @@ class JarvisWakeWordService : Service() {
         recordingThread = null
     }
 
+    private val wakeHandoffTimeout = object : Runnable {
+        override fun run() {
+            if (!commandInProgress || destroyed) return
+            if (JarvisAppVisibility.isVisible()) {
+                handler.postDelayed(this, 5_000)
+                return
+            }
+            getSystemService(NotificationManager::class.java).cancel(RESULT_NOTIFICATION_ID)
+            commandInProgress = false
+            // The user did not open the handoff. Remove its temporary recording and
+            // return to standby so one missed notification cannot disable wake listening.
+            runCatching { File(cacheDir, "jarvis-wake-command.wav").delete() }
+            handler.postDelayed({ startCaptureWhenReady() }, 700)
+        }
+    }
+
+    private fun showWakeHandoffNotification(commandAudioPath: String?) {
+        val openIntent = Intent(this, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        if (commandAudioPath.isNullOrBlank()) {
+            openIntent.putExtra(EXTRA_START_VOICE_SESSION, true)
+        } else {
+            openIntent.putExtra(EXTRA_WAKE_AUDIO_PATH, commandAudioPath)
+        }
+        val openPendingIntent = PendingIntent.getActivity(
+            this, RESULT_NOTIFICATION_ID, openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val notification = NotificationCompat.Builder(this, RESULT_CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_jarvis)
+            .setContentTitle("JARVIS heard you")
+            .setContentText("Tap to continue your voice conversation.")
+            .setContentIntent(openPendingIntent)
+            .setAutoCancel(true)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .build()
+        getSystemService(NotificationManager::class.java).notify(RESULT_NOTIFICATION_ID, notification)
+        handler.removeCallbacks(wakeHandoffTimeout)
+        handler.postDelayed(wakeHandoffTimeout, WAKE_HANDOFF_TIMEOUT_MS)
+    }
+
     private fun failWakeListener(message: String, error: Throwable? = null) {
         if (error != null) android.util.Log.e("JARVIS_WAKE", message, error)
         else android.util.Log.e("JARVIS_WAKE", message)
@@ -387,8 +435,12 @@ class JarvisWakeWordService : Service() {
 
     private fun createNotificationChannel() {
         if (Build.VERSION.SDK_INT >= 26) {
-            getSystemService(NotificationManager::class.java).createNotificationChannel(
+            val manager = getSystemService(NotificationManager::class.java)
+            manager.createNotificationChannel(
                 NotificationChannel(CHANNEL_ID, "JARVIS wake listening", NotificationManager.IMPORTANCE_LOW)
+            )
+            manager.createNotificationChannel(
+                NotificationChannel(RESULT_CHANNEL_ID, "JARVIS wake responses", NotificationManager.IMPORTANCE_HIGH)
             )
         }
     }
@@ -396,6 +448,7 @@ class JarvisWakeWordService : Service() {
     override fun onDestroy() {
         destroyed = true
         handler.removeCallbacksAndMessages(null)
+        getSystemService(NotificationManager::class.java).cancel(RESULT_NOTIFICATION_ID)
         stopCapture()
         runCatching { audioManager?.unregisterAudioPlaybackCallback(playbackCallback) }
         audioManager = null
@@ -416,7 +469,10 @@ class JarvisWakeWordService : Service() {
         const val EXTRA_WAKE_COMMAND = "jarvis_wake_command"
         const val EXTRA_WAKE_AUDIO_PATH = "jarvis_wake_audio_path"
         private const val CHANNEL_ID = "jarvis_wake_listener"
+        private const val RESULT_CHANNEL_ID = "jarvis_wake_results"
         private const val NOTIFICATION_ID = 7401
+        private const val RESULT_NOTIFICATION_ID = 7403
+        private const val WAKE_HANDOFF_TIMEOUT_MS = 60_000L
         private const val SAMPLE_RATE = 16_000
         private const val FRAME_SAMPLES = 1_600
     }
