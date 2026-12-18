@@ -107,6 +107,39 @@ export default {
         return json({ error: "The diagnostic report could not be processed." }, 400);
       }
     }
+    if (request.method === "POST" && url.pathname === "/voice/transcribe") {
+      try {
+        const contentType = request.headers.get("content-type") || "";
+        if (!contentType.toLowerCase().startsWith("audio/wav")) {
+          return json({ error: "Send a WAV audio recording." }, 415);
+        }
+        const audioBuffer = await request.arrayBuffer();
+        if (audioBuffer.byteLength < 48 || audioBuffer.byteLength > 1_500_000) {
+          return json({ error: "The voice recording must be between 48 bytes and 1.5 MB." }, 413);
+        }
+        const bytes = new Uint8Array(audioBuffer);
+        let binary = "";
+        for (let offset = 0; offset < bytes.length; offset += 0x8000) {
+          binary += String.fromCharCode(...bytes.subarray(offset, Math.min(offset + 0x8000, bytes.length)));
+        }
+        const result = await env.AI.run("@cf/openai/whisper-large-v3-turbo", {
+          audio: btoa(binary),
+          task: "transcribe",
+          language: "en",
+          initial_prompt: "The assistant is called JARVIS. Preserve the words exactly as spoken."
+        });
+        const transcript = String(result?.text || result?.transcription_info?.text || "").trim();
+        if (!transcript) return json({ error: "No clear speech was detected. Please try speaking again.", code: "VOICE_EMPTY_TRANSCRIPT" }, 422);
+        return json({ text: transcript, provider: "Cloudflare Workers AI", model: "@cf/openai/whisper-large-v3-turbo" });
+      } catch (error) {
+        const detail = String(error?.message || error || "");
+        console.error("JARVIS voice transcription failed", detail.slice(0, 800));
+        if (/quota|limit|neuron|billing/i.test(detail)) {
+          return json({ error: "JARVIS has reached the free AI allowance for today. Voice transcription will return after the daily reset. No paid fallback is enabled." }, 429);
+        }
+        return json({ error: "JARVIS could not transcribe that recording. Please try again." }, 502);
+      }
+    }
     if (request.method !== "POST" || url.pathname !== "/command") return json({ error: "Not found" }, 404);
     const ip = request.headers.get("CF-Connecting-IP") || "unknown";
     const now = Date.now();
