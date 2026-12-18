@@ -114,8 +114,9 @@ export default {
     if (request.method === "OPTIONS") return json({ ok: true });
     if (request.method === "GET" && url.pathname === "/health") return json({
       status: "ok", service: "jarvis-backend", provider: "xKiro", model: XKIRO_MODEL,
-      visionModel: XKIRO_MODEL, voiceTranscriptionProvider: "cloudflare-workers-ai",
-      voiceTranscriptionModel: SPEECH_MODEL, version: "0.21.0"
+      visionModel: XKIRO_MODEL, xKiroConfigured: Boolean(String(env.XKIRO_API_KEY || "").trim()),
+      voiceTranscriptionProvider: "cloudflare-workers-ai",
+      voiceTranscriptionModel: SPEECH_MODEL, version: "0.22.0"
     });
     if (request.method === "POST" && url.pathname === "/report") {
       try {
