@@ -1630,7 +1630,7 @@ private fun JarvisScreen(
         onCancelListening()
         thinking = false
         speaking = true
-        onSpeakAndThen("Understood, sire. I'll be standing by.") {
+        onSpeakAndThen("Understood, Sir. I'll be standing by.") {
             speaking = false
             onVoiceSessionEnd()
         }
@@ -1716,7 +1716,7 @@ private fun JarvisScreen(
             submitVoicePhrase(initialCommand, continueSession = true)
         } else {
             speaking = true
-            onSpeakAndThen("I'm here, sire. How can I help?") {
+            onSpeakAndThen("I'm here, Sir. How can I help?") {
                 speaking = false
                 if (voiceSessionActive) startSessionListening()
             }
