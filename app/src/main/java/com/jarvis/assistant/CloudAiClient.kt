@@ -24,7 +24,7 @@ internal object CloudAiClient {
             setRequestProperty("Content-Type", "audio/wav")
             setRequestProperty("X-Jarvis-Language", languageCode.take(8))
             setRequestProperty("Accept", "application/json")
-            setRequestProperty("User-Agent", "JARVIS-Android/0.18.2")
+            setRequestProperty("User-Agent", "JARVIS-Android/0.19.0")
         }
         try {
             connection.outputStream.use { it.write(audioWav) }
@@ -51,7 +51,7 @@ internal object CloudAiClient {
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json; charset=utf-8")
                 setRequestProperty("Accept", "application/json")
-                setRequestProperty("User-Agent", "JARVIS-Android/0.18.2")
+                setRequestProperty("User-Agent", "JARVIS-Android/0.19.0")
             }
             try {
                 val turns = JSONArray()
