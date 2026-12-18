@@ -180,8 +180,8 @@ export default {
       let model = MODEL;
       let result;
       if (image) {
-        // Qwen 3.8 was verified directly against this Cloudflare account with
-        // a multimodal chat request. Moondream returned an empty object here.
+        // Use Moondream's direct image-query task for fast, focused answers.
+        // Qwen remains the fallback for an error or empty primary result.
         model = VISION_MODEL;
         const recentContext = history.slice(-2).map(turn => {
           const user = String(turn?.user || "").slice(0, 500);
@@ -209,7 +209,9 @@ export default {
           if (!extractReply(result)) throw new Error("Moondream returned an empty vision answer.");
           model = VISION_MODEL;
         } catch (primaryVisionError) {
-          console.warn("JARVIS primary vision model failed; trying the vision fallback.", String(primaryVisionError?.message || primaryVisionError).slice(0, 300));
+          const primaryDetail = String(primaryVisionError?.message || primaryVisionError);
+          if (/quota|limit|neuron|billing/i.test(primaryDetail)) throw primaryVisionError;
+          console.warn("JARVIS primary vision model failed; trying the vision fallback.", primaryDetail.slice(0, 300));
           model = VISION_FALLBACK_MODEL;
           result = await env.AI.run(model, {
             messages: [
@@ -249,7 +251,7 @@ export default {
       const detail = String(error?.message || error || "");
       console.error("JARVIS Workers AI inference failed", detail.slice(0, 800));
       if (/quota|limit|neuron|billing/i.test(detail)) return json({ error: "JARVIS has reached the free AI allowance for today. It will be available again after the daily reset. No paid fallback is enabled." }, 429);
-      if (/license|acceptable use|terms|agree/i.test(detail)) return json({ error: "Cloudflare rejected the vision request because the selected model has a Terms or license requirement. Review Moondream 3.1 Terms and License in Cloudflare Workers AI." }, 403);
+      if (/license|acceptable use|terms|agree/i.test(detail)) return json({ error: "Cloudflare rejected the vision request because the configured vision model has a Terms or license requirement. Review that model’s Terms and License in Cloudflare Workers AI." }, 403);
       return json({ error: "JARVIS could not process that AI request. Check the free AI allowance and try again. The failure has been recorded in Cloudflare logs." }, 502);
     }
   }
