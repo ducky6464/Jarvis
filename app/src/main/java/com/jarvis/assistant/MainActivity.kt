@@ -326,6 +326,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 normalizedCommand.contains("what time") ||
                 normalizedCommand.contains("what date") ||
                 normalizedCommand.contains("today's date") ||
+                normalizedCommand in setOf("what song is playing", "identify the song playing", "what music is playing") ||
                 Regex("""^(?:please\s+)?(?:say|repeat(?:\s+after\s+me)?)\s+.+$""", RegexOption.IGNORE_CASE).matches(commandText.trim()) || Regex("""^(?:please\s+)?(?:can you\s+)?(?:say|tell me|give me)\s+(?:a\s+)?(?:bad|swear|curse)\s+word[?.!]*$""", RegexOption.IGNORE_CASE).matches(commandText.trim())
 
             val response = if (deterministicCommand && imageData == null) {
@@ -1250,6 +1251,7 @@ private fun JarvisScreen(
                             OutlinedButton(onClick = { speechRate = 1.2f; speechPitch = 1.1f; agePrefs.edit().putFloat("speech_rate", 1.2f).putFloat("speech_pitch", 1.1f).apply() }, modifier = Modifier.weight(1f)) { Text("Energetic") }
                         }
                         Text("JARVIS has manual voice presets through speech speed and pitch. Automatic speaker identification is not supported by Android's standard speech recognition service, so it will not guess who is speaking.", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
+                        Text("Change speech language by typing: set speech language to Farsi, Spanish, Arabic, Urdu, or a tag such as fa-IR. The selected language is used for voice input and spoken replies when Android supports it.", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
                         Text("ANDROID ASSISTANT", color = Color(0xFF54D6FF), style = MaterialTheme.typography.labelLarge)
                         OutlinedButton(onClick = onNotifications, modifier = Modifier.fillMaxWidth()) { Text("Notification access") }
                         OutlinedButton(onClick = onCalendarAccess, modifier = Modifier.fillMaxWidth()) { Text("Allow calendar access") }
