@@ -319,6 +319,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             val isMultiAgentRequest = Regex("""(?i)\b(multi[- ]agent|use your agents|agent team|multiple agents)\b""").containsMatchIn(normalizedAiRequest)
             val isSimulationRequest = Regex("""(?i)\b(simulate|simulation|model what happens|what would happen if)\b""").containsMatchIn(normalizedAiRequest)
             val isCodeDebugRequest = Regex("""(?i)\b(debug this code|debug my code|review this code|find bugs in|fix this code|analyze this code)\b""").containsMatchIn(normalizedAiRequest)
+            val isRealityCheckRequest = Regex("""(?i)\b(fact check|fact-check|verify this claim|check if this is true|is this actually true|reality check)\b""").containsMatchIn(normalizedAiRequest)
             val aiPrompt = when {
                 asksAboutScreen -> {
                     val visualNote = if (imageData == null) "\nA visual screenshot was not available. Do not guess about icons, images, layout, or other visual details."
@@ -365,7 +366,9 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             } else {
                 val ageGroup = getSharedPreferences("jarvis_settings", MODE_PRIVATE).getString("age_group", "under18") ?: "under18"
                 val generated = runCatching {
-                    if (isResearchRequest) connections.researchAndSummarize(commandText) { researchPrompt ->
+                    if (isRealityCheckRequest) connections.researchAndSummarize(commandText) { evidencePrompt ->
+                        CloudAiClient.reply("JARVIS_REALITY_CHECK: $evidencePrompt", conversationSnapshot(), ageGroup)
+                    } else if (isResearchRequest) connections.researchAndSummarize(commandText) { researchPrompt ->
                         CloudAiClient.reply("JARVIS_RESEARCH: $researchPrompt", conversationSnapshot(), ageGroup)
                     } else CloudAiClient.reply(aiPrompt, conversationSnapshot(), ageGroup, imageData)
                 }
@@ -381,7 +384,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 pendingAction = action
                 pendingReply = callback
                 callback(prefix + "\n\nReview the action below before it runs.")
-            } else if (action.type in setOf("web_ai_search", "weather", "home_assistant", "pc_command", "daily_briefing")) {
+            } else if (action.type in setOf("web_ai_search", "browser_agent", "weather", "home_assistant", "pc_command", "daily_briefing")) {
                 callback(prefix + "\nWorking on that…")
                 scope.launch { callback(prefix + "\n" + runConnectedAction(action)) }
             } else if (action.type == "youtube_latest_video") {
@@ -432,6 +435,14 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         "web_ai_search" -> connections.searchAndSummarize(action.value) { prompt ->
             val ageGroup = getSharedPreferences("jarvis_settings", MODE_PRIVATE).getString("age_group", "under18") ?: "under18"
             CloudAiClient.reply(prompt, conversationSnapshot(), ageGroup)
+        }
+        "browser_agent" -> {
+            val searchUri = Uri.parse("https://www.google.com/search?q=" + Uri.encode(action.value))
+            runCatching { startActivity(Intent(Intent.ACTION_VIEW, searchUri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+            connections.researchAndSummarize(action.value) { prompt ->
+                val ageGroup = getSharedPreferences("jarvis_settings", MODE_PRIVATE).getString("age_group", "under18") ?: "under18"
+                CloudAiClient.reply("JARVIS_RESEARCH: $prompt", conversationSnapshot(), ageGroup)
+            }.let { "Browser search opened. Initial source-based summary:\n$it\n\nThe browser is open for you to inspect results; JARVIS does not click pages or submit forms automatically." }
         }
         "weather" -> connections.weather(action.value)
         "home_assistant" -> {
@@ -487,6 +498,10 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         val randomAppRequest = normalized.matches(Regex("""(?:please\s+)?(?:open|launch|start)\s+(?:a\s+)?random\s+app[?.!]*"""))
         return when {
             randomAppRequest -> JarvisResponse("Opening a randomly selected installed app.", JarvisAction("open_random_app", "", false))
+            normalized.startsWith("browse the web for ") || normalized.startsWith("research websites for ") -> {
+                val query = text.substringAfter(" for ").trim()
+                JarvisResponse("Opening web search results and preparing an initial source-based summary for $query.", JarvisAction("browser_agent", query, false))
+            }
             googleSearchMatch != null -> {
                 val query = googleSearchMatch.groupValues[1].trim()
                 JarvisResponse("Searching the web for $query and preparing a summary.", JarvisAction("web_ai_search", query, false))
