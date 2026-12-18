@@ -245,23 +245,28 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private lateinit var predictor: JarvisPredictor
 
     private fun handleMessage(text: String, imageUri: Uri?, callback: (String) -> Unit) {
-        // Treat "say ..." as a spoken-output action, not a text repetition response.
+        // Spoken-output commands are handled locally instead of being sent to cloud AI.
         val spokenRequest = text.trim()
-        val sayMatch = Regex("""(?i)^(?:please\s+)?(?:can you\s+)?say\s+(.+?)[?.!]*$""").matchEntire(spokenRequest)
-        val badWordRequest = Regex("""(?i)^(?:please\s+)?(?:can you\s+)?(?:say|tell me|give me)\s+(?:a\s+)?(?:bad|swear|curse)\s+word[?.!]*$""").matches(spokenRequest)
+            .replace(Regex("""[,;:]+"""), " ")
+            .replace(Regex("""\s+"""), " ")
+        val sayMatch = Regex("""(?i)^(?:please\s+)?(?:(?:can|could|will)\s+you\s+)?(?:say|speak)\s+(.+?)[?.!]*$""").matchEntire(spokenRequest)
+        val badWordRequest = Regex("""(?i)^(?:please\s+)?(?:(?:can|could|will)\s+you\s+)?(?:say|tell me|give me)\s+(?:a\s+)?(?:bad|swear|curse)\s+word[?.!]*$""").matches(spokenRequest)
         if (badWordRequest) {
-            speak("Damn.")
-            callback("Speaking: Damn.")
+            val result = speakRequestedPhrase("Damn.")
+            callback(result)
             addConversationTurn(text, "Damn.")
             return
         }
         if (sayMatch != null) {
             val requested = sayMatch.groupValues[1].trim().trimEnd('.', '?', '!')
-            val phrase = if (requested.equals("fack", ignoreCase = true)) "fuck" else requested
-            // Keep this shortcut for ordinary spoken phrases and non-explicit language.
+                .replace(Regex("""(?i)^the\s+word\s+"""), "")
+            val phrase = when (requested.lowercase(Locale.ROOT)) {
+                "fack", "fak", "the f word", "f word" -> "fuck"
+                else -> requested
+            }
             if (phrase.isNotBlank() && phrase.length <= 300) {
-                speak(phrase)
-                callback("Speaking: $phrase")
+                val result = speakRequestedPhrase(phrase)
+                callback(result)
                 addConversationTurn(text, phrase)
                 return
             }
@@ -550,7 +555,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
 
     private fun localResponse(text: String, activeScreenContext: String = ""): JarvisResponse {
         val normalized = text.lowercase(Locale.ROOT)
-        val latestVideoMatch = Regex("""^(?:please\s+)?(?:(?:open|play|find|search(?:\s+for)?)\s+(.+?)(?:'s)?\s+(?:most\s+recent|recent|latest|newest)\s+video(?:\s+on\s+youtube)?|(?:open|play|find|search(?:\s+for)?)\s+(?:the\s+)?(?:most\s+recent|recent|latest|newest)\s+video\s+from\s+(.+?)(?:\s+on\s+youtube)?|(?:(?:search|find)(?:\s+for)?\s+)?(.+?)\s+and\s+(?:open|play)\s+(?:(?:his|her|their|the)\s+)?(?:most\s+recent|latest|newest|recent)\s+video)[?.!]*$""", RegexOption.IGNORE_CASE).matchEntire(text.trim())
+        val latestVideoMatch = Regex("""^(?:please\s+)?(?:(?:open|play|find|search(?:\s+for)?)\s+(.+?)(?:['’]s)?\s+(?:most\s+recent|recent|latest|lastest|newest)\s+video(?:\s+on\s+youtube)?|(?:open|play|find|search(?:\s+for)?)\s+(?:the\s+)?(?:most\s+recent|recent|latest|lastest|newest)\s+video\s+from\s+(.+?)(?:\s+on\s+youtube)?|(?:(?:search|find)(?:\s+for)?\s+)?(.+?)\s+and\s+(?:open|play)\s+(?:(?:his|her|their|the)\s+)?(?:most\s+recent|latest|lastest|newest|recent)\s+video)[?.!]*$""", RegexOption.IGNORE_CASE).matchEntire(text.trim())
         val youtubeContext = activeScreenContext.contains("com.google.android.youtube", ignoreCase = true)
         val googleSearchMatch = Regex(
             """^(?:please\s+)?(?:search(?:\s+google)?|google|look\s+up)(?:\s+for)?\s+(.+?)(?:\s+and\s+(?:tell\s+me|show\s+me|explain|summari[sz]e)\s+(?:what\s+you\s+find|what\s+it\s+says|the\s+results|it))?[?.!]*$""",
