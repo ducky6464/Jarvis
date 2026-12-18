@@ -36,12 +36,14 @@ private val InterpreterPanel = Color(0xFF132331)
 private data class InterpreterLanguage(
     val name: String,
     val tag: String,
-    val whisperCode: String
+    val whisperCode: String,
+    val dialectHint: String = ""
 )
 
 private val interpreterLanguages = listOf(
     InterpreterLanguage("English", "en-US", "en"),
-    InterpreterLanguage("Farsi", "fa-IR", "fa"),
+    InterpreterLanguage("Iranian Farsi", "fa-IR", "fa", "iranian_persian"),
+    InterpreterLanguage("Afghan Dari", "fa-AF", "fa", "afghan_dari"),
     InterpreterLanguage("Spanish", "es-ES", "es"),
     InterpreterLanguage("Arabic", "ar-SA", "ar"),
     InterpreterLanguage("Urdu", "ur-PK", "ur"),
@@ -61,7 +63,9 @@ private fun resolveInterpreterLanguage(value: String): InterpreterLanguage? {
     val normalized = value.trim().lowercase(Locale.ROOT)
         .replace(Regex("[^a-z]"), "")
     val alias = when (normalized) {
-        "persian", "farsi", "فارسی" -> "farsi"
+        "persian", "farsi", "فارسی" -> "iranian farsi"
+        "dari", "afghanfarsi", "afghanpersian", "دری" -> "afghan dari"
+        "iranianpersian" -> "iranian farsi"
         "mandarin" -> "chinese"
         else -> normalized
     }
@@ -135,7 +139,7 @@ class InterpreterActivity : ComponentActivity() {
                 val wav = JarvisAudioCapture.captureTurn(this@InterpreterActivity)
                     ?: throw IllegalStateException("I didn't hear speech. Please try again.")
                 status("Recognizing ${source.name} speech…")
-                val phrase = CloudAiClient.transcribeWav(wav, source.whisperCode)
+                val phrase = CloudAiClient.transcribeWav(wav, source.whisperCode, source.dialectHint)
                 if (phrase.isBlank()) throw IllegalStateException("No clear speech was recognized.")
                 heard(phrase)
                 translate(phrase, source, target)
@@ -159,9 +163,12 @@ class InterpreterActivity : ComponentActivity() {
         try {
             val instruction = """
                 Translate the following spoken message from ${source.name} into ${target.name}.
-                Return only the translation, in the normal writing system used for ${target.name}.
-                Preserve the speaker's meaning, names, numbers, politeness and tone.
-                Do not answer the message and do not add an explanation.
+                The source may contain regional vocabulary, informal speech, and accent-specific wording.
+                If the source is Afghan Dari, understand Afghan Dari usage rather than replacing it with Iranian Persian assumptions.
+                If the source is Iranian Farsi, preserve Iranian Persian usage.
+                Return only the translation in the normal writing system used for ${target.name}.
+                Preserve meaning, names, numbers, politeness, tone, and regional intent.
+                Do not answer, summarize, or add an explanation. Do not invent unclear words.
                 Recent bilingual context may help resolve references:
                 ${sessionHistory.takeLast(6).joinToString("\n") { (a, b) -> "Earlier: $a\nTranslation: $b" }}
                 Spoken message: $phrase
@@ -377,11 +384,11 @@ private fun InterpreterScreen(
                 Text("YOU SAID", color = Color(0xFF9CB3C3), fontSize = 10.sp)
                 Text(heard.ifBlank { "Waiting for speech…" }, color = Color.White, fontSize = 15.sp)
                 HorizontalDivider(color = Color(0xFF2B4355))
-                Text("TRANSLATION", color = InterpreterCyan, fontSize = 10.sp)
+                Text(if (translatedLanguage.whisperCode == "en") "ENGLISH TRANSLATION" else "TRANSLATION", color = InterpreterCyan, fontSize = 10.sp)
                 Text(translated.ifBlank { "Your translated text will appear here." }, color = Color.White, fontSize = 17.sp)
                 if (translated.isNotBlank()) {
                     OutlinedButton(onClick = { onSpeak(translated, translatedLanguage) }, modifier = Modifier.fillMaxWidth()) {
-                        Text("Play translation again")
+                        Text("▶  Play translation")
                     }
                 }
             }
