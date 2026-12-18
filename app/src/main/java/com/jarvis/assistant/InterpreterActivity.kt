@@ -167,6 +167,8 @@ class InterpreterActivity : ComponentActivity() {
                 The source may contain regional vocabulary, informal speech, and accent-specific wording.
                 If the source is Afghan Dari, understand Afghan Dari usage rather than replacing it with Iranian Persian assumptions.
                 If the source is Iranian Farsi, preserve Iranian Persian usage.
+                If the target is Afghan Dari, use natural Afghan Dari vocabulary and avoid Iran-specific wording.
+                If the target is Iranian Farsi, use natural Iranian Persian vocabulary.
                 Return only the translation in the normal writing system used for ${target.name}.
                 Preserve meaning, names, numbers, politeness, tone, and regional intent.
                 Do not answer, summarize, or add an explanation. Do not invent unclear words.
