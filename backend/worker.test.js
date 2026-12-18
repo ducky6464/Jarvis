@@ -31,28 +31,47 @@ test("Granite OpenAI-compatible chat response is returned with recent conversati
   assert.equal(received.messages.some(turn => turn.content === "Earlier question"), true);
 });
 
-test("voice transcription uses Cloudflare Whisper without a paid fallback", async () => {
-  let model = "";
-  let input;
+test("voice transcription defaults to English and supports requested Farsi", async () => {
   const wav = new Uint8Array(320);
   wav.set([82, 73, 70, 70, 1, 2, 3, 4], 0);
+  const calls = [];
+  const env = { AI: { async run(model, input) {
+    calls.push({ model, input });
+    return { text: input.language === "fa" ? "سلام، حال شما چطور است؟" : "Open YouTube and search for Minecraft." };
+  } } };
+  const english = await worker.fetch(new Request("https://jarvis.example/voice/transcribe", {
+    method: "POST",
+    headers: { "content-type": "audio/wav", "CF-Connecting-IP": "voice-en-" + (++requestId) },
+    body: wav
+  }), env);
+  assert.equal(english.status, 200);
+  assert.equal((await english.json()).language, "en");
+  const farsi = await worker.fetch(new Request("https://jarvis.example/voice/transcribe", {
+    method: "POST",
+    headers: { "content-type": "audio/wav", "X-Jarvis-Language": "fa", "CF-Connecting-IP": "voice-fa-" + (++requestId) },
+    body: wav
+  }), env);
+  assert.equal(farsi.status, 200);
+  const farsiData = await farsi.json();
+  assert.equal(farsiData.text, "سلام، حال شما چطور است؟");
+  assert.equal(farsiData.language, "fa");
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].model, "@cf/openai/whisper-large-v3-turbo");
+  assert.equal(calls[0].input.task, "transcribe");
+  assert.equal(calls[0].input.language, "en");
+  assert.equal(calls[1].input.language, "fa");
+  assert.ok(calls.every(call => typeof call.input.audio === "string" && call.input.audio.length > 0));
+});
+
+test("unsupported voice language codes safely fall back to English", async () => {
+  let detectedLanguage = "";
   const response = await worker.fetch(new Request("https://jarvis.example/voice/transcribe", {
     method: "POST",
-    headers: { "content-type": "audio/wav", "CF-Connecting-IP": "voice-" + (++requestId) },
-    body: wav
-  }), { AI: { async run(selectedModel, payload) {
-    model = selectedModel;
-    input = payload;
-    return { text: "Open YouTube and search for Minecraft." };
-  } } });
+    headers: { "content-type": "audio/wav", "X-Jarvis-Language": "unsupported!", "CF-Connecting-IP": "voice-invalid-" + (++requestId) },
+    body: new Uint8Array(320)
+  }), { AI: { async run(model, input) { detectedLanguage = input.language; return { text: "Test." }; } } });
   assert.equal(response.status, 200);
-  const data = await response.json();
-  assert.equal(data.text, "Open YouTube and search for Minecraft.");
-  assert.equal(model, "@cf/openai/whisper-large-v3-turbo");
-  assert.equal(input.task, "transcribe");
-  assert.equal(input.language, "en");
-  assert.equal(typeof input.audio, "string");
-  assert.ok(input.audio.length > 0);
+  assert.equal(detectedLanguage, "en");
 });
 
 test("voice transcription rejects non-WAV and oversized recordings before inference", async () => {
