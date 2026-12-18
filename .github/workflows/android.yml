@@ -84,10 +84,10 @@ jobs:
       - name: Download local JARVIS voice models
         run: |
           mkdir -p app/libs app/src/main/assets
-          curl --fail --location --retry 3 \
+          curl --fail --location --retry 5 --retry-all-errors --retry-delay 2 \
             https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-2.0.4.aar \
             --output app/libs/sherpa-onnx-2.0.4.aar
-          curl --fail --location --retry 3 \
+          curl --fail --location --retry 5 --retry-all-errors --retry-delay 2 \
             https://github.com/k2-fsa/sherpa-onnx/releases/download/kws-models/sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01-mobile.tar.bz2 \
             --output /tmp/jarvis-kws.tar.bz2
           tar -xjf /tmp/jarvis-kws.tar.bz2 -C app/src/main/assets
@@ -99,12 +99,12 @@ jobs:
             mkdir -p "$(dirname "$EXPECTED_KWS_DIR")"
             mv "$KWS_DIR" "$EXPECTED_KWS_DIR"
           fi
-          curl --fail --location --retry 3 \
+          curl --fail --location --retry 5 --retry-all-errors --retry-delay 2 \
             https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-en_GB-southern_english_male-medium-int8.tar.bz2 \
             --output /tmp/jarvis-british-voice.tar.bz2
           tar -xjf /tmp/jarvis-british-voice.tar.bz2 -C app/src/main/assets
           test -s app/src/main/assets/vits-piper-en_GB-southern_english_male-medium-int8/en_GB-southern_english_male-medium.onnx
-          curl --fail --location --retry 3 \
+          curl --fail --location --retry 5 --retry-all-errors --retry-delay 2 \
             https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-fa_IR-amir-medium-int8.tar.bz2 \
             --output /tmp/jarvis-persian-voice.tar.bz2
           tar -xjf /tmp/jarvis-persian-voice.tar.bz2 -C app/src/main/assets
