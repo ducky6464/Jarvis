@@ -188,7 +188,8 @@ class JarvisWakeWordService : Service() {
             try {
                 while (listening && !commandInProgress && !pausedForMedia) {
                     val count = audio.read(buffer, 0, buffer.size, AudioRecord.READ_BLOCKING)
-                    if (count <= 0) continue
+                    if (count < 0) break
+                    if (count == 0) continue
                     val frame = buffer.copyOf(count)
                     recentFrames.addLast(frame)
                     while (recentFrames.size > 18) recentFrames.removeFirst()
