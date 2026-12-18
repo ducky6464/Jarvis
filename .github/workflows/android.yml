@@ -26,7 +26,7 @@ jobs:
           JARVIS_WORKER_URL: https://jarvis-assistant-api.duckbahaduri.workers.dev
         run: |
           node --input-type=module <<'NODE'
-          const image = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6n5kAAAAASUVORK5CYII=";
+          const image = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAALUlEQVR4nGPUqNjCQEvARFPTRy0YtWDUglELRi0YtELRi0YtWDUAioCAKhrAZT1E5NgAAAAAElFTkSuQmCC";
           const response = await fetch(`${process.env.JARVIS_WORKER_URL}/command`, {
             method: "POST",
             headers: { "content-type": "application/json" },
