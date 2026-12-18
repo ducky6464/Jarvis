@@ -27,6 +27,18 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.Canvas
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.BorderStroke
@@ -988,6 +1000,72 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
+private fun ReactorCore(modifier: Modifier = Modifier) {
+    val transition = rememberInfiniteTransition(label = "reactor_rotation")
+    val outerRotation by transition.animateFloat(
+        initialValue = 0f, targetValue = 360f,
+        animationSpec = infiniteRepeatable(tween(9000, easing = LinearEasing), RepeatMode.Restart),
+        label = "outer_ring"
+    )
+    val innerRotation by transition.animateFloat(
+        initialValue = 360f, targetValue = 0f,
+        animationSpec = infiniteRepeatable(tween(5200, easing = LinearEasing), RepeatMode.Restart),
+        label = "inner_ring"
+    )
+    androidx.compose.foundation.layout.Box(modifier, contentAlignment = Alignment.Center) {
+        Canvas(Modifier.fillMaxSize()) {
+            val c = Offset(size.width / 2f, size.height / 2f)
+            val r = size.minDimension * 0.43f
+            drawCircle(Color(0xFF0A2638), r, c)
+            drawCircle(Color(0xFF39CFFF).copy(alpha = 0.22f), r * 0.94f, c, style = Stroke(r * 0.12f))
+            drawCircle(Color(0xFF59E5FF), r * 0.76f, c, style = Stroke(r * 0.035f))
+            drawCircle(Color(0xFF1B779B), r * 0.59f, c, style = Stroke(r * 0.045f))
+            drawCircle(Color(0xFF071522), r * 0.48f, c)
+            drawCircle(Color(0xFF2CCEFF).copy(alpha = 0.35f), r * 0.39f, c)
+        }
+        Canvas(
+            Modifier.fillMaxSize().graphicsLayer {
+                rotationX = 66f
+                cameraDistance = 12f * density
+                rotationZ = outerRotation
+            }
+        ) {
+            val ringSize = size.minDimension * 0.82f
+            drawOval(
+                color = Color(0xFF62E7FF),
+                topLeft = Offset((size.width - ringSize) / 2f, (size.height - ringSize * 0.48f) / 2f),
+                size = Size(ringSize, ringSize * 0.48f),
+                style = Stroke(width = size.minDimension * 0.035f)
+            )
+            drawCircle(Color(0xFFB7F7FF), size.minDimension * 0.045f,
+                Offset(size.width / 2f + ringSize * 0.48f, size.height / 2f))
+        }
+        Canvas(
+            Modifier.fillMaxSize().graphicsLayer {
+                rotationX = -58f
+                rotationY = 24f
+                cameraDistance = 12f * density
+                rotationZ = innerRotation
+            }
+        ) {
+            val ringSize = size.minDimension * 0.66f
+            drawOval(
+                color = Color(0xFF168DB7),
+                topLeft = Offset((size.width - ringSize) / 2f, (size.height - ringSize * 0.44f) / 2f),
+                size = Size(ringSize, ringSize * 0.44f),
+                style = Stroke(width = size.minDimension * 0.045f)
+            )
+        }
+        Canvas(Modifier.fillMaxSize()) {
+            val c = Offset(size.width / 2f, size.height / 2f)
+            drawCircle(Color(0xFF0A3046), size.minDimension * 0.20f, c)
+            drawCircle(Color(0xFF75EDFF), size.minDimension * 0.13f, c)
+            drawCircle(Color.White.copy(alpha = 0.9f), size.minDimension * 0.055f, c)
+        }
+    }
+}
+
+@Composable
 private fun JarvisScreen(
     notifications: List<String>,
     pendingAction: JarvisAction?,
@@ -1111,7 +1189,7 @@ private fun JarvisScreen(
                     modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp)
                 ) {
                     Row(Modifier.padding(horizontal = 13.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Image(painter = painterResource(R.drawable.ic_jarvis), contentDescription = "Tap JARVIS reactor to speak", modifier = Modifier.size(58.dp).clickable { startVoiceInput() })
+                        ReactorCore(modifier = Modifier.size(70.dp).clickable { startVoiceInput() })
                         Column(Modifier.weight(1f).padding(start = 12.dp)) {
                             Text("J.A.R.V.I.S", color = Color(0xFF75E8FF), fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
                             Text("STARK INDUSTRIES  /  AI CORE", color = Color(0xFF7896AC), style = MaterialTheme.typography.labelSmall, letterSpacing = 1.sp)
