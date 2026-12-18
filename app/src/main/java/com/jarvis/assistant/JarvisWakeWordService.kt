@@ -111,6 +111,10 @@ class JarvisWakeWordService : Service() {
             }.getOrNull()
             handler.post {
                 initializing = false
+                if (destroyed) {
+                    runCatching { created?.release() }
+                    return@post
+                }
                 if (created == null) {
                     failWakeListener("The offline wake-word model could not be loaded.")
                     return@post
@@ -142,7 +146,7 @@ class JarvisWakeWordService : Service() {
     }
 
     private fun startCaptureWhenReady() {
-        if (listening || recordingThread?.isAlive == true || commandInProgress || pausedForMedia || isMediaPlaying()) return
+        if (destroyed || listening || recordingThread?.isAlive == true || commandInProgress || pausedForMedia || isMediaPlaying()) return
         if (!getSharedPreferences("jarvis_settings", MODE_PRIVATE).getBoolean("wake_enabled", false)) return
         val model = spotter
         if (model == null) {
