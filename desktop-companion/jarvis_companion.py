@@ -24,7 +24,7 @@ TOKEN = os.environ.get("JARVIS_TOKEN", "")
 if len(TOKEN) < 20:
     raise SystemExit("Set JARVIS_TOKEN to a random secret of at least 20 characters.")
 
-def run_command(command):
+def run_command(command, body=None):
     system = platform.system()
     if command == "show_status":
         return True, f"Connected to {platform.node()} ({system})."
@@ -101,7 +101,7 @@ class Handler(BaseHTTPRequestHandler):
             command = body.get("command")
             if command not in {"lock", "volume_up", "volume_down", "mute", "unmute", "show_status", "open_url"}:
                 return self.send_json(400, {"error": "Command is not allowed"})
-            ok, message = run_command(command)
+            ok, message = run_command(command, body)
             return self.send_json(200 if ok else 501, {"ok": ok, "message": message})
         except Exception:
             return self.send_json(500, {"error": "Command failed"})
