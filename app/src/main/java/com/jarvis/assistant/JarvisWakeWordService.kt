@@ -18,6 +18,7 @@ import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import java.util.Locale
@@ -36,6 +37,8 @@ class JarvisWakeWordService : Service() {
     private var retryDelayMs = 700L
     private var audioManager: AudioManager? = null
     private var promptTts: TextToSpeech? = null
+    private var promptTtsReady = false
+    private var wakePromptActive = false
 
     private fun isMediaPlaying(): Boolean {
         // Use the public Android API rather than hidden playback-state methods.
@@ -121,8 +124,24 @@ class JarvisWakeWordService : Service() {
             .build()
         startForeground(NOTIFICATION_ID, notification)
         promptTts = TextToSpeech(applicationContext) { status ->
-            if (status == TextToSpeech.SUCCESS) {
+            promptTtsReady = status == TextToSpeech.SUCCESS
+            if (promptTtsReady) {
                 promptTts?.language = Locale.getDefault()
+                promptTts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                    override fun onStart(utteranceId: String?) {}
+                    override fun onDone(utteranceId: String?) {
+                        if (utteranceId == WAKE_PROMPT_ID) handler.post {
+                            wakePromptActive = false
+                            if (awaitingCommand && !pausedForMedia) listenAgain()
+                        }
+                    }
+                    override fun onError(utteranceId: String?) {
+                        if (utteranceId == WAKE_PROMPT_ID) handler.post {
+                            wakePromptActive = false
+                            if (awaitingCommand && !pausedForMedia) listenAgain()
+                        }
+                    }
+                })
             }
         }
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED ||
@@ -148,7 +167,7 @@ class JarvisWakeWordService : Service() {
     }
 
     private fun listenAgain() {
-        if (listening || recognizer == null || pausedForMedia) return
+        if (listening || recognizer == null || pausedForMedia || wakePromptActive) return
         if (isMediaPlaying()) {
             pausedForMedia = true
             return
@@ -177,7 +196,7 @@ class JarvisWakeWordService : Service() {
                 listening = false
                 if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
                     stopSelf()
-                } else if (!pausedForMedia && !isMediaPlaying()) {
+                } else if (!pausedForMedia && !isMediaPlaying() && !wakePromptActive) {
                     val delay = retryDelayMs
                     retryDelayMs = (retryDelayMs * 2).coerceAtMost(5000L)
                     handler.postDelayed({ listenAgain() }, delay)
@@ -187,19 +206,26 @@ class JarvisWakeWordService : Service() {
                 listening = false
                 retryDelayMs = 700L
                 if (wakeTriggeredForUtterance) {
-                    if (awaitingCommand && !pausedForMedia && !isMediaPlaying()) {
+                    if (awaitingCommand && !wakePromptActive && !pausedForMedia && !isMediaPlaying()) {
                         handler.postDelayed({ listenAgain() }, 450)
                     }
                     return
                 }
                 val candidates = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
                 if (awaitingCommand) {
-                    val command = candidates.firstOrNull { it.isNotBlank() }?.trim().orEmpty()
+                    val rawCommand = candidates.firstOrNull { it.isNotBlank() }?.trim().orEmpty()
+                    val command = if (rawCommand.isBlank()) "" else {
+                        wakeCommandFrom(rawCommand)?.takeIf { it.isNotBlank() } ?: rawCommand
+                    }
                     if (command.isNotBlank()) {
                         awaitingCommand = false
                         launchCommand(command)
                         return
                     }
+                    if (!wakePromptActive && !pausedForMedia && !isMediaPlaying()) {
+                        handler.postDelayed({ listenAgain() }, 450)
+                    }
+                    return
                 } else if (!wakeTriggeredForUtterance) {
                     candidates.firstNotNullOfOrNull { wakeCommandFrom(it) }?.let { command ->
                         handleWakeTranscript(if (command.isBlank()) "jarvis" else "jarvis $command")
@@ -227,12 +253,17 @@ class JarvisWakeWordService : Service() {
 
     private fun speakWakePrompt() {
         val engine = promptTts
-        if (engine == null) {
-            handler.postDelayed({ listenAgain() }, 900)
+        if (engine == null || !promptTtsReady) {
+            wakePromptActive = false
+            handler.postDelayed({ if (awaitingCommand && !pausedForMedia) listenAgain() }, 900)
             return
         }
-        engine.speak("I'm listening. What can I do for you?", TextToSpeech.QUEUE_FLUSH, null, "jarvis-wake-prompt")
-        handler.postDelayed({ if (awaitingCommand && !pausedForMedia) listenAgain() }, 1800)
+        wakePromptActive = true
+        val status = engine.speak("I'm listening. What can I do for you?", TextToSpeech.QUEUE_FLUSH, null, WAKE_PROMPT_ID)
+        if (status != TextToSpeech.SUCCESS) {
+            wakePromptActive = false
+            handler.postDelayed({ if (awaitingCommand && !pausedForMedia) listenAgain() }, 450)
+        }
     }
 
     private fun launchCommand(command: String) {
@@ -270,5 +301,6 @@ class JarvisWakeWordService : Service() {
         const val EXTRA_WAKE_COMMAND = "jarvis_wake_command"
         private const val CHANNEL_ID = "jarvis_wake_listener"
         private const val NOTIFICATION_ID = 7401
+        private const val WAKE_PROMPT_ID = "jarvis-wake-prompt"
     }
 }
