@@ -256,18 +256,18 @@ class InterpreterActivity : ComponentActivity() {
                 "under18",
                 responseMode = "translation"
             )
-            if (target.whisperCode == "fa" && !Regex("[\\\\u0600-\\\\u06FF]").containsMatchIn(result)) {
+            if (target.whisperCode == "fa" && !Regex("[\\u0600-\\u06FF]").containsMatchIn(result)) {
                 result = CloudAiClient.reply(
-                    instruction + "\\n\\nIMPORTANT: Your previous output was not written in Persian script. Return the actual translation in Persian/Arabic script only.",
+                    instruction + "\n\nIMPORTANT: Your previous output was not written in Persian script. Return the actual translation in Persian/Arabic script only.",
                     emptyList(),
                     "under18",
                     responseMode = "translation"
                 )
             }
-            if (target.whisperCode == "fa" && !Regex("[\\\\u0600-\\\\u06FF]").containsMatchIn(result)) {
+            if (target.whisperCode == "fa" && !Regex("[\\u0600-\\u06FF]").containsMatchIn(result)) {
                 throw IllegalStateException("The translation service did not return Farsi text. Please retry.")
             }
-            sessionHistory.add("[\${source.name}] $phrase" to "[\${target.name}] $result")
+            sessionHistory.add("[${source.name}] $phrase" to "[${target.name}] $result")
             while (sessionHistory.size > 12) sessionHistory.removeAt(0)
             onTranslated?.invoke(result)
             onStatus?.invoke("Translation ready • speaking aloud")
@@ -317,7 +317,7 @@ class InterpreterActivity : ComponentActivity() {
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
-                onError?.invoke("Could not play the \${language.name} voice: \${failure.message ?: "voice playback failed"}")
+                onError?.invoke("Could not play the ${language.name} voice: ${failure.message ?: "voice playback failed"}")
                 onStatus?.invoke("Translation ready • voice unavailable")
             }
         }
@@ -339,16 +339,15 @@ class InterpreterActivity : ComponentActivity() {
     private fun speakWithAndroidVoice(text: String, language: InterpreterLanguage) {
         val engine = tts
         if (!ttsReady || engine == null) {
-            onError?.invoke("The Android speech service is not ready. English and Farsi voices are built into JARVIS.")
-            return
+            throw IllegalStateException("The Android speech service is not ready.")
         }
         val locale = Locale.forLanguageTag(language.tag)
         val result = engine.setLanguage(locale)
         if (result < TextToSpeech.LANG_AVAILABLE) {
-            throw IllegalStateException("This phone has no installed \${language.name} voice, and the offline voice could not play it.")
+            throw IllegalStateException("This phone has no installed ${language.name} voice, and the offline voice could not play it.")
         }
         if (engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, "jarvis-interpreter") != TextToSpeech.SUCCESS) {
-            throw IllegalStateException("Android rejected the \${language.name} speech request.")
+            throw IllegalStateException("Android rejected the ${language.name} speech request.")
         }
     }
 
