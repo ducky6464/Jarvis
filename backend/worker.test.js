@@ -272,8 +272,8 @@ test("translation mode requires translation-only output", async () => {
 test("image generation uses the Cloudflare Flux model and returns JPEG bytes", async () => {
   let receivedModel = "";
   let receivedInput;
-  const expectedBytes = new TextEncoder().encode("JARVIS generated image bytes");
-  const encoded = btoa(String.fromCharCode(...expectedBytes));
+  const expectedBytes = new TextEncoder().encode("A".repeat(4096));
+  const encoded = btoa("A".repeat(4096));
   const response = await worker.fetch(new Request("https://jarvis.example/image/generate", {
     method: "POST",
     headers: { "content-type": "application/json", "CF-Connecting-IP": "image-" + (++requestId) },
