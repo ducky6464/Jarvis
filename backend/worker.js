@@ -47,7 +47,8 @@ STYLE (IMPORTANT):
 
 `;
 const MODEL = "@cf/ibm-granite/granite-4.0-h-micro";
-const VISION_MODEL = "@cf/qwen/qwen3.8-27b";
+const VISION_MODEL = "@cf/moondream/moondream3.1-9B-A2B";
+const VISION_FALLBACK_MODEL = "@cf/qwen/qwen3.8-27b";
 const buckets = new Map();
 function json(data, status = 200) {
   return new Response(JSON.stringify(data), { status, headers: {
@@ -78,7 +79,7 @@ export default {
     if (request.method === "OPTIONS") return json({ ok: true });
     if (request.method === "GET" && url.pathname === "/health") return json({
       status: "ok", service: "jarvis-backend", provider: "cloudflare-workers-ai", model: MODEL,
-      visionModel: VISION_MODEL, version: "0.19.0",
+      visionModel: VISION_MODEL, visionFallbackModel: VISION_FALLBACK_MODEL, version: "0.20.0",
       freeDailyLimit: "10,000 neurons; requests stop at the limit on Workers Free"
     });
     if (request.method === "POST" && url.pathname === "/report") {
@@ -188,25 +189,42 @@ export default {
           return user && assistant ? "User: " + user + "\nJARVIS: " + assistant : "";
         }).filter(Boolean).join("\n");
         const visualPrompt = [
-          "You are JARVIS, a clear and helpful visual assistant.",
+          "You are JARVIS, a precise visual assistant.",
           ageGuidance,
           recentContext ? "Recent conversation context:\n" + recentContext : "",
-          "User question: " + (message || "Describe what is visible in this camera image."),
-          "Describe only details that can actually be seen. If something is unclear, say so."
+          "Answer the user's exact question first. Keep the answer to one or two short sentences, usually under 30 words.",
+          "Identify the main object or product before describing it. For phones, distinguish the manufacturer/model from the operating system. Android is an operating system, not a phone brand. Do not call a Samsung phone an iPhone. Give an exact model only when visible details support it; otherwise say what you can identify and state that the exact model is uncertain.",
+          "Do not replace the answer with a generic description. Mention only details that help answer the question.",
+          "User question: " + (message || "What is the main object in this image?")
         ].filter(Boolean).join("\n\n");
-        result = await env.AI.run(model, {
-          messages: [
-            { role: "system", content: "You are JARVIS. Answer accurately about the attached image. " + ageGuidance },
-            { role: "user", content: [
-              { type: "text", text: visualPrompt },
-              { type: "image_url", image_url: { url: image } }
-            ] }
-          ],
-          max_completion_tokens: 420,
-          reasoning_effort: "low",
-          temperature: 0.2,
-          top_p: 0.9
-        });
+        try {
+          result = await env.AI.run(VISION_MODEL, {
+            task: "query",
+            image,
+            question: visualPrompt,
+            reasoning: false,
+            temperature: 0.1,
+            max_tokens: 150
+          });
+          if (!extractReply(result)) throw new Error("Moondream returned an empty vision answer.");
+          model = VISION_MODEL;
+        } catch (primaryVisionError) {
+          console.warn("JARVIS primary vision model failed; trying the vision fallback.", String(primaryVisionError?.message || primaryVisionError).slice(0, 300));
+          model = VISION_FALLBACK_MODEL;
+          result = await env.AI.run(model, {
+            messages: [
+              { role: "system", content: "You are JARVIS. Answer the exact visual question in one or two short sentences. Identify brands and models accurately; Android is an operating system, not a phone brand. Do not guess an exact model without clear visual evidence. " + ageGuidance },
+              { role: "user", content: [
+                { type: "text", text: visualPrompt },
+                { type: "image_url", image_url: { url: image } }
+              ] }
+            ],
+            max_completion_tokens: 150,
+            reasoning_effort: "low",
+            temperature: 0.1,
+            top_p: 0.9
+          });
+        }
       } else {
         const messages = [{ role: "system", content: SYSTEM + "\nAGE CONTEXT (self-declared, not verified): " + ageGuidance }];
         for (const turn of history) {
