@@ -2132,11 +2132,11 @@ private fun JarvisScreen(
                         Surface(color = Color(0xFF102638), shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
                             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Text("Cloudflare Workers AI", color = Color.White, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
-                                    Text("CONNECTED", color = Color(0xFF8DEFC2), style = MaterialTheme.typography.labelSmall)
+                                    Text("xKiro", color = Color.White, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
+                                    Text("CHAT + VISION", color = Color(0xFF8DEFC2), style = MaterialTheme.typography.labelSmall)
                                 }
-                                Text("Granite 4.0 H Micro", color = Color(0xFF54D6FF), style = MaterialTheme.typography.bodySmall)
-                                Text("No API key is stored in the app. The free account allowance is 10,000 Neurons per day. On the Free plan, requests stop when it runs out; JARVIS has no paid fallback. Image questions use a separate vision model and may need one-time license approval in Cloudflare.", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
+                                Text("Qwen 3.8 Omni Flash (Free)", color = Color(0xFF54D6FF), style = MaterialTheme.typography.bodySmall)
+                                Text("Chat and image understanding use xKiro. Cloudflare Workers only hosts the secure backend proxy. Speech transcription separately uses Cloudflare Workers AI Whisper large v3 turbo. Spoken replies use the phone's local voice engine or Android voice fallback. No paid model fallback is enabled.", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
                             }
                         }
                         Surface(color = Color(0xFF18212D), shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
