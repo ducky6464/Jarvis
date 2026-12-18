@@ -11,10 +11,17 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 internal object CloudAiClient {
-    private const val ENDPOINT = "https://jarvis-assistant-api.duckbahaduri.workers.dev/command"
-    private const val VOICE_ENDPOINT = "https://jarvis-assistant-api.duckbahaduri.workers.dev/voice/transcribe"
+    private const val BASE_URL = "https://jarvis-assistant-api.duckbahaduri.workers.dev"
+    private const val ENDPOINT = "$BASE_URL/command"
+    private const val VOICE_ENDPOINT = "$BASE_URL/voice/transcribe"
+    private const val IMAGE_ENDPOINT = "$BASE_URL/image/generate"
+    private const val IMAGE_EDIT_ENDPOINT = "$BASE_URL/image/edit"
 
-    suspend fun transcribeWav(audioWav: ByteArray, languageCode: String = "en", dialect: String? = null): String = withContext(Dispatchers.IO) {
+    suspend fun transcribeWav(
+        audioWav: ByteArray,
+        languageCode: String = "en",
+        dialect: String? = null
+    ): String = withContext(Dispatchers.IO) {
         require(audioWav.size in 48..1_500_000) { "The voice recording is empty or too large." }
         val connection = (URL(VOICE_ENDPOINT).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
@@ -25,13 +32,13 @@ internal object CloudAiClient {
             setRequestProperty("X-Jarvis-Language", languageCode.take(8))
             if (!dialect.isNullOrBlank()) setRequestProperty("X-Jarvis-Dialect", dialect.take(32))
             setRequestProperty("Accept", "application/json")
-            setRequestProperty("User-Agent", "JARVIS-Android/0.19.0")
+            setRequestProperty("User-Agent", "JARVIS-Android/0.23.0")
         }
         try {
             connection.outputStream.use { it.write(audioWav) }
             val status = connection.responseCode
             val stream = if (status in 200..299) connection.inputStream else connection.errorStream
-            val raw = BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).use { it.readText() }
+            val raw = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
             val result = JSONObject(raw)
             if (status !in 200..299) {
                 throw IllegalStateException(result.optString("error").ifBlank { "Voice transcription failed (HTTP $status)." })
@@ -43,38 +50,97 @@ internal object CloudAiClient {
         }
     }
 
-    suspend fun reply(message: String, history: List<Pair<String, String>>, ageGroup: String, imageData: String? = null, documentMode: Boolean = false): String =
-        withContext(Dispatchers.IO) {
-            val connection = (URL(ENDPOINT).openConnection() as HttpURLConnection).apply {
-                requestMethod = "POST"
-                connectTimeout = 8_000
-                readTimeout = 35_000
-                doOutput = true
-                setRequestProperty("Content-Type", "application/json; charset=utf-8")
-                setRequestProperty("Accept", "application/json")
-                setRequestProperty("User-Agent", "JARVIS-Android/0.19.0")
-            }
-            try {
-                val turns = JSONArray()
-                history.takeLast(6).forEach { (user, assistant) ->
-                    turns.put(JSONObject().put("user", user.take(900)).put("assistant", assistant.take(1200)))
-                }
-                val payload = JSONObject().put("message", message.take(if (documentMode) 24000 else 3000)).put("history", turns).put("ageGroup", if (ageGroup == "adult") "adult" else "under18")
-                if (documentMode) payload.put("document", true)
-                if (!imageData.isNullOrBlank()) payload.put("image", imageData)
-                OutputStreamWriter(connection.outputStream, Charsets.UTF_8).use { it.write(payload.toString()) }
-
-                val status = connection.responseCode
-                val stream = if (status in 200..299) connection.inputStream else connection.errorStream
-                val raw = BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).use { it.readText() }
-                val result = JSONObject(raw)
-                if (status !in 200..299) {
-                    throw IllegalStateException(result.optString("error").ifBlank { "AI request failed (HTTP $status)." })
-                }
-                result.optString("reply").takeIf { it.isNotBlank() }
-                    ?: throw IllegalStateException("JARVIS received an empty AI response.")
-            } finally {
-                connection.disconnect()
-            }
+    suspend fun reply(
+        message: String,
+        history: List<Pair<String, String>>,
+        ageGroup: String,
+        imageData: String? = null,
+        documentMode: Boolean = false,
+        responseMode: String? = null
+    ): String = withContext(Dispatchers.IO) {
+        val connection = (URL(ENDPOINT).openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = 8_000
+            readTimeout = 35_000
+            doOutput = true
+            setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            setRequestProperty("Accept", "application/json")
+            setRequestProperty("User-Agent", "JARVIS-Android/0.23.0")
         }
+        try {
+            val turns = JSONArray()
+            history.takeLast(6).forEach { (user, assistant) ->
+                turns.put(JSONObject().put("user", user.take(900)).put("assistant", assistant.take(1200)))
+            }
+            val payload = JSONObject()
+                .put("message", message.take(if (documentMode) 24_000 else 3_000))
+                .put("history", turns)
+                .put("ageGroup", if (ageGroup == "adult") "adult" else "under18")
+            if (documentMode) payload.put("document", true)
+            if (!responseMode.isNullOrBlank()) payload.put("responseMode", responseMode)
+            if (!imageData.isNullOrBlank()) payload.put("image", imageData)
+            OutputStreamWriter(connection.outputStream, Charsets.UTF_8).use { it.write(payload.toString()) }
+
+            val status = connection.responseCode
+            val stream = if (status in 200..299) connection.inputStream else connection.errorStream
+            val raw = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            val result = JSONObject(raw)
+            if (status !in 200..299) {
+                throw IllegalStateException(result.optString("error").ifBlank { "AI request failed (HTTP $status)." })
+            }
+            result.optString("reply").takeIf { it.isNotBlank() }
+                ?: throw IllegalStateException("JARVIS received an empty AI response.")
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    suspend fun generateImage(prompt: String): ByteArray =
+        requestImage(IMAGE_ENDPOINT, prompt, null)
+
+    suspend fun editImage(prompt: String, imageData: String): ByteArray =
+        requestImage(IMAGE_EDIT_ENDPOINT, prompt, imageData)
+
+    private suspend fun requestImage(
+        endpoint: String,
+        prompt: String,
+        imageData: String?
+    ): ByteArray = withContext(Dispatchers.IO) {
+        require(prompt.isNotBlank() && prompt.length <= 2_048) {
+            "Image prompts must be between 1 and 2,048 characters."
+        }
+        val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = 8_000
+            readTimeout = 90_000
+            doOutput = true
+            setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            setRequestProperty("Accept", "image/jpeg, application/json")
+            setRequestProperty("User-Agent", "JARVIS-Android/0.23.0")
+        }
+        try {
+            val payload = JSONObject().put("prompt", prompt.trim())
+            if (!imageData.isNullOrBlank()) payload.put("image", imageData)
+            OutputStreamWriter(connection.outputStream, Charsets.UTF_8).use { it.write(payload.toString()) }
+            val status = connection.responseCode
+            val contentType = connection.contentType.orEmpty()
+            if (status !in 200..299) {
+                val raw = connection.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty()
+                val message = runCatching { JSONObject(raw).optString("error") }.getOrNull()
+                throw IllegalStateException(message?.takeIf { it.isNotBlank() } ?: "Image request failed (HTTP $status).")
+            }
+            if (!contentType.startsWith("image/", ignoreCase = true)) {
+                val raw = connection.inputStream.bufferedReader().use { it.readText() }
+                val message = runCatching { JSONObject(raw).optString("error") }.getOrNull()
+                throw IllegalStateException(message?.takeIf { it.isNotBlank() } ?: "The image service returned an invalid response.")
+            }
+            val bytes = connection.inputStream.use { it.readBytes() }
+            require(bytes.size in 4_096..8_000_000) {
+                "The image service returned an empty or oversized image."
+            }
+            bytes
+        } finally {
+            connection.disconnect()
+        }
+    }
 }
