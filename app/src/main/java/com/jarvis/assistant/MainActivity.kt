@@ -1130,6 +1130,12 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 JarvisResponse("Opening notifications.", JarvisAction("screen_control", "notifications", false))
             normalized in setOf("open quick settings", "show quick settings") ->
                 JarvisResponse("Opening quick settings.", JarvisAction("screen_control", "quick_settings", false))
+            normalized in setOf(
+                "take a screenshot", "take screenshot", "screenshot",
+                "capture the screen", "capture screen", "capture this screen",
+                "clip this", "clip the screen", "clip this screen", "save this screen"
+            ) ->
+                JarvisResponse("Capturing the current screen and saving it to Pictures/JARVIS.", JarvisAction("screen_control", "screenshot", false))
             normalized in setOf("scroll down", "scroll the screen down") ->
                 JarvisResponse("Scrolling down.", JarvisAction("screen_control", "scroll_down", false))
             normalized in setOf("scroll up", "scroll the screen up") ->

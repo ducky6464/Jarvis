@@ -4,8 +4,18 @@ import android.accessibilityservice.AccessibilityService
 import android.os.Bundle
 import android.os.Build
 import android.graphics.Bitmap
+import android.content.ContentValues
+import android.os.Environment
+import android.provider.MediaStore
 import android.view.Display
 import androidx.core.content.ContextCompat
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
 import android.os.Handler
@@ -15,6 +25,7 @@ import android.view.accessibility.AccessibilityNodeInfo
 
 /** Optional bridge for user-requested actions and temporary screen context. */
 class JarvisAccessibilityService : AccessibilityService() {
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var lastScreenshotAt = 0L
     private var lastTextContextAt = 0L
     override fun onServiceConnected() { super.onServiceConnected(); instance = this }
@@ -40,6 +51,83 @@ class JarvisAccessibilityService : AccessibilityService() {
             event?.eventType in setOf(AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED, AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)) {
             lastScreenshotAt = now
             captureExternalAppScreenshot()
+        }
+    }
+
+
+    private suspend fun captureAndSaveCurrentScreen(): String = suspendCancellableCoroutine { continuation ->
+        try {
+            takeScreenshot(
+                Display.DEFAULT_DISPLAY,
+                ContextCompat.getMainExecutor(this),
+                object : TakeScreenshotCallback {
+                    override fun onSuccess(screenshot: ScreenshotResult) {
+                        val bitmap = runCatching {
+                            Bitmap.wrapHardwareBuffer(screenshot.hardwareBuffer, screenshot.colorSpace)
+                                ?.copy(Bitmap.Config.ARGB_8888, false)
+                        }.getOrNull()
+                        runCatching { screenshot.hardwareBuffer.close() }
+                        if (bitmap == null) {
+                            if (continuation.isActive) continuation.resume("Android returned an empty screenshot.")
+                            return
+                        }
+                        val saveJob = serviceScope.launch(Dispatchers.IO) {
+                            val result = runCatching { saveScreenshotToGallery(bitmap) }
+                                .getOrElse { "Screenshot could not be saved: " + (it.message ?: "storage error") }
+                            bitmap.recycle()
+                            withContext(Dispatchers.Main.immediate) {
+                                if (continuation.isActive) continuation.resume(result)
+                            }
+                        }
+                        continuation.invokeOnCancellation { saveJob.cancel() }
+                    }
+
+                    override fun onFailure(errorCode: Int) {
+                        if (continuation.isActive) {
+                            continuation.resume("Android could not capture the screen (error " + errorCode + ").")
+                        }
+                    }
+                }
+            )
+        } catch (failure: Exception) {
+            if (continuation.isActive) {
+                continuation.resume("Screen capture failed: " + (failure.message ?: "Android refused the request"))
+            }
+        }
+    }
+
+    private fun saveScreenshotToGallery(bitmap: Bitmap): String {
+        val filename = "JARVIS_" + System.currentTimeMillis() + ".png"
+        val values = ContentValues().apply {
+            put(MediaStore.Images.Media.DISPLAY_NAME, filename)
+            put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+            put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/JARVIS")
+            put(MediaStore.Images.Media.IS_PENDING, 1)
+        }
+        val uri = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+            ?: throw IllegalStateException("Android could not create the screenshot file.")
+        try {
+            val output = contentResolver.openOutputStream(uri)
+                ?: throw IllegalStateException("Android could not open the screenshot file.")
+            output.use {
+                if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) {
+                    throw IllegalStateException("Android could not write the screenshot.")
+                }
+            }
+            val complete = ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }
+            contentResolver.update(uri, complete, null, null)
+            return "Screenshot saved to Pictures/JARVIS."
+        } catch (failure: Exception) {
+            contentResolver.delete(uri, null, null)
+            throw failure
+        }
+    }
+
+    private fun captureCurrentScreenAsync(onComplete: (String) -> Unit) {
+        serviceScope.launch {
+            val result = runCatching { captureAndSaveCurrentScreen() }
+                .getOrElse { "Screenshot failed: " + (it.message ?: "unknown error") }
+            withContext(Dispatchers.Main.immediate) { onComplete(result) }
         }
     }
 
@@ -87,7 +175,11 @@ class JarvisAccessibilityService : AccessibilityService() {
         }
     }
     override fun onInterrupt() = Unit
-    override fun onDestroy() { if (instance === this) { instance = null; JarvisScreenContext.clear() }; super.onDestroy() }
+    override fun onDestroy() {
+        if (instance === this) { instance = null; JarvisScreenContext.clear() }
+        serviceScope.cancel()
+        super.onDestroy()
+    }
 
     fun runCommand(command: String, value: String = ""): String = when (command) {
         "back" -> global(GLOBAL_ACTION_BACK, "Went back.")
@@ -97,6 +189,12 @@ class JarvisAccessibilityService : AccessibilityService() {
         "quick_settings" -> global(GLOBAL_ACTION_QUICK_SETTINGS, "Opened quick settings.")
         "lock" -> global(GLOBAL_ACTION_LOCK_SCREEN, "Locked the phone.")
         "power_menu" -> global(GLOBAL_ACTION_POWER_DIALOG, "Opened the Android power menu. Choose an option on screen.")
+        "screenshot", "clip" -> {
+            captureCurrentScreenAsync { result ->
+                Toast.makeText(this, result, Toast.LENGTH_LONG).show()
+            }
+            "Capturing the current screen. JARVIS will confirm when the image is saved."
+        }
         "tap" -> tapText(value)
         "type" -> enterText(value)
         "snapchat_story_search" -> searchSnapchatStories(value)
@@ -216,6 +314,9 @@ class JarvisAccessibilityService : AccessibilityService() {
     companion object {
         @Volatile private var instance: JarvisAccessibilityService? = null
         fun isEnabled() = instance != null
+        suspend fun captureCurrentScreenAndSave(): String =
+            instance?.captureAndSaveCurrentScreen()
+                ?: "Screen control is not enabled. Turn on JARVIS in Android Accessibility settings first."
         fun execute(command: String, value: String = ""): String =
             instance?.runCommand(command, value) ?: "Screen control is not enabled. Turn on JARVIS in Android Accessibility settings first."
 

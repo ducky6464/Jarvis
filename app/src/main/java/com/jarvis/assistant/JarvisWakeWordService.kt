@@ -31,6 +31,12 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.sqrt
 import kotlin.concurrent.thread
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Local, on-device JARVIS keyword detector.
@@ -39,6 +45,7 @@ import kotlin.concurrent.thread
  */
 class JarvisWakeWordService : Service() {
     private val handler = Handler(Looper.getMainLooper())
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     @Volatile private var listening = false
     @Volatile private var commandInProgress = false
     @Volatile private var pausedForMedia = false
@@ -355,20 +362,76 @@ class JarvisWakeWordService : Service() {
     private fun onWakeWordDetected(commandAudioPath: String?) {
         if (!commandInProgress) return
         if (pausedForMedia || isMediaPlaying()) {
-            // Do not leave the service permanently locked in command mode if audio
-            // playback starts during the short post-wake recording window.
             commandInProgress = false
             pausedForMedia = true
             handler.postDelayed({ startCaptureWhenReady() }, 900)
             return
         }
         stopCapture()
+        if (!commandAudioPath.isNullOrBlank()) {
+            serviceScope.launch {
+                val audioFile = File(commandAudioPath)
+                val transcript = runCatching {
+                    val bytes = withContext(Dispatchers.IO) { audioFile.readBytes() }
+                    CloudAiClient.transcribeWav(bytes)
+                }.onFailure {
+                    android.util.Log.w("JARVIS_WAKE", "Background wake command transcription failed", it)
+                }.getOrNull()
+                if (transcript != null && isDirectScreenCaptureCommand(transcript)) {
+                    audioFile.delete()
+                    val result = runCatching {
+                        JarvisAccessibilityService.captureCurrentScreenAndSave()
+                    }.getOrElse { "Screenshot failed: " + (it.message ?: "unknown error") }
+                    showBackgroundCaptureNotification(result)
+                    withContext(Dispatchers.Main.immediate) {
+                        commandInProgress = false
+                        handler.postDelayed({ startCaptureWhenReady() }, 700)
+                    }
+                    return@launch
+                }
+                if (!transcript.isNullOrBlank()) {
+                    audioFile.delete()
+                    val launch = Intent(this@JarvisWakeWordService, MainActivity::class.java)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                        .putExtra(EXTRA_WAKE_COMMAND, transcript)
+                    if (JarvisAppVisibility.isVisible()) {
+                        val opened = runCatching { startActivity(launch); true }.getOrDefault(false)
+                        if (!opened) showWakeHandoffNotification(null, transcript)
+                    } else {
+                        showWakeHandoffNotification(null, transcript)
+                    }
+                } else {
+                    handoffWakeAudioToApp(commandAudioPath)
+                }
+            }
+            return
+        }
+        handoffWakeAudioToApp(commandAudioPath)
+    }
+
+    private fun isDirectScreenCaptureCommand(transcript: String): Boolean {
+        val normalized = transcript.lowercase(java.util.Locale.ROOT)
+            .replace(Regex("""[.,!?]"""), " ")
+            .replace(Regex("""\s+"""), " ")
+            .trim()
+            .removePrefix("please ")
+            .removePrefix("hey jarvis ")
+            .removePrefix("jarvis ")
+            .removeSuffix(" please")
+            .removeSuffix(" now")
+            .trim()
+        return normalized in setOf(
+            "take a screenshot", "take screenshot", "screenshot",
+            "capture the screen", "capture screen", "capture this screen",
+            "take a picture of the screen", "save a screenshot",
+            "clip this", "clip the screen", "clip this screen", "save this screen"
+        )
+    }
+
+    private fun handoffWakeAudioToApp(commandAudioPath: String?) {
         val launch = Intent(this, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         if (commandAudioPath.isNullOrBlank()) {
-            // If the short post-wake recording failed, start a full voice session.
-            // A one-shot mic capture would pause the wake service and never resume it
-            // after a successful command, leaving Hey JARVIS silently disabled.
             launch.putExtra(EXTRA_START_VOICE_SESSION, true)
         } else {
             launch.putExtra(EXTRA_WAKE_AUDIO_PATH, commandAudioPath)
@@ -377,12 +440,22 @@ class JarvisWakeWordService : Service() {
             val opened = runCatching { startActivity(launch); true }.getOrDefault(false)
             if (!opened) showWakeHandoffNotification(commandAudioPath)
         } else {
-            // Android can block background activity launches even from a foreground
-            // service. Use a user-tapped notification instead of assuming startActivity
-            // succeeded; the listener has a timeout so it cannot remain stuck forever.
             showWakeHandoffNotification(commandAudioPath)
         }
     }
+
+    private fun showBackgroundCaptureNotification(result: String) {
+        val notification = NotificationCompat.Builder(this, RESULT_CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_jarvis)
+            .setContentTitle(if (result.startsWith("Screenshot saved")) "JARVIS screenshot saved" else "JARVIS screen capture")
+            .setContentText(result.take(180))
+            .setAutoCancel(true)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_STATUS)
+            .build()
+        getSystemService(NotificationManager::class.java).notify(RESULT_NOTIFICATION_ID, notification)
+    }
+
 
     private fun stopCapture() {
         listening = false
@@ -420,10 +493,12 @@ class JarvisWakeWordService : Service() {
         }
     }
 
-    private fun showWakeHandoffNotification(commandAudioPath: String?) {
+    private fun showWakeHandoffNotification(commandAudioPath: String?, commandText: String? = null) {
         val openIntent = Intent(this, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-        if (commandAudioPath.isNullOrBlank()) {
+        if (!commandText.isNullOrBlank()) {
+            openIntent.putExtra(EXTRA_WAKE_COMMAND, commandText)
+        } else if (commandAudioPath.isNullOrBlank()) {
             openIntent.putExtra(EXTRA_START_VOICE_SESSION, true)
         } else {
             openIntent.putExtra(EXTRA_WAKE_AUDIO_PATH, commandAudioPath)
@@ -436,8 +511,11 @@ class JarvisWakeWordService : Service() {
             .setSmallIcon(R.drawable.ic_jarvis)
             .setContentTitle("JARVIS heard you")
             .setContentText(
-                if (commandAudioPath.isNullOrBlank()) "Tap and repeat your command."
-                else "Tap to continue your voice conversation."
+                when {
+                    !commandText.isNullOrBlank() -> "Tap to run: " + commandText.take(80)
+                    commandAudioPath.isNullOrBlank() -> "Tap and repeat your command."
+                    else -> "Tap to continue your voice conversation."
+                }
             )
             .setContentIntent(openPendingIntent)
             .setAutoCancel(true)
@@ -475,6 +553,7 @@ class JarvisWakeWordService : Service() {
     override fun onDestroy() {
         destroyed = true
         handler.removeCallbacksAndMessages(null)
+        serviceScope.cancel()
         getSystemService(NotificationManager::class.java).cancel(RESULT_NOTIFICATION_ID)
         stopCapture()
         runCatching { audioManager?.unregisterAudioPlaybackCallback(playbackCallback) }
