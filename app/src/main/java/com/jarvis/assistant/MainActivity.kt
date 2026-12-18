@@ -1388,6 +1388,7 @@ private fun JarvisScreen(
     onFileSelected: (Uri, (String) -> Unit) -> Unit,
     onSpeak: (String) -> Unit,
     onSpeakAndThen: (String, () -> Unit) -> Unit,
+    onStopSpeaking: () -> Unit,
     onMic: ((String) -> Unit) -> Unit,
     onSessionMic: ((String) -> Unit) -> Unit,
     onConfirm: () -> Unit,
@@ -1430,6 +1431,9 @@ private fun JarvisScreen(
         if (initialImageUri != null) onInitialImageConsumed()
     }
     var listening by remember { mutableStateOf(false) }
+    var speaking by remember { mutableStateOf(false) }
+    var thinking by remember { mutableStateOf(false) }
+    var voiceOnlyMode by remember { mutableStateOf(false) }
     var voiceSessionActive by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     var showWakeInfo by remember { mutableStateOf(false) }
@@ -1473,13 +1477,18 @@ private fun JarvisScreen(
         if (!voiceSessionActive) return
         voiceSessionActive = false
         listening = false
+        thinking = false
+        speaking = true
         onSpeakAndThen("Understood, sire. I'll be standing by.") {
+            speaking = false
             onVoiceSessionEnd()
         }
     }
 
     fun submitVoicePhrase(phrase: String, continueSession: Boolean = false) {
         if (phrase.isBlank()) return
+        listening = false
+        thinking = true
         messages.add(ChatMessage(phrase, true))
         val responseIndex = messages.size
         messages.add(ChatMessage("Thinking…", false))
@@ -1488,9 +1497,14 @@ private fun JarvisScreen(
         onSend(phrase, image) { reply ->
             val assistant = assistantMessage(reply)
             messages[responseIndex] = assistant
-            if (!isJarvisProgressUpdate(assistant.text)) {
+            if (isJarvisProgressUpdate(assistant.text)) {
+                thinking = true
+            } else {
+                thinking = false
                 if (continueSession && voiceSessionActive) {
+                    speaking = true
                     onSpeakAndThen(assistant.text) {
+                        speaking = false
                         if (voiceSessionActive) startSessionListening()
                     }
                 } else {
@@ -1510,6 +1524,8 @@ private fun JarvisScreen(
 
     startSessionListening = {
         if (voiceSessionActive) {
+            speaking = false
+            thinking = false
             listening = true
             onSessionMic { phrase ->
                 listening = false
@@ -1529,10 +1545,23 @@ private fun JarvisScreen(
 
     fun startVoiceSession() {
         if (voiceSessionActive) return
+        voiceOnlyMode = true
         voiceSessionActive = true
+        listening = false
+        thinking = false
+        speaking = true
         onSpeakAndThen("I'm here, sire. How can I help?") {
+            speaking = false
             if (voiceSessionActive) startSessionListening()
         }
+    }
+
+    fun interruptAndListen() {
+        if (!voiceSessionActive) return
+        onStopSpeaking()
+        speaking = false
+        thinking = false
+        startSessionListening()
     }
 
     LaunchedEffect(startMic) {
@@ -1579,16 +1608,33 @@ private fun JarvisScreen(
                         }
                     },
                     actions = {
+                        if (voiceOnlyMode) {
+                            TextButton(onClick = { voiceOnlyMode = false }) { Text("Chat") }
+                        } else if (!voiceSessionActive) {
+                            TextButton(onClick = { startVoiceSession() }) { Text("Voice Chat") }
+                        }
                         if (voiceSessionActive) {
                             TextButton(onClick = { stopVoiceSession() }) { Text("End session") }
                         }
-                        TextButton(onClick = { showSettings = true }) { Text("Settings") }
+                        if (!voiceOnlyMode) TextButton(onClick = { showSettings = true }) { Text("Settings") }
                     },
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = Color(0xFF080D14))
                 )
             },
             containerColor = Color(0xFF080D14)
         ) { padding ->
+            if (voiceOnlyMode) {
+                JarvisVoiceChatPanel(
+                    speaking = speaking,
+                    listening = listening,
+                    thinking = thinking,
+                    sessionActive = voiceSessionActive,
+                    onInterrupt = { interruptAndListen() },
+                    onListen = { startSessionListening() },
+                    onEnd = { stopVoiceSession() },
+                    onBackToChat = { voiceOnlyMode = false }
+                )
+            } else {
             Column(Modifier.fillMaxSize().background(
                 androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color(0xFF07131F), Color(0xFF050A11), Color(0xFF0A1722)))
             ).padding(padding).padding(12.dp)) {
@@ -1696,6 +1742,7 @@ private fun JarvisScreen(
                         }
                     }) { Icon(Icons.Default.Send, contentDescription = "Send", tint = Color(0xFF54D6FF)) }
                 }
+            }
             }
         }
 
