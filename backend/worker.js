@@ -78,7 +78,7 @@ export default {
     if (request.method === "OPTIONS") return json({ ok: true });
     if (request.method === "GET" && url.pathname === "/health") return json({
       status: "ok", service: "jarvis-backend", provider: "cloudflare-workers-ai", model: MODEL,
-      visionModel: VISION_MODEL, version: "0.15.2",
+      visionModel: VISION_MODEL, version: "0.19.0",
       freeDailyLimit: "10,000 neurons; requests stop at the limit on Workers Free"
     });
     if (request.method === "POST" && url.pathname === "/report") {
