@@ -223,7 +223,14 @@ class JarvisWakeWordService : Service() {
         }
         preWakeFrames.forEach { writeFrame(it) }
         val frame = ShortArray(FRAME_SAMPLES)
-        var speechSeen = false
+        var speechSeen = preWakeFrames.any { previous ->
+            var energy = 0.0
+            for (sample in previous) {
+                val value = sample.toDouble()
+                energy += value * value
+            }
+            previous.isNotEmpty() && sqrt(energy / previous.size) >= 85.0
+        }
         var quietMs = 0
         var noSpeechMs = 0
         var totalMs = 0
