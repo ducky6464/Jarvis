@@ -22,7 +22,7 @@ internal object CloudAiClient {
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json; charset=utf-8")
                 setRequestProperty("Accept", "application/json")
-                setRequestProperty("User-Agent", "JARVIS-Android/0.12.0")
+                setRequestProperty("User-Agent", "JARVIS-Android/0.14.0")
             }
             try {
                 val turns = JSONArray()
