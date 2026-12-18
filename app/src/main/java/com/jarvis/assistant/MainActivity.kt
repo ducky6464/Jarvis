@@ -24,6 +24,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.ui.graphics.asImageBitmap
@@ -124,6 +125,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private var pendingWakeCommand by mutableStateOf<String?>(null)
     private var pendingStartMic by mutableStateOf(false)
     private var pendingStartVoiceSession by mutableStateOf(false)
+    private var pendingVisualMode by mutableStateOf(false)
     private var pendingWakeAudioPath by mutableStateOf<String?>(null)
     private var pendingScreenImageUri by mutableStateOf<Uri?>(null)
     private var startWakeAfterPermission = false
@@ -155,6 +157,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         wakeResumePending = !pendingWakeCommand.isNullOrBlank()
         pendingStartMic = intent?.getBooleanExtra(EXTRA_START_MIC, false) == true
         pendingStartVoiceSession = intent?.getBooleanExtra(JarvisWakeWordService.EXTRA_START_VOICE_SESSION, false) == true
+        pendingVisualMode = intent?.getBooleanExtra(EXTRA_START_VISUAL_MODE, false) == true
         pendingWakeAudioPath = intent?.getStringExtra(JarvisWakeWordService.EXTRA_WAKE_AUDIO_PATH)
         wakeResumePending = !pendingStartVoiceSession && !pendingWakeCommand.isNullOrBlank()
         pendingScreenImageUri = intent?.getStringExtra(JarvisVoiceSession.EXTRA_SCREENSHOT_PATH)?.let { Uri.fromFile(java.io.File(it)) }
@@ -176,6 +179,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         setContent {
             JarvisScreen(
                 notifications = notificationLines,
+                visualModeStart = pendingVisualMode,
+                onVisualModeConsumed = { pendingVisualMode = false },
                 pendingAction = pendingAction,
                 onSend = { text, imageUri, callback -> handleMessage(text, imageUri, callback) },
                 onFileSelected = { uri, callback -> summarizeDocument(uri, callback) },
@@ -234,6 +239,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         setIntent(intent)
         pendingWakeCommand = intent.getStringExtra(JarvisWakeWordService.EXTRA_WAKE_COMMAND)
         pendingStartVoiceSession = intent.getBooleanExtra(JarvisWakeWordService.EXTRA_START_VOICE_SESSION, false)
+        pendingVisualMode = intent.getBooleanExtra(EXTRA_START_VISUAL_MODE, false)
         pendingWakeAudioPath = intent.getStringExtra(JarvisWakeWordService.EXTRA_WAKE_AUDIO_PATH)
         wakeResumePending = !pendingStartVoiceSession && !pendingWakeCommand.isNullOrBlank()
         pendingStartMic = intent.getBooleanExtra(EXTRA_START_MIC, false)
@@ -1394,6 +1400,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
 
     companion object {
         const val EXTRA_START_MIC = "jarvis_start_microphone_on_open"
+        const val EXTRA_START_VISUAL_MODE = "jarvis_start_visual_mode"
     }
 }
 
@@ -1468,6 +1475,8 @@ private fun ReactorCore(modifier: Modifier = Modifier) {
 @Composable
 private fun JarvisScreen(
     notifications: List<String>,
+    visualModeStart: Boolean,
+    onVisualModeConsumed: () -> Unit,
     pendingAction: JarvisAction?,
     onSend: (String, Uri?, (String) -> Unit) -> Unit,
     onFileSelected: (Uri, (String) -> Unit) -> Unit,
@@ -1523,6 +1532,7 @@ private fun JarvisScreen(
     var speaking by remember { mutableStateOf(false) }
     var thinking by remember { mutableStateOf(false) }
     var voiceOnlyMode by remember { mutableStateOf(false) }
+    var visualMode by remember { mutableStateOf(false) }
     var voiceSessionActive by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     var showWakeInfo by remember { mutableStateOf(false) }
@@ -1671,6 +1681,13 @@ private fun JarvisScreen(
         startSessionListening()
     }
 
+    LaunchedEffect(visualModeStart) {
+        if (visualModeStart) {
+            visualMode = true
+            onVisualModeConsumed()
+        }
+    }
+
     LaunchedEffect(startMic) {
         if (startMic) {
             startVoiceInput()
@@ -1731,11 +1748,14 @@ private fun JarvisScreen(
                     },
                     actions = {
                         if (!voiceOnlyMode) {
+                            TextButton(onClick = { visualMode = !visualMode }) {
+                                Text(if (visualMode) "Chat" else "Visual")
+                            }
                             TextButton(onClick = {
                                 if (voiceSessionActive) voiceOnlyMode = true else startVoiceSession()
                             }) { Text("Voice Chat") }
                         } else {
-                            TextButton(onClick = { voiceOnlyMode = false }) { Text("Chat") }
+                            TextButton(onClick = { voiceOnlyMode = false; visualMode = false }) { Text("Chat") }
                         }
                         if (voiceSessionActive) {
                             TextButton(onClick = { stopVoiceSession() }) { Text("End session") }
@@ -1757,7 +1777,29 @@ private fun JarvisScreen(
                     onInterrupt = { interruptAndListen() },
                     onListen = { startSessionListening() },
                     onEnd = { stopVoiceSession() },
-                    onBackToChat = { voiceOnlyMode = false }
+                    onBackToChat = { voiceOnlyMode = false; visualMode = false }
+                )
+            } else if (visualMode) {
+                JarvisVisualModePanel(
+                    modifier = Modifier.padding(padding),
+                    messages = messages,
+                    input = input,
+                    onInputChange = { input = it },
+                    selectedImage = selectedImage,
+                    onRemoveImage = { selectedImage = null },
+                    onImagePick = { imagePicker.launch("image/*") },
+                    onFilePick = { filePicker.launch(arrayOf("text/*", "application/pdf", "application/json", "application/xml", "application/vnd.openxmlformats-officedocument.wordprocessingml.document")) },
+                    onLiveVision = { appContext.startActivity(Intent(appContext, LiveVisionActivity::class.java)) },
+                    onSend = { phrase, image ->
+                        messages.add(ChatMessage(phrase, true))
+                        val responseIndex = messages.size
+                        messages.add(ChatMessage("Thinking…", false))
+                        selectedImage = null
+                        onSend(phrase, image) { reply -> messages[responseIndex] = assistantMessage(reply) }
+                    },
+                    pendingAction = pendingAction,
+                    onConfirm = onConfirm,
+                    onCancel = onCancel
                 )
             } else {
             Column(Modifier.fillMaxSize().background(
@@ -2159,6 +2201,336 @@ private fun JarvisScreen(
     }
 }
 
+
+
+@Composable
+private fun JarvisVisualModePanel(
+    messages: List<ChatMessage>,
+    input: String,
+    onInputChange: (String) -> Unit,
+    selectedImage: Uri?,
+    onRemoveImage: () -> Unit,
+    onImagePick: () -> Unit,
+    onFilePick: () -> Unit,
+    onLiveVision: () -> Unit,
+    onSend: (String, Uri?) -> Unit,
+    pendingAction: JarvisAction?,
+    onConfirm: () -> Unit,
+    onCancel: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val listState = rememberLazyListState()
+    val photoResultCount = messages.count { !it.fromUser && it.visualPayload?.images?.isNotEmpty() == true }
+    var showPhotos by remember { mutableStateOf(false) }
+    LaunchedEffect(photoResultCount) {
+        if (photoResultCount > 0) showPhotos = true
+    }
+    LaunchedEffect(messages.size) {
+        if (messages.isNotEmpty()) listState.animateScrollToItem(messages.lastIndex)
+    }
+    val isThinking = messages.lastOrNull()?.let {
+        !it.fromUser && (it.text == "Thinking…" || it.text.startsWith("Reading file"))
+    } == true
+    val compactCore = showPhotos && photoResultCount > 0
+    val status = when {
+        isThinking -> "PROCESSING REQUEST"
+        compactCore -> "VISUAL RESULTS READY"
+        else -> "SYSTEM ONLINE"
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(androidx.compose.ui.graphics.Brush.verticalGradient(
+                listOf(Color(0xFF090D17), Color(0xFF05070D), Color(0xFF0B1520))
+            ))
+            .padding(horizontal = 12.dp, vertical = 8.dp)
+            .animateContentSize(tween(420))
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("J.A.R.V.I.S", color = Color(0xFFE6F8FF), fontWeight = FontWeight.Black,
+                    letterSpacing = 2.5.sp, style = MaterialTheme.typography.titleLarge)
+                Text("VISUAL INTERFACE  •  TEXT CONTROL", color = Color(0xFF69889C),
+                    style = MaterialTheme.typography.labelSmall, letterSpacing = 1.1.sp)
+            }
+            Surface(
+                color = Color(0xFF09251D), shape = RoundedCornerShape(40.dp),
+                border = BorderStroke(1.dp, Color(0xFF227B59))
+            ) {
+                Row(Modifier.padding(horizontal = 10.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(6.dp).background(Color(0xFF63F0AE), RoundedCornerShape(50)))
+                    Spacer(Modifier.width(6.dp))
+                    Text(if (isThinking) "WORKING" else "ONLINE", color = Color(0xFF8CF5C0),
+                        style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+
+        androidx.compose.animation.AnimatedContent(
+            targetState = compactCore,
+            transitionSpec = {
+                androidx.compose.animation.fadeIn(tween(420)) togetherWith
+                    androidx.compose.animation.fadeOut(tween(260))
+            },
+            label = "jarvis_visual_core_layout"
+        ) { compact ->
+            if (compact) {
+                Row(
+                    Modifier.fillMaxWidth().padding(vertical = 5.dp)
+                        .background(Color(0xFF0A1720), RoundedCornerShape(18.dp))
+                        .border(1.dp, Color(0xFF245C48), RoundedCornerShape(18.dp))
+                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    JarvisLivingCore(Modifier.size(92.dp), active = isThinking, compact = true)
+                    Column(Modifier.weight(1f).padding(start = 9.dp)) {
+                        Text("VISUAL RESULTS", color = Color(0xFF91F5C0), fontWeight = FontWeight.Bold, letterSpacing = 1.1.sp)
+                        Text("Images are ready below.", color = Color(0xFF9AAEB9), style = MaterialTheme.typography.bodySmall)
+                    }
+                    TextButton(onClick = { showPhotos = false }) { Text("Hide", color = Color(0xFF88DDB5)) }
+                }
+            } else {
+                Column(
+                    Modifier.fillMaxWidth().padding(top = 2.dp, bottom = 6.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    JarvisLivingCore(Modifier.size(222.dp), active = isThinking, compact = false)
+                    Text(status, color = if (isThinking) Color(0xFF9AF5C5) else Color(0xFF74D7A7),
+                        style = MaterialTheme.typography.labelMedium, letterSpacing = 1.7.sp,
+                        modifier = Modifier.padding(top = 2.dp))
+                    Text(if (isThinking) "Processing your request…" else "Ready when you are.",
+                        color = Color(0xFF7C96A5), style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(top = 3.dp))
+                }
+            }
+        }
+
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.weight(1f).fillMaxWidth().padding(top = 3.dp),
+            verticalArrangement = Arrangement.spacedBy(9.dp)
+        ) {
+            items(messages.size) { index ->
+                val message = messages[index]
+                Column(
+                    Modifier.fillMaxWidth(),
+                    horizontalAlignment = if (message.fromUser) Alignment.End else Alignment.Start
+                ) {
+                    Surface(
+                        color = if (message.fromUser) Color(0xFF10271F) else Color(0xFF0C1720),
+                        shape = RoundedCornerShape(15.dp),
+                        border = BorderStroke(1.dp, if (message.fromUser) Color(0xFF326D52) else Color(0xFF1C3946)),
+                        modifier = Modifier.widthIn(max = 330.dp)
+                    ) {
+                        Column(Modifier.padding(horizontal = 13.dp, vertical = 10.dp)) {
+                            Text(if (message.fromUser) "YOU" else "J.A.R.V.I.S",
+                                color = if (message.fromUser) Color(0xFF9BD9B7) else Color(0xFF7CE5AE),
+                                style = MaterialTheme.typography.labelSmall, letterSpacing = 1.2.sp)
+                            Text(message.text, color = Color(0xFFE9F2ED), style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.padding(top = 4.dp))
+                            message.visualPayload?.let { payload ->
+                                if (payload.images.isNotEmpty() || payload.articles.isNotEmpty()) {
+                                    if (showPhotos) {
+                                        JarvisVisualModeGallery(payload = payload, onHide = { showPhotos = false })
+                                    } else {
+                                        TextButton(onClick = { showPhotos = true }) {
+                                            Text("Show photos and sources", color = Color(0xFF8CE7B1))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        pendingAction?.let { action ->
+            Surface(
+                color = Color(0xFF17241F), shape = RoundedCornerShape(13.dp),
+                border = BorderStroke(1.dp, Color(0xFF4C8F6D)),
+                modifier = Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 4.dp)
+            ) {
+                Column(Modifier.padding(11.dp)) {
+                    Text("ACTION NEEDS APPROVAL", color = Color(0xFF9BF2BD), style = MaterialTheme.typography.labelMedium)
+                    Text("§{action.type}: §{action.value}", color = Color.White, modifier = Modifier.padding(vertical = 5.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = onConfirm) { Text("Confirm") }
+                        OutlinedButton(onClick = onCancel) { Text("Cancel") }
+                    }
+                }
+            }
+        }
+
+        if (selectedImage != null) {
+            Row(Modifier.fillMaxWidth().padding(bottom = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("IMAGE ATTACHED", color = Color(0xFF93E9B3), style = MaterialTheme.typography.labelSmall, modifier = Modifier.weight(1f))
+                TextButton(onClick = onRemoveImage) { Text("Remove", color = Color(0xFFFFA5A5)) }
+            }
+        }
+
+        Column(
+            Modifier.fillMaxWidth()
+                .background(Color(0xFF101A1D), RoundedCornerShape(18.dp))
+                .border(1.dp, Color(0xFF315748), RoundedCornerShape(18.dp))
+                .padding(horizontal = 9.dp, vertical = 7.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                AssistChip(onClick = { onInputChange("What am I looking at?") }, label = { Text("Phone screen") },
+                    colors = AssistChipDefaults.assistChipColors(containerColor = Color(0xFF162B22), labelColor = Color(0xFFA0E9BC)))
+                AssistChip(onClick = onLiveVision, label = { Text("Live camera") },
+                    colors = AssistChipDefaults.assistChipColors(containerColor = Color(0xFF162B22), labelColor = Color(0xFFA0E9BC)))
+                AssistChip(onClick = onImagePick, label = { Text("Add photo") },
+                    colors = AssistChipDefaults.assistChipColors(containerColor = Color(0xFF162B22), labelColor = Color(0xFFA0E9BC)))
+                AssistChip(onClick = onFilePick, label = { Text("Add file") },
+                    colors = AssistChipDefaults.assistChipColors(containerColor = Color(0xFF162B22), labelColor = Color(0xFFA0E9BC)))
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                OutlinedTextField(
+                    value = input, onValueChange = onInputChange, modifier = Modifier.weight(1f),
+                    placeholder = { Text("Ask JARVIS anything…") }, maxLines = 3, shape = RoundedCornerShape(15.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = Color(0xFF58C68A), unfocusedBorderColor = Color(0xFF315748),
+                        focusedContainerColor = Color(0xFF0C1515), unfocusedContainerColor = Color(0xFF0C1515)
+                    )
+                )
+                IconButton(
+                    onClick = {
+                        val phrase = input.trim().ifBlank { if (selectedImage != null) "What is in this picture?" else "" }
+                        if (phrase.isNotEmpty()) {
+                            onSend(phrase, selectedImage)
+                            onInputChange("")
+                        }
+                    },
+                    enabled = input.isNotBlank() || selectedImage != null,
+                    modifier = Modifier.size(48.dp).background(Color(0xFF176D4B), RoundedCornerShape(15.dp))
+                ) { Icon(Icons.Default.Send, contentDescription = "Send to JARVIS", tint = Color.White) }
+            }
+        }
+        Text("Text control • screen context needs Accessibility • camera opens only when selected",
+            color = Color(0xFF617B70), style = MaterialTheme.typography.labelSmall,
+            modifier = Modifier.padding(start = 5.dp, top = 5.dp, bottom = 2.dp))
+    }
+}
+
+@Composable
+private fun JarvisVisualModeGallery(payload: JarvisVisualPayload, onHide: () -> Unit) {
+    val appContext = LocalContext.current
+    Column(
+        Modifier.fillMaxWidth().padding(top = 8.dp)
+            .background(Color(0xFF0B2118), RoundedCornerShape(13.dp))
+            .border(1.dp, Color(0xFF2B6449), RoundedCornerShape(13.dp))
+            .padding(8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("PHOTO RESULTS", color = Color(0xFF99F2BB), style = MaterialTheme.typography.labelMedium, letterSpacing = 1.sp)
+                Text("§{payload.images.size} images • §{payload.articles.size} references",
+                    color = Color(0xFF789F89), style = MaterialTheme.typography.labelSmall)
+            }
+            TextButton(onClick = onHide) { Text("Close", color = Color(0xFF8AD9A9)) }
+        }
+        if (payload.images.isNotEmpty()) {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(payload.images, key = { it.pageUrl }) { item -> JarvisVisualResultCard(item) }
+            }
+        }
+        if (payload.articles.isNotEmpty()) {
+            Text("REFERENCE PAGES", color = Color(0xFF89CBA2), style = MaterialTheme.typography.labelSmall)
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(payload.articles, key = { it.pageUrl }) { item -> JarvisVisualResultCard(item) }
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            TextButton(onClick = {
+                runCatching {
+                    payload.query.takeIf { it.isNotBlank() }?.let {
+                        appContext.startActivity(Intent(appContext, JarvisGoogleSearchActivity::class.java)
+                            .putExtra(JarvisGoogleSearchActivity.EXTRA_QUERY, it)
+                            .putExtra(JarvisGoogleSearchActivity.EXTRA_IMAGE_SEARCH, false))
+                    }
+                }
+            }) { Text("Search web", color = Color(0xFF83DFA7), style = MaterialTheme.typography.labelSmall) }
+            TextButton(onClick = {
+                runCatching {
+                    payload.query.takeIf { it.isNotBlank() }?.let {
+                        appContext.startActivity(Intent(appContext, JarvisGoogleSearchActivity::class.java)
+                            .putExtra(JarvisGoogleSearchActivity.EXTRA_QUERY, it)
+                            .putExtra(JarvisGoogleSearchActivity.EXTRA_IMAGE_SEARCH, true))
+                    }
+                }
+            }) { Text("More photos", color = Color(0xFF83DFA7), style = MaterialTheme.typography.labelSmall) }
+        }
+    }
+}
+
+@Composable
+private fun JarvisLivingCore(
+    modifier: Modifier = Modifier,
+    active: Boolean = false,
+    compact: Boolean = false
+) {
+    val transition = rememberInfiniteTransition(label = "jarvis_particle_core")
+    val rotation by transition.animateFloat(
+        initialValue = 0f, targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(if (compact) 14000 else 9000, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "core_rotation"
+    )
+    val pulse by transition.animateFloat(
+        initialValue = 0.82f, targetValue = if (active) 1.18f else 1.04f,
+        animationSpec = infiniteRepeatable(tween(if (active) 420 else 1500), RepeatMode.Reverse),
+        label = "core_pulse"
+    )
+    Canvas(modifier) {
+        val center = Offset(size.width / 2f, size.height / 2f)
+        val radius = size.minDimension * if (compact) 0.31f else 0.37f
+        drawCircle(
+            brush = androidx.compose.ui.graphics.Brush.radialGradient(
+                listOf(Color(0x4437F09A), Color(0x1830D982), Color.Transparent),
+                center = center, radius = radius * 2.6f
+            ),
+            radius = radius * 2.6f, center = center
+        )
+        drawCircle(Color(0x2228D98B), radius * 1.16f * pulse, center, style = Stroke(size.minDimension * 0.009f))
+        drawCircle(Color(0x5538EFA4), radius * 0.86f, center, style = Stroke(size.minDimension * 0.006f))
+        val points = 112
+        for (i in 0 until points) {
+            val t = i.toFloat() / points
+            val angle = i * 2.3999632f + rotation * (if (i % 2 == 0) 0.010f else -0.007f)
+            val wave = 0.52f + 0.22f * kotlin.math.sin(angle * 3.1f) +
+                0.15f * kotlin.math.cos(angle * 5.0f + rotation * 0.012f)
+            val radial = radius * (0.24f + (t * 0.76f) * wave) * pulse
+            val x = center.x + kotlin.math.cos(angle) * radial
+            val y = center.y + kotlin.math.sin(angle) * radial * 0.84f
+            val dot = size.minDimension * (0.004f + (1f - t) * 0.008f)
+            val alpha = (0.30f + (1f - t) * 0.60f).coerceIn(0.22f, 0.94f)
+            drawCircle(Color(0xFF69FFB5).copy(alpha = alpha),
+                radius = dot * if (active) 1.2f else 1f, center = Offset(x, y))
+        }
+        val orbit = radius * 1.32f
+        for (i in 0..11) {
+            val angle = Math.toRadians((i * 30f + rotation * 0.7f).toDouble())
+            drawCircle(Color(0xFF2DEB92).copy(alpha = 0.40f),
+                radius = size.minDimension * 0.006f,
+                center = Offset(center.x + kotlin.math.cos(angle).toFloat() * orbit,
+                    center.y + kotlin.math.sin(angle).toFloat() * orbit))
+        }
+        drawCircle(Color(0xFF7DFFC2).copy(alpha = 0.8f), radius * 0.11f, center)
+    }
+}
 class JarvisNotificationListener : android.service.notification.NotificationListenerService() {
     override fun onNotificationPosted(sbn: android.service.notification.StatusBarNotification?) {
         if (sbn == null) return
