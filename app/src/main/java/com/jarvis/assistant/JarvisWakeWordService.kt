@@ -100,11 +100,19 @@ class JarvisWakeWordService : Service() {
         thread(name = "jarvis-kws-init") {
             val created = runCatching {
                 val type = 1 // English GigaSpeech keyword-spotting model
+                val modelDir = "sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01"
+                val modelConfig = getKwsModelConfig(type = type)!!
+                // The mobile archive uses quantized encoder and joiner files,
+                // while its decoder remains the regular ONNX file. The generic
+                // helper points at the non-mobile joiner name, which is absent.
+                modelConfig.transducer.encoder = "$modelDir/encoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx"
+                modelConfig.transducer.decoder = "$modelDir/decoder-epoch-12-avg-2-chunk-16-left-64.onnx"
+                modelConfig.transducer.joiner = "$modelDir/joiner-epoch-12-avg-2-chunk-16-left-64.int8.onnx"
                 KeywordSpotter(
                     assetManager = assets,
                     config = KeywordSpotterConfig(
                         featConfig = getFeatureConfig(sampleRate = SAMPLE_RATE, featureDim = 80),
-                        modelConfig = getKwsModelConfig(type = type)!!,
+                        modelConfig = modelConfig,
                         keywordsFile = getKeywordsFile(type = type)
                     )
                 )
