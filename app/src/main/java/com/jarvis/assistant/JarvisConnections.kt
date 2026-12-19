@@ -59,6 +59,29 @@ class JarvisConnections(private val context: Context) {
 
     fun emergencyNumber(): String? = decrypt(prefs.getString("emergency_number", null))
 
+
+    fun saveDeveloperGitHubToken(token: String) {
+        val clean = token.trim()
+        require(clean.length in 20..300 && clean.matches(Regex("[A-Za-z0-9_]+"))) {
+            "Enter a valid GitHub personal access token."
+        }
+        prefs.edit().putString("developer_github_token", encrypt(clean)).apply()
+    }
+
+    fun developerGitHubToken(): String? = decrypt(prefs.getString("developer_github_token", null))
+    fun clearDeveloperGitHubToken() { prefs.edit().remove("developer_github_token").apply() }
+
+    fun saveDeveloperCloudflareToken(token: String) {
+        val clean = token.trim()
+        require(clean.length in 20..512 && clean.matches(Regex("[A-Za-z0-9_-]+"))) {
+            "Enter a valid Cloudflare API token."
+        }
+        prefs.edit().putString("developer_cloudflare_token", encrypt(clean)).apply()
+    }
+
+    fun developerCloudflareToken(): String? = decrypt(prefs.getString("developer_cloudflare_token", null))
+    fun clearDeveloperCloudflareToken() { prefs.edit().remove("developer_cloudflare_token").apply() }
+
     fun connectionStatus(): String {
         val home = if (!prefs.getString("ha_url", null).isNullOrBlank()) "Home Assistant: configured" else "Home Assistant: not configured"
         val pc = if (!prefs.getString("pc_url", null).isNullOrBlank()) "PC companion: configured" else "PC companion: not configured"

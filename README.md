@@ -1,4 +1,4 @@
-# JARVIS Android v0.14.0
+# JARVIS Android v0.26.0
 
 JARVIS is a Kotlin + Jetpack Compose Android assistant with a lightweight chat app, a futuristic home dashboard, local phone commands, on-device memory, speech input, and optional spoken replies.
 
@@ -59,6 +59,18 @@ The free allowance is limited and may change if Cloudflare changes its pricing o
 - Voice presets (Standard, Calm, Energetic) adjust Android text-to-speech speed and pitch. They do not identify individual speakers. Automatic speaker identification is not supported by the standard Android speech-recognition API.
 - User-taught custom skills can execute up to five safe app-opening and search steps. Sensitive actions and connected-device commands are not allowed inside automatic routines or skills.
 
+
+## AI Developer Studio (v0.26.0)
+
+- GitHub and Cloudflare API tokens can be connected from Settings -> Connections -> Open Developer Studio.
+- Provider tokens are stored encrypted with Android Keystore. They are sent only to the matching provider API and are never put into xKiro prompts.
+- GitHub integration can verify the account, list accessible repositories, create private repositories (subject to token permissions), inspect selected project files, and commit AI-generated text files to a new `jarvis/*` branch.
+- Generated changes are shown in a review screen. JARVIS never writes these changes directly to the repository's default branch and does not merge them.
+- Code generation uses the existing free xKiro Qwen model. It is limited to five text files per request and does not run shell commands, install packages, or execute generated code.
+- Cloudflare integration verifies the API token and lists Pages projects and Worker names in the first accessible account.
+- Direct Cloudflare Worker deployment, automatic Pages project creation, shell/build execution, and automatic pull-request merging are not included in this version.
+- Recommended GitHub token permissions for an existing repository: Contents read/write and Metadata read-only, restricted to the repository. Repository creation can require additional account permissions.
+- Recommended Cloudflare read-only permissions for the current resource browser: Account Read, Pages Read, and Workers Scripts Read. Do not grant write permissions unless a future feature explicitly needs them.
 
 ## Optional PC companion
 

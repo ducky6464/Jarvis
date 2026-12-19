@@ -24,6 +24,7 @@
             </intent-filter>
         </activity>
         <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTop"/>
+        <activity android:name=".JarvisDeveloperActivity" android:exported="false"/>
         <activity android:name=".JarvisGoogleSearchActivity" android:exported="false"/>
         <activity android:name=".InterpreterActivity" android:exported="false"/>
         <activity android:name=".LiveVisionActivity" android:exported="false"/>

@@ -405,3 +405,13 @@ test("image editing rejects missing or oversized reference images", async () => 
   assert.equal(response.status, 400);
   assert.equal(called, false);
 });
+
+
+test("developer mode receives the expanded code-generation response budget", async () => {
+  let received;
+  const response = await worker.fetch(request("JARVIS_DEVELOPER: Return a compact JSON change set"), xkiroEnv("{}", (url, init) => {
+    received = JSON.parse(init.body);
+  }));
+  assert.equal(response.status, 200);
+  assert.equal(received.max_tokens, 1800);
+});

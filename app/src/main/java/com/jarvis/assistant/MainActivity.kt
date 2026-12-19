@@ -2501,6 +2501,16 @@ private fun JarvisScreen(
                          }
                          if (settingsSection == "Connections") {
                          Text("APP CONNECTIONS", color = Color(0xFF54D6FF), style = MaterialTheme.typography.labelLarge)
+                        Surface(color = Color(0xFF102638), shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+                            Column(Modifier.padding(13.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("JARVIS DEVELOPER STUDIO", color = Color.White, fontWeight = FontWeight.Bold)
+                                Text("Connect GitHub and Cloudflare, inspect repositories, generate source files with JARVIS AI, review them, and commit approved changes to a separate branch.", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
+                                OutlinedButton(
+                                    onClick = { appContext.startActivity(Intent(appContext, JarvisDeveloperActivity::class.java)) },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) { Text("Open Developer Studio") }
+                            }
+                        }
                         Surface(color = Color(0xFF18212D), shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
                             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Text("YouTube", color = Color.White, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)

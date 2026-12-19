@@ -365,7 +365,7 @@ export default {
         }
         messages.push({ role: "user", content: message });
         const appBuilderMode = message.startsWith("JARVIS_APP_BUILDER:");
-        const advancedMode = /^(JARVIS_MULTI_AGENT:|JARVIS_RESEARCH:|JARVIS_SIMULATION:|JARVIS_CODE_DEBUGGER:|JARVIS_REALITY_CHECK:)/.test(message);
+        const advancedMode = /^(JARVIS_MULTI_AGENT:|JARVIS_RESEARCH:|JARVIS_SIMULATION:|JARVIS_CODE_DEBUGGER:|JARVIS_REALITY_CHECK:|JARVIS_DEVELOPER:)/.test(message);
         const maxTokens = responseMode === "translation" ? 220
           : responseMode === "voice" ? 150
           : appBuilderMode ? 1400 : advancedMode ? 1800 : 420;
