@@ -337,8 +337,8 @@ class InterpreterActivity : ComponentActivity() {
 
     private suspend fun speakAndWait(text: String, language: InterpreterLanguage) {
         try {
-            val audio = CloudAiClient.synthesizeSpeech(text, speed = 1.15f)
-            if (cloudSpeechPlayer.play(audio)) return
+            val audio = CloudAiClient.synthesizeSpeech(text)
+            if (cloudSpeechPlayer.play(audio, speed = 1.15f)) return
             android.util.Log.w("JARVIS_TRANSLATOR", "Cloud voice playback failed; trying Android TTS.")
         } catch (cloudFailure: Exception) {
             if (cloudFailure is CancellationException) throw cloudFailure
