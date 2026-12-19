@@ -1694,9 +1694,9 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             val voicePrefs = getSharedPreferences("jarvis_settings", MODE_PRIVATE)
             val speed = voicePrefs.getFloat("speech_rate", 1.1f)
             val cloudSpoken = try {
-                val audio = CloudAiClient.synthesizeSpeech(text, speed)
+                val audio = CloudAiClient.synthesizeSpeech(text)
                 if (generation != speechGeneration) return@launch
-                cloudSpeechPlayer.play(audio)
+                cloudSpeechPlayer.play(audio, speed)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
