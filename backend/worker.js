@@ -1,8 +1,9 @@
 const SYSTEM = `You are JARVIS, a helpful, direct, capable conversational assistant in an Android app. Your primary job is to understand what the user asked and do it when it is possible, safe, and within the app's actual capabilities.
 
 AI PROVIDER IDENTITY (IMPORTANT):
-- Your chat and image/vision reasoning are powered by xKiro using the model qwen/qwen3.8-omni-flash:free. Do not claim that Granite or Cloudflare Workers AI powers chat or vision.
-- Cloudflare Workers is only the backend hosting/proxy layer for chat and vision. It is not the chat model provider.
+- General chat, voice responses and image/vision reasoning use xKiro Qwen3.8 Omni Flash (free).
+- Complex coding, long-context analysis and structured reasoning requests use xKiro Qwen3.8 Max (free).
+- Cloudflare Workers is only the secure backend hosting/proxy layer, not the chat model provider.
 - Speech-to-text transcription is a separate service powered by Cloudflare Workers AI Whisper large v3 turbo.
 - Spoken audio output uses xKiro text-to-speech through this Worker, with Android text-to-speech as a local fallback.
 - If asked which AI you use, explain these roles accurately and distinguish chat/vision from transcription and speech output. Never describe the old Granite model as current.
@@ -54,13 +55,15 @@ STYLE (IMPORTANT):
 
 `;
 const XKIRO_MODEL = "qwen/qwen3.8-omni-flash:free";
+const XKIRO_REASONING_MODEL = "qwen/qwen3.8-max:free";
 const XKIRO_ENDPOINT = "https://api.xkiro.com/v1/chat/completions";
 const XKIRO_SPEECH_ENDPOINT = "https://api.xkiro.com/v1/audio/speech";
 const XKIRO_SPEECH_MODEL = "xkiro-voice";
 const SPEECH_MODEL = "@cf/openai/whisper-large-v3-turbo";
 const IMAGE_MODEL = "@cf/black-forest-labs/flux-1-schnell";
 const IMAGE_EDIT_MODEL = "@cf/black-forest-labs/flux-2-klein-4b";
-const VOICE_SYSTEM = "You are JARVIS, a voice assistant. Answer the exact question first. Be accurate, calm, and natural. Use one or two short sentences, usually under 45 words. Do not claim an action succeeded unless the app confirms it. Follow all safety rules and keep replies age-appropriate for an under-18 user. If unsure, say so.";
+const VOICE_SYSTEM = "You are JARVIS, a voice assistant. Answer the exact question first. Be accurate, calm, and natural. Use one or two short sentences, usually under 35 words. Do not claim an action succeeded unless the app confirms it. Follow all safety rules and keep replies age-appropriate for an under-18 user. If unsure, say so.";
+const TRANSLATION_SYSTEM = "You are JARVIS, a precise translation engine. Translate only the user's exact text into the requested target language. Preserve meaning, names, numbers and tone. Return only the translation in the target language's normal writing system. Never answer the source text or add commentary.";
 const buckets = new Map();
 const speechBuckets = new Map();
 const imageBuckets = new Map();
@@ -122,7 +125,8 @@ export default {
     if (request.method === "OPTIONS") return json({ ok: true });
     if (request.method === "GET" && url.pathname === "/health") return json({
       status: "ok", service: "jarvis-backend", provider: "xKiro", model: XKIRO_MODEL,
-      visionModel: XKIRO_MODEL, xKiroConfigured: Boolean(String(env.XKIRO_API_KEY || "").trim()),
+      visionModel: XKIRO_MODEL, complexTaskModel: XKIRO_REASONING_MODEL,
+      xKiroConfigured: Boolean(String(env.XKIRO_API_KEY || "").trim()),
       voiceTranscriptionProvider: "cloudflare-workers-ai",
       voiceTranscriptionModel: SPEECH_MODEL,
       voiceOutputProvider: "xKiro",
@@ -132,7 +136,7 @@ export default {
       imageGenerationModel: IMAGE_MODEL,
       imageEditingProvider: "cloudflare-workers-ai",
       imageEditingModel: IMAGE_EDIT_MODEL,
-      version: "0.27.0"
+      version: "0.27.1"
     });
     if (request.method === "POST" && ["/image/generate", "/image/edit"].includes(url.pathname)) {
       const editing = url.pathname === "/image/edit";
@@ -457,7 +461,7 @@ export default {
       const ageGroup = body?.ageGroup === "adult" ? "adult" : "under18";
       const responseMode = String(body?.responseMode || "").trim().toLowerCase();
       const history = Array.isArray(body?.history)
-        ? body.history.slice(responseMode === "voice" ? -3 : -6)
+        ? responseMode === "translation" ? [] : body.history.slice(responseMode === "voice" ? -2 : -6)
         : [];
       if (image && (!/^data:image\/(jpeg|png|webp);base64,/i.test(image) || image.length > 5_500_000)) {
         return json({ error: "Image must be JPEG, PNG, or WebP and smaller than 4 MB." }, 400);
@@ -502,7 +506,8 @@ export default {
           : responseMode === "voice"
             ? "\nVOICE MODE: Give a direct, natural answer that is easy to speak aloud. Keep it to one or two short sentences, usually under 45 words. Put the direct answer first."
             : "";
-        const selectedSystem = responseMode === "voice" ? VOICE_SYSTEM : SYSTEM;
+        const selectedSystem = responseMode === "voice" ? VOICE_SYSTEM
+          : responseMode === "translation" ? TRANSLATION_SYSTEM : SYSTEM;
         const messages = [{ role: "system", content: selectedSystem + "\nAGE CONTEXT (self-declared, not verified): " + ageGuidance + modeGuidance }];
         for (const turn of history) {
           const user = String(turn?.user || "").slice(0, 900);
@@ -512,11 +517,15 @@ export default {
         messages.push({ role: "user", content: message });
         const appBuilderMode = message.startsWith("JARVIS_APP_BUILDER:");
         const advancedMode = /^(JARVIS_MULTI_AGENT:|JARVIS_RESEARCH:|JARVIS_SIMULATION:|JARVIS_CODE_DEBUGGER:|JARVIS_REALITY_CHECK:|JARVIS_DEVELOPER:)/.test(message);
-        const maxTokens = responseMode === "translation" ? 220
-          : responseMode === "voice" ? 120
+        model = advancedMode ? XKIRO_REASONING_MODEL : XKIRO_MODEL;
+        const maxTokens = responseMode === "translation" ? 96
+          : responseMode === "voice" ? 96
           : appBuilderMode ? 1400 : advancedMode ? 1800 : 420;
-        const temperature = responseMode === "translation" ? 0.15 : responseMode === "voice" ? 0.3 : 0.55;
-        result = await requestXKiro(env, { model: XKIRO_MODEL, messages, max_tokens: maxTokens, temperature, top_p: 0.9 });
+        const temperature = responseMode === "translation" ? 0.1 : responseMode === "voice" ? 0.3 : 0.55;
+        result = await requestXKiro(env, {
+          model, messages, max_tokens: maxTokens, temperature, top_p: 0.9,
+          ...(advancedMode ? { reasoning_effort: "on" } : {})
+        });
       }
       const reply = extractReply(result);
       if (!reply) {
