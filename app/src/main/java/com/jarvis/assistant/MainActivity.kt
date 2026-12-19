@@ -11,6 +11,10 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
+import android.graphics.Paint
 import android.util.Base64
 import java.io.ByteArrayOutputStream
 import android.os.Build
@@ -746,9 +750,9 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             if (imageUri != null && !editPrompt.isNullOrBlank()) {
                 callback("Editing your image…")
                 try {
-                    val smallImage = encodeImage(imageUri, maxSide = 512)
-                    val edited = CloudAiClient.editImage(editPrompt, smallImage)
-                    val encoded = Base64.encodeToString(edited, Base64.NO_WRAP)
+                    val edited = withContext(Dispatchers.IO) { editImageLocally(imageUri, editPrompt) }
+                    val encoded = Base64.encodeToString(android.util.Base64.decode(encodeBitmap(edited).substringAfter(","), Base64.DEFAULT), Base64.NO_WRAP)
+                    edited.recycle()
                     addConversationTurn(text, "Edited image: " + editPrompt.take(160))
                     callback(GENERATED_IMAGE_PREFIX + encoded)
                 } catch (failure: Exception) {
@@ -929,6 +933,77 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         "pc_command" -> connections.pcCommand(action.value)
         "daily_briefing" -> connections.dailyBriefing(JarvisNotificationStore.latest(5))
         else -> "That connected action is not supported."
+    }
+
+    private fun editImageLocally(uri: Uri, prompt: String): Bitmap {
+        val source = contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
+            ?: throw IllegalArgumentException("The selected image could not be opened.")
+        val command = prompt.lowercase(Locale.ROOT)
+        try {
+            if (Regex("""\\b(?:grayscale|greyscale|black and white|black-and-white)\\b""").containsMatchIn(command)) {
+                val output = Bitmap.createBitmap(source.width, source.height, Bitmap.Config.ARGB_8888)
+                val matrix = ColorMatrix().apply { setSaturation(0f) }
+                Canvas(output).drawBitmap(source, 0f, 0f, Paint(Paint.ANTI_ALIAS_FLAG).apply { colorFilter = ColorMatrixColorFilter(matrix) })
+                return output
+            }
+            if (Regex("""\\bsepia\\b""").containsMatchIn(command)) {
+                val output = Bitmap.createBitmap(source.width, source.height, Bitmap.Config.ARGB_8888)
+                val matrix = ColorMatrix(floatArrayOf(
+                    .393f, .769f, .189f, 0f, 0f,
+                    .349f, .686f, .168f, 0f, 0f,
+                    .272f, .534f, .131f, 0f, 0f,
+                    0f, 0f, 0f, 1f, 0f
+                ))
+                Canvas(output).drawBitmap(source, 0f, 0f, Paint(Paint.ANTI_ALIAS_FLAG).apply { colorFilter = ColorMatrixColorFilter(matrix) })
+                return output
+            }
+            if (Regex("""\\b(?:brighten|brighter|increase brightness)\\b""").containsMatchIn(command) ||
+                Regex("""\\b(?:darken|darker|decrease brightness)\\b""").containsMatchIn(command)) {
+                val amount = if (Regex("""\\b(?:darken|darker|decrease brightness)\\b""").containsMatchIn(command)) -35f else 35f
+                val output = Bitmap.createBitmap(source.width, source.height, Bitmap.Config.ARGB_8888)
+                val matrix = ColorMatrix(floatArrayOf(
+                    1f, 0f, 0f, 0f, amount,
+                    0f, 1f, 0f, 0f, amount,
+                    0f, 0f, 1f, 0f, amount,
+                    0f, 0f, 0f, 1f, 0f
+                ))
+                Canvas(output).drawBitmap(source, 0f, 0f, Paint(Paint.ANTI_ALIAS_FLAG).apply { colorFilter = ColorMatrixColorFilter(matrix) })
+                return output
+            }
+            if (Regex("""\\b(?:increase|boost|raise) contrast\\b""").containsMatchIn(command) ||
+                Regex("""\\b(?:reduce|lower) contrast\\b""").containsMatchIn(command)) {
+                val factor = if (Regex("""\\b(?:reduce|lower) contrast\\b""").containsMatchIn(command)) .75f else 1.35f
+                val shift = 128f * (1f - factor)
+                val output = Bitmap.createBitmap(source.width, source.height, Bitmap.Config.ARGB_8888)
+                val matrix = ColorMatrix(floatArrayOf(
+                    factor, 0f, 0f, 0f, shift,
+                    0f, factor, 0f, 0f, shift,
+                    0f, 0f, factor, 0f, shift,
+                    0f, 0f, 0f, 1f, 0f
+                ))
+                Canvas(output).drawBitmap(source, 0f, 0f, Paint(Paint.ANTI_ALIAS_FLAG).apply { colorFilter = ColorMatrixColorFilter(matrix) })
+                return output
+            }
+            if (Regex("""\\b(?:rotate|turn) (?:it )?(?:left|counterclockwise)\\b""").containsMatchIn(command) ||
+                Regex("""\\b(?:rotate|turn) (?:it )?(?:right|clockwise)\\b""").containsMatchIn(command)) {
+                val degrees = if (Regex("""\\b(?:left|counterclockwise)\\b""").containsMatchIn(command)) -90f else 90f
+                val matrix = android.graphics.Matrix().apply { postRotate(degrees) }
+                return Bitmap.createBitmap(source, 0, 0, source.width, source.height, matrix, true)
+            }
+            if (Regex("""\\b(?:flip|mirror) (?:it )?(?:horizontally|horizontal)\\b""").containsMatchIn(command)) {
+                val matrix = android.graphics.Matrix().apply { preScale(-1f, 1f) }
+                return Bitmap.createBitmap(source, 0, 0, source.width, source.height, matrix, true)
+            }
+            if (Regex("""\\b(?:crop|center crop)\\b""").containsMatchIn(command)) {
+                val side = minOf(source.width, source.height)
+                val left = (source.width - side) / 2
+                val top = (source.height - side) / 2
+                return Bitmap.createBitmap(source, left, top, side, side)
+            }
+            throw IllegalArgumentException("This edit is not supported offline yet. Try grayscale, sepia, brighten, darken, contrast, rotate, flip horizontally, or center crop.")
+        } finally {
+            source.recycle()
+        }
     }
 
     private fun encodeBitmap(source: Bitmap): String {
@@ -2656,6 +2731,14 @@ private fun JarvisVisualModePanel(
                                 style = MaterialTheme.typography.labelSmall, letterSpacing = 1.2.sp)
                             Text(message.text, color = Color(0xFFE9F2ED), style = MaterialTheme.typography.bodyMedium,
                                 modifier = Modifier.padding(top = 4.dp))
+                            TextButton(
+                                onClick = {
+                                    val clipboard = appContext.getSystemService(android.content.ClipboardManager::class.java)
+                                    clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("JARVIS message", message.text))
+                                    Toast.makeText(appContext, "Text copied", Toast.LENGTH_SHORT).show()
+                                },
+                                modifier = Modifier.align(Alignment.End)
+                            ) { Text("Copy", color = Color(0xFF8CE7B1), style = MaterialTheme.typography.labelSmall) }
                             message.generatedImage?.let { bitmap ->
                                 Image(
                                     bitmap = bitmap.asImageBitmap(),
@@ -3180,6 +3263,14 @@ private fun JarvisVoiceChatPanel(
                         Text(message.text, color = Color(0xFFE9F2ED),
                             style = MaterialTheme.typography.bodySmall,
                             modifier = Modifier.padding(top = 3.dp))
+                        TextButton(
+                            onClick = {
+                                val clipboard = appContext.getSystemService(android.content.ClipboardManager::class.java)
+                                clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("JARVIS message", message.text))
+                                Toast.makeText(appContext, "Text copied", Toast.LENGTH_SHORT).show()
+                            },
+                            modifier = Modifier.align(Alignment.End)
+                        ) { Text("Copy", color = accent, style = MaterialTheme.typography.labelSmall) }
                         message.generatedImage?.let { bitmap ->
                             Image(
                                 bitmap = bitmap.asImageBitmap(),
