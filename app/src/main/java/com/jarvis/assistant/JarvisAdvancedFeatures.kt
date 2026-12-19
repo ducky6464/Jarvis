@@ -59,33 +59,113 @@ class JarvisPredictor(context: Context) {
     }
 }
 
-/** Local checks only. This does not upload diagnostics or claim to repair the phone. */
+/** Detailed local checks. Cloud services are clearly marked as untested unless an actual request is made. */
 object JarvisDiagnostics {
+    private data class Check(
+        val name: String,
+        val status: String,
+        val finding: String,
+        val solution: String
+    )
+
     fun report(context: Context, ttsReady: Boolean): String {
-        val pm = context.packageManager
-        val microphone = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-        val accessibility = runCatching { JarvisAccessibilityService.isEnabled() }.getOrDefault(false)
-        val notifications = runCatching {
-            android.provider.Settings.Secure.getString(context.contentResolver, "enabled_notification_listeners")
-                ?.contains(context.packageName) == true
-        }.getOrDefault(false)
+        val app = context.applicationContext
+        val pm = app.packageManager
+        val checks = mutableListOf<Check>()
+        fun add(name: String, status: String, finding: String, solution: String = "No action needed.") {
+            checks += Check(name, status, finding, solution)
+        }
+
+        val version = runCatching {
+            if (android.os.Build.VERSION.SDK_INT >=  P) {
+                pm.getPackageInfo(app.packageName, 0).versionName
+            } else {
+                @Suppress("DEPRECATION")
+                pm.getPackageInfo(app.packageName, 0).versionName
+            }
+        }.getOrNull() ?: "unknown"
+        add("App installation", "PASS", "JARVIS version $version is installed.")
+
+        val microphone = ContextCompat.checkSelfPermission(app, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        if (microphone) add("Microphone permission", "PASS", "Android has granted microphone access.")
+        else add("Microphone permission", "PROBLEM", "JARVIS does not have permission to record audio.",
+            "Open Android Settings > Apps > JARVIS > Permissions > Microphone, then allow it. Reopen JARVIS and try voice input again.")
+
         val connectivity = runCatching {
-            val manager = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            val manager = app.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
             val network = manager.activeNetwork
-            network != null && manager.getNetworkCapabilities(network)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+            val caps = network?.let { manager.getNetworkCapabilities(it) }
+            caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
         }.getOrDefault(false)
-        val speech = SpeechRecognizer.isRecognitionAvailable(context)
-        val version = runCatching { pm.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: "unknown"
-        val checks = listOf(
-            "App version: $version",
-            "Internet network: " + if (connectivity) "available" else "not detected",
-            "Speech recognition provider: " + if (speech) "available" else "unavailable",
-            "Microphone permission: " + if (microphone) "granted" else "not granted",
-            "Text-to-speech: " + if (ttsReady) "initialized" else "not initialized",
-            "Screen accessibility: " + if (accessibility) "enabled" else "off",
-            "Notification access: " + if (notifications) "enabled" else "off"
-        )
-        return "JARVIS SELF-DIAGNOSTIC\n" + checks.joinToString("\n") +
-            "\n\nThese are local checks. They do not test Cloudflare AI, wake-word accuracy, or whether another app will allow control."
+        if (connectivity) add("Network connection", "PASS", "Android reports an active network with internet capability.")
+        else add("Network connection", "PROBLEM", "No active network with internet capability was detected.",
+            "Connect to working Wi-Fi or mobile data. Open a webpage in the browser to confirm the connection actually works, then retry.")
+
+        val speech = runCatching { SpeechRecognizer.isRecognitionAvailable(app) }.getOrDefault(false)
+        if (speech) add("Speech recognition", "PASS", "Android reports that a speech-recognition provider is installed.")
+        else add("Speech recognition", "PROBLEM", "Android could not find an available speech-recognition provider.",
+            "Install or enable a speech-recognition service supported by Android, then check its microphone permission and retry.")
+
+        if (ttsReady) add("Text-to-speech", "PASS", "The Android text-to-speech fallback initialized.")
+        else add("Text-to-speech", "PROBLEM", "The Android text-to-speech fallback did not initialize.",
+            "Open Android Settings > Accessibility or Text-to-speech output. Select an installed speech engine, install its voice data if needed, then reopen JARVIS.")
+
+        val accessibility = runCatching { JarvisAccessibilityService.isEnabled() }.getOrDefault(false)
+        if (accessibility) add("Screen-control access", "PASS", "JARVIS Accessibility Service is enabled.")
+        else add("Screen-control access", "OPTIONAL OFF", "Screen reading and control are unavailable because the optional Accessibility Service is off.",
+            "If you want screen-control features, open Android Settings > Accessibility > JARVIS and enable the service. Leave it off if you do not use those features.")
+
+        val notifications = runCatching {
+            android.provider.Settings.Secure.getString(app.contentResolver, "enabled_notification_listeners")
+                ?.split(":")
+                ?.any { android.content.ComponentName.unflattenFromString(it)?.packageName == app.packageName } == true
+        }.getOrDefault(false)
+        if (notifications) add("Notification access", "PASS", "JARVIS can read notifications permitted by Android.")
+        else add("Notification access", "OPTIONAL OFF", "Notification summaries and notification-based music details are unavailable.",
+            "If you want those features, open Android Settings > Notifications > Notification access and enable JARVIS. This access can expose notification contents to the app.")
+
+        val camera = ContextCompat.checkSelfPermission(app, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+        if (camera) add("Camera permission", "PASS", "Camera permission is granted.")
+        else add("Camera permission", "OPTIONAL OFF", "Live camera vision cannot start until camera permission is granted.",
+            "When using Live Vision, allow camera access in the Android permission prompt or under Settings > Apps > JARVIS > Permissions.")
+
+        val calendar = ContextCompat.checkSelfPermission(app, Manifest.permission.READ_CALENDAR) == PackageManager.PERMISSION_GRANTED
+        if (calendar) add("Calendar permission", "PASS", "Calendar read permission is granted.")
+        else add("Calendar permission", "OPTIONAL OFF", "Daily briefings cannot read calendar events.",
+            "If you want calendar events in daily briefings, allow Calendar access in Settings > Apps > JARVIS > Permissions.")
+
+        val canWriteSettings = runCatching { android.provider.Settings.System.canWrite(app) }.getOrDefault(false)
+        if (canWriteSettings) add("System settings access", "PASS", "Android allows JARVIS to change supported system settings.")
+        else add("System settings access", "OPTIONAL OFF", "Brightness changes that require special settings access may not work.",
+            "If you want JARVIS to change brightness, open Settings > Apps > Special app access > Modify system settings > JARVIS and allow it.")
+
+        val problems = checks.count { it.status == "PROBLEM" }
+        val optional = checks.count { it.status == "OPTIONAL OFF" }
+        val passed = checks.count { it.status == "PASS" }
+        return buildString {
+            appendLine("JARVIS FULL LOCAL DIAGNOSTIC")
+            appendLine("App: $version | Android: ${android.os.Build.VERSION.RELEASE} (API ${android.os.Build.VERSION.SDK_INT}) | Device: ${android.os.Build.MODEL}")
+            appendLine("Results: $passed passed, $problems problems, $optional optional features off.")
+            appendLine()
+            checks.forEachIndexed { index, check ->
+                appendLine("${index + 1}. [${check.status}] ${check.name}")
+                appendLine("   Finding: ${check.finding}")
+                if (check.status != "PASS") appendLine("   Solution: ${check.solution}")
+                appendLine()
+            }
+            appendLine("CLOUD FEATURES NOT TESTED BY THIS LOCAL SCAN")
+            appendLine("- xKiro chat and voice, Cloudflare Whisper, image generation, Worker availability, and external app connections.")
+            appendLine("- To test them, run one real task in that feature. A successful internet check alone does not prove a provider or API is working.")
+            appendLine()
+            val lastError = JarvisErrorReporter.latestReport(app)
+            if (lastError != null) {
+                appendLine("MOST RECENT RECORDED JARVIS ERROR")
+                appendLine(lastError)
+            } else {
+                appendLine("MOST RECENT RECORDED JARVIS ERROR")
+                appendLine("No app error has been recorded on this installation.")
+            }
+            append("Privacy: this scan runs on the phone. It does not upload chat messages, transcripts, images, clipboard contents, or notification text.")
+        }
     }
 }
