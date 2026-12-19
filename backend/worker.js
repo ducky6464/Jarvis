@@ -156,8 +156,9 @@ export default {
         const body = await request.json();
         const prompt = String(body?.prompt || "").trim();
         const image = typeof body?.image === "string" ? body.image : "";
+        const imageMatch = editing ? image.match(/^data:image\/(jpeg|png|webp);base64,/i) : null;
         if (!prompt || prompt.length > 2048) return json({ error: "Enter an image prompt between 1 and 2,048 characters." }, 400);
-        if (editing && (!/^data:image\/(jpeg|png|webp);base64,/i.test(image) || image.length > 1_500_000)) {
+        if (editing && (!imageMatch || image.length > 1_500_000)) {
           return json({ error: "Choose a JPEG, PNG, or WebP image smaller than the editing limit." }, 400);
         }
         const restrictedContent = /\b(?:nude|nudity|explicit sexual|porn(?:ography)?|gore|graphic violence|self[- ]?harm|suicide|weapon|firearm|gun|knife|bomb|explosive|drug|cocaine|methamphetamine)\b/i;
@@ -174,7 +175,13 @@ export default {
           form.append("prompt", prompt);
           form.append("width", "1024");
           form.append("height", "1024");
-          form.append("input_image_0", new Blob([imageBytes], { type: "image/jpeg" }), "input.jpg");
+          const inputImageType = imageMatch[1].toLowerCase();
+          const inputImageExtension = inputImageType === "jpeg" ? "jpg" : inputImageType;
+          form.append(
+            "input_image_0",
+            new Blob([imageBytes], { type: `image/${inputImageType}` }),
+            `input.${inputImageExtension}`
+          );
           const wrapped = new Request("https://jarvis-image-edit.invalid/", { method: "POST", body: form });
           result = await env.AI.run(IMAGE_EDIT_MODEL, {
             multipart: {
