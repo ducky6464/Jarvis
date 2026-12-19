@@ -103,6 +103,10 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.9"
+      - name: Set up Python for JARVIS keyword tokenization
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
       - name: Download JARVIS wake-word model
         run: |
           mkdir -p app/libs app/src/main/assets
@@ -121,18 +125,33 @@ jobs:
             mkdir -p "$(dirname "$EXPECTED_KWS_DIR")"
             mv "$KWS_DIR" "$EXPECTED_KWS_DIR"
           fi
-          # These are all required by getKwsModelConfig() and getKeywordsFile().
+          # Validate the model and BPE tokenizer, then create the exact
+          # "HEY JARVIS" phrase file consumed by JarvisWakeWordService.
           for KWS_FILE in \
             encoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx \
             decoder-epoch-12-avg-2-chunk-16-left-64.onnx \
             joiner-epoch-12-avg-2-chunk-16-left-64.int8.onnx \
             tokens.txt \
-            keywords.txt; do
+            bpe.model; do
             test -s "$EXPECTED_KWS_DIR/$KWS_FILE" || {
               echo "Missing required Hey JARVIS model asset: $EXPECTED_KWS_DIR/$KWS_FILE"
               exit 1
             }
           done
+          python -m pip install --disable-pip-version-check --no-cache-dir sherpa-onnx
+          printf 'HEY JARVIS\n' > /tmp/jarvis-keywords-raw.txt
+          sherpa-onnx-cli text2token \
+            --tokens "$EXPECTED_KWS_DIR/tokens.txt" \
+            --tokens-type bpe \
+            --bpe-model "$EXPECTED_KWS_DIR/bpe.model" \
+            /tmp/jarvis-keywords-raw.txt \
+            "$EXPECTED_KWS_DIR/jarvis-keywords.txt"
+          test -s "$EXPECTED_KWS_DIR/jarvis-keywords.txt" || {
+            echo "Failed to generate the Hey JARVIS keyword tokens."
+            exit 1
+          }
+          echo "Generated Hey JARVIS keyword tokens:"
+          cat "$EXPECTED_KWS_DIR/jarvis-keywords.txt"
           echo "Bundled wake-word model:"
           du -sh app/src/main/assets/*
       - name: Build debug APK
