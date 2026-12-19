@@ -249,7 +249,8 @@ test("health reports xKiro and whether its secret is configured without exposing
   assert.equal(data.visionModel, "qwen/qwen3.8-omni-flash:free");
   assert.equal(data.xKiroConfigured, true);
   assert.equal(data.workersAiConfigured, true);
-  assert.equal(data.version, "0.27.0");
+  assert.equal(data.version, "0.27.1");
+  assert.equal(data.complexTaskModel, "qwen/qwen3.8-max:free");
   assert.equal(data.voiceTranscriptionProvider, "cloudflare-workers-ai");
   assert.equal(data.voiceOutputProvider, "xKiro");
   assert.equal(data.voiceOutputModel, "xkiro-voice");
@@ -380,10 +381,25 @@ test("voice mode uses a shorter answer budget", async () => {
     received = JSON.parse(init.body);
   }));
   assert.equal(response.status, 200);
-  assert.equal(received.max_tokens, 120);
+  assert.equal(received.max_tokens, 96);
   assert.match(received.messages[0].content, /You are JARVIS, a voice assistant/);
   assert.match(received.messages[0].content, /under-18 user/);
   assert.match(received.messages[0].content, /easy to speak aloud/);
+});
+
+test("complex code and reasoning requests use the free Qwen Max model", async () => {
+  let received;
+  const response = await worker.fetch(new Request("https://jarvis.example/command", {
+    method: "POST",
+    headers: { "content-type": "application/json", "CF-Connecting-IP": "reasoning-route-" + (++requestId) },
+    body: JSON.stringify({ message: "JARVIS_CODE_DEBUGGER: Review this small Kotlin function." })
+  }), xkiroEnv("The function has one issue.", (url, init) => {
+    received = JSON.parse(init.body);
+  }));
+  assert.equal(response.status, 200);
+  assert.equal(received.model, "qwen/qwen3.8-max:free");
+  assert.equal(received.reasoning_effort, "on");
+  assert.equal((await response.json()).model, "qwen/qwen3.8-max:free");
 });
 
 test("translation mode requires translation-only output", async () => {
@@ -396,7 +412,9 @@ test("translation mode requires translation-only output", async () => {
     received = JSON.parse(init.body);
   }));
   assert.equal(response.status, 200);
-  assert.equal(received.max_tokens, 220);
+  assert.equal(received.max_tokens, 96);
+  assert.equal(received.messages.length, 2);
+  assert.match(received.messages[0].content, /precise translation engine/i);
   assert.match(received.messages[0].content, /Return only the translation/);
 });
 
