@@ -138,7 +138,7 @@ jobs:
               exit 1
             }
           done
-          python -m pip install --disable-pip-version-check --no-cache-dir sherpa-onnx
+          python -m pip install --disable-pip-version-check --no-cache-dir sherpa-onnx click
           printf 'HEY JARVIS\n' > /tmp/jarvis-keywords-raw.txt
           sherpa-onnx-cli text2token \
             --tokens "$EXPECTED_KWS_DIR/tokens.txt" \
