@@ -198,7 +198,7 @@ class JarvisBrain(context: Context) {
                 "what model do you use", "what ai model are you", "who powers you",
                 "are you using cloudflare ai", "are you using the old ai"
             )) {
-            return Result(true, "Sir, my chat and image AI is xKiro using Qwen 3.8 Omni Flash (qwen/qwen3.8-omni-flash:free). Cloudflare Workers only hosts my backend. Voice transcription separately uses Cloudflare Workers AI Whisper, and spoken replies use the phone's local voice engine or Android voice fallback.")
+            return Result(true, "Sir, my chat and vision AI uses xKiro with Qwen 3.8 Omni Flash (qwen/qwen3.8-omni-flash:free). Cloudflare Workers hosts my backend and provides Whisper voice transcription. Spoken replies use xKiro cloud voice, with Android text-to-speech as a fallback.")
         }
 
         if (lower in setOf("what are you", "what can you do", "help jarvis")) {
