@@ -526,6 +526,42 @@ test("image editing sends the reference image using FLUX.2 klein 4B multipart in
   assert.deepEqual(new Uint8Array(await response.arrayBuffer()), expectedBytes);
 });
 
+test("image editing preserves PNG and WebP MIME types for FLUX multipart input", async () => {
+  const encodedOutput = btoa("E".repeat(4096));
+  const cases = [
+    { type: "png", mime: "image/png", extension: "png" },
+    { type: "webp", mime: "image/webp", extension: "webp" }
+  ];
+  for (const item of cases) {
+    let uploaded;
+    const bytes = new Uint8Array([1, 2, 3, 4, 5]);
+    const reference = `data:${item.mime};base64,${btoa(String.fromCharCode(...bytes))}`;
+    const response = await worker.fetch(new Request("https://jarvis.example/image/edit", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "CF-Connecting-IP": `image-edit-${item.type}-${++requestId}`
+      },
+      body: JSON.stringify({ prompt: "Apply a painterly style.", image: reference })
+    }), {
+      AI: {
+        async run(model, input) {
+          assert.equal(model, "@cf/black-forest-labs/flux-2-klein-4b");
+          const wrapped = new Response(input.multipart.body, {
+            headers: { "content-type": input.multipart.contentType }
+          });
+          uploaded = (await wrapped.formData()).get("input_image_0");
+          return { image: encodedOutput };
+        }
+      }
+    });
+    assert.equal(response.status, 200);
+    assert.equal(uploaded.type, item.mime);
+    assert.equal(uploaded.name, `input.${item.extension}`);
+    assert.deepEqual(new Uint8Array(await uploaded.arrayBuffer()), bytes);
+  }
+});
+
 test("image editing rejects missing or oversized reference images", async () => {
   let called = false;
   const response = await worker.fetch(new Request("https://jarvis.example/image/edit", {
