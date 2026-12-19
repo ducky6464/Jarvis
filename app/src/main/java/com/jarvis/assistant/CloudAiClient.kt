@@ -33,7 +33,7 @@ internal object CloudAiClient {
             languageCode?.takeIf { it.isNotBlank() }?.let { setRequestProperty("X-Jarvis-Language", it.take(8)) }
             if (!dialect.isNullOrBlank()) setRequestProperty("X-Jarvis-Dialect", dialect.take(32))
             setRequestProperty("Accept", "application/json")
-            setRequestProperty("User-Agent", "JARVIS-Android/0.25.0")
+            setRequestProperty("User-Agent", "JARVIS-Android/0.27.0")
         }
         try {
             connection.outputStream.use { it.write(audioWav) }
@@ -107,7 +107,7 @@ internal object CloudAiClient {
             doOutput = true
             setRequestProperty("Content-Type", "application/json; charset=utf-8")
             setRequestProperty("Accept", "application/json")
-            setRequestProperty("User-Agent", "JARVIS-Android/0.25.0")
+            setRequestProperty("User-Agent", "JARVIS-Android/0.27.0")
         }
         try {
             val turns = JSONArray()
@@ -158,7 +158,7 @@ internal object CloudAiClient {
             doOutput = true
             setRequestProperty("Content-Type", "application/json; charset=utf-8")
             setRequestProperty("Accept", "image/jpeg, application/json")
-            setRequestProperty("User-Agent", "JARVIS-Android/0.25.0")
+            setRequestProperty("User-Agent", "JARVIS-Android/0.27.0")
         }
         try {
             val payload = JSONObject().put("prompt", prompt.trim())
