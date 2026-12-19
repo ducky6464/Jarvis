@@ -20,6 +20,7 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
@@ -46,7 +47,14 @@ class JarvisDeveloperActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
-            MaterialTheme {
+            MaterialTheme(colorScheme = darkColorScheme(
+                primary = Color(0xFF54D6FF),
+                onPrimary = Color(0xFF04131B),
+                background = Color(0xFF080D14),
+                surface = Color(0xFF121E2B),
+                onSurface = Color.White,
+                onSurfaceVariant = Color(0xFFB6C5D0)
+            )) {
                 Surface(modifier = Modifier.fillMaxSize(), color = Color(0xFF080D14)) {
                     JarvisDeveloperStudio(api = JarvisDeveloperApi(applicationContext), onClose = { finish() })
                 }
@@ -60,6 +68,7 @@ private fun JarvisDeveloperStudio(api: JarvisDeveloperApi, onClose: () -> Unit) 
     val scope = rememberCoroutineScope()
     var githubToken by remember { mutableStateOf("") }
     var cloudflareToken by remember { mutableStateOf("") }
+    var cloudflareAccountId by remember { mutableStateOf(api.cloudflareAccountId().orEmpty()) }
     var githubStatus by remember { mutableStateOf(if (api.isGitHubConnected()) "Saved token found. Verify the connection." else "Not connected") }
     var cloudflareStatus by remember { mutableStateOf(if (api.isCloudflareConnected()) "Saved token found. Verify the connection." else "Not connected") }
     var githubUser by remember { mutableStateOf("") }
@@ -171,13 +180,21 @@ private fun JarvisDeveloperStudio(api: JarvisDeveloperApi, onClose: () -> Unit) 
             Text("Cloudflare", color = Color.White, fontWeight = FontWeight.Bold)
             Text(cloudflareStatus, color = if (cloudflareOverview != null) Color(0xFF8DEFC2) else muted, fontSize = 12.sp)
             OutlinedTextField(
+                value = cloudflareAccountId,
+                onValueChange = { cloudflareAccountId = it.trim().take(32) },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                label = { Text("Cloudflare Account ID") },
+                placeholder = { Text("32-character account ID") }
+            )
+            OutlinedTextField(
                 value = cloudflareToken, onValueChange = { cloudflareToken = it },
                 modifier = Modifier.fillMaxWidth(), singleLine = true,
-                label = { Text("Cloudflare API token") },
+                label = { Text("Cloudflare account API token") },
                 visualTransformation = PasswordVisualTransformation()
             )
             Text(
-                "For this first version, grant Account Read, Pages Read, and Workers Scripts Read. JARVIS verifies the token and lists your Pages projects and Workers. Deployment permissions are not requested yet.",
+                "Create an account-scoped API token for this account. For read-only browsing, grant Pages Metadata Read (or Pages Read) and Workers Scripts Read (or Workers Content Read-Only). JARVIS asks for no deployment permissions in this version. Find the Account ID on your Cloudflare account overview page.",
                 color = muted, fontSize = 11.sp
             )
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -188,18 +205,19 @@ private fun JarvisDeveloperStudio(api: JarvisDeveloperApi, onClose: () -> Unit) 
                                 api.saveCloudflareToken(cloudflareToken)
                                 cloudflareToken = ""
                             }
-                            val overview = api.verifyCloudflare()
+                            val overview = api.verifyCloudflare(cloudflareAccountId)
                             cloudflareOverview = overview
                             cloudflareStatus = "Connected • ${overview.accounts.size} account(s)"
                             message = "Cloudflare connected. Found ${overview.pagesProjects.size} Pages project(s) and ${overview.workers.size} Worker(s) in the first account."
                         }
                     },
-                    enabled = busy.isBlank(), modifier = Modifier.weight(1f)
+                    enabled = busy.isBlank() && cloudflareAccountId.length == 32 && cloudflareToken.isNotBlank(), modifier = Modifier.weight(1f)
                 ) { Text("Connect / Verify") }
                 OutlinedButton(
                     onClick = {
                         api.disconnectCloudflare()
                         cloudflareToken = ""
+                        cloudflareAccountId = ""
                         cloudflareOverview = null
                         cloudflareStatus = "Not connected"
                         message = "Cloudflare disconnected. The saved token was removed."
@@ -217,7 +235,7 @@ private fun JarvisDeveloperStudio(api: JarvisDeveloperApi, onClose: () -> Unit) 
         }
 
         SectionCard("2. CHOOSE A GITHUB PROJECT", panel) {
-            Text("JARVIS reads a small set of project files to understand the existing framework. It does not upload your GitHub token or Cloudflare token to the AI model.", color = muted, fontSize = 12.sp)
+            Text("JARVIS reads a small set of project files (up to about 12,000 characters) and sends that source plus your task to xKiro through the JARVIS backend for code generation. Your GitHub and Cloudflare access tokens are never sent to the AI model.", color = muted, fontSize = 12.sp)
             OutlinedButton(onClick = { repoMenu = true }, modifier = Modifier.fillMaxWidth(), enabled = repos.isNotEmpty()) {
                 Text(selectedRepo?.let { "Repository: ${it.fullName}" } ?: "Verify GitHub to load repositories")
             }

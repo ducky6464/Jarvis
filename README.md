@@ -67,10 +67,12 @@ The free allowance is limited and may change if Cloudflare changes its pricing o
 - GitHub integration can verify the account, list accessible repositories, create private repositories (subject to token permissions), inspect selected project files, and commit AI-generated text files to a new `jarvis/*` branch.
 - Generated changes are shown in a review screen. JARVIS never writes these changes directly to the repository's default branch and does not merge them.
 - Code generation uses the existing free xKiro Qwen model. It is limited to five text files per request and does not run shell commands, install packages, or execute generated code.
-- Cloudflare integration verifies the API token and lists Pages projects and Worker names in the first accessible account.
+- Cloudflare integration requires an account-scoped API token and the 32-character Account ID. It verifies the token using the account token verification endpoint and lists Pages projects and Worker names in that account. Pages listing uses Cloudflare's default page size of 10.
+
 - Direct Cloudflare Worker deployment, automatic Pages project creation, shell/build execution, and automatic pull-request merging are not included in this version.
 - Recommended GitHub token permissions for an existing repository: Contents read/write and Metadata read-only, restricted to the repository. Repository creation can require additional account permissions.
-- Recommended Cloudflare read-only permissions for the current resource browser: Account Read, Pages Read, and Workers Scripts Read. Do not grant write permissions unless a future feature explicitly needs them.
+- Recommended Cloudflare account-token permissions for the current resource browser: Pages Metadata Read (or Pages Read) and Workers Scripts Read (or Workers Content Read-Only). No write/deploy permissions are needed for the current Cloudflare read-only browser.
+- Repository source selected for code generation (up to about 12,000 characters) and the user task are sent to xKiro through the JARVIS backend. GitHub and Cloudflare tokens remain local to the app and are sent only to their corresponding provider APIs.
 
 ## Optional PC companion
 

@@ -80,7 +80,22 @@ class JarvisConnections(private val context: Context) {
     }
 
     fun developerCloudflareToken(): String? = decrypt(prefs.getString("developer_cloudflare_token", null))
-    fun clearDeveloperCloudflareToken() { prefs.edit().remove("developer_cloudflare_token").apply() }
+
+    fun saveDeveloperCloudflareAccountId(accountId: String) {
+        val clean = accountId.trim()
+        require(clean.matches(Regex("[A-Fa-f0-9]{32}"))) {
+            "Cloudflare Account IDs contain exactly 32 hexadecimal characters."
+        }
+        prefs.edit().putString("developer_cloudflare_account_id", clean).apply()
+    }
+
+    fun developerCloudflareAccountId(): String? =
+        prefs.getString("developer_cloudflare_account_id", null)
+
+
+    fun clearDeveloperCloudflareToken() {
+        prefs.edit().remove("developer_cloudflare_token").remove("developer_cloudflare_account_id").apply()
+    }
 
     fun connectionStatus(): String {
         val home = if (!prefs.getString("ha_url", null).isNullOrBlank()) "Home Assistant: configured" else "Home Assistant: not configured"

@@ -80,33 +80,34 @@ internal class JarvisDeveloperApi(context: Context) {
         )
     }
 
-    suspend fun verifyCloudflare(): JarvisCloudflareOverview {
-        val verify = cloudflare("GET", "/user/tokens/verify")
+    fun cloudflareAccountId(): String? = connections.developerCloudflareAccountId()
+
+    suspend fun verifyCloudflare(accountId: String): JarvisCloudflareOverview {
+        val id = accountId.trim()
+        require(id.matches(Regex("[A-Fa-f0-9]{32}"))) {
+            "Enter the 32-character Cloudflare Account ID from your account dashboard."
+        }
+        val verify = cloudflare("GET", "/accounts/$id/tokens/verify")
         val status = verify.optJSONObject("result")?.optString("status").orEmpty()
         if (!status.equals("active", ignoreCase = true)) {
-            throw IllegalStateException("Cloudflare did not confirm that this API token is active.")
+            throw IllegalStateException("Cloudflare did not confirm that this account token is active.")
         }
-        val accountResponse = cloudflare("GET", "/accounts?per_page=20")
-        val accountArray = accountResponse.optJSONArray("result") ?: JSONArray()
-        val accounts = (0 until accountArray.length()).mapNotNull { index ->
-            accountArray.optJSONObject(index)?.let {
-                val id = it.optString("id")
-                if (id.isBlank()) null else JarvisCloudflareAccount(id, it.optString("name").ifBlank { "Cloudflare account" })
-            }
-        }
-        val firstAccount = accounts.firstOrNull()
-            ?: return JarvisCloudflareOverview(emptyList(), emptyList(), emptyList())
-        val pagesResponse = cloudflare("GET", "/accounts/${firstAccount.id}/pages/projects?per_page=50")
+        val pagesResponse = cloudflare("GET", "/accounts/$id/pages/projects")
         val pages = pagesResponse.optJSONArray("result") ?: JSONArray()
-        val pageNames = (0 until pages.length()).mapNotNull { pages.optJSONObject(it)?.optString("name")?.takeIf { name -> name.isNotBlank() } }
-        val workersResponse = cloudflare("GET", "/accounts/${firstAccount.id}/workers/scripts?per_page=50")
+        val pageNames = (0 until pages.length()).mapNotNull { index ->
+            pages.optJSONObject(index)?.optString("name")?.takeIf { name -> name.isNotBlank() }
+        }
+        val workersResponse = cloudflare("GET", "/accounts/$id/workers/scripts")
         val workerArray = workersResponse.optJSONArray("result") ?: JSONArray()
         val workerNames = (0 until workerArray.length()).mapNotNull { index ->
-            workerArray.optJSONObject(index)?.let { item ->
-                (item.optString("id").ifBlank { item.optString("script_name") }).takeIf { name -> name.isNotBlank() }
-            }
+            workerArray.optJSONObject(index)?.optString("id")?.takeIf { name -> name.isNotBlank() }
         }
-        return JarvisCloudflareOverview(accounts, pageNames, workerNames)
+        connections.saveDeveloperCloudflareAccountId(id)
+        return JarvisCloudflareOverview(
+            listOf(JarvisCloudflareAccount(id, "Cloudflare account")),
+            pageNames,
+            workerNames
+        )
     }
 
     suspend fun inspectRepository(fullName: String): JarvisDevContext {
@@ -127,7 +128,7 @@ internal class JarvisDeveloperApi(context: Context) {
             if (entry.optLong("size", Long.MAX_VALUE) > 12_000 || !isUsefulContextPath(path)) continue
             candidates.add(path)
         }
-        val preferred = candidates.sortedWith(compareBy<String> { contextPriority(it) }.thenBy { it.length() }).take(4)
+        val preferred = candidates.sortedWith(compareBy<String> { contextPriority(it) }.thenBy { it.length }).take(4)
         var budget = 12_000
         val files = mutableListOf<JarvisDevFile>()
         for (path in preferred) {
@@ -346,8 +347,10 @@ REQUIREMENTS:
         require(!path.startsWith("/") && !path.contains("\\") &&
             path.split("/").none { it == ".." || it.isBlank() }) { "A generated file path was unsafe." }
         val lower = path.lowercase(Locale.ROOT)
-        require(!lower.startsWith(".git/") && !lower.startsWith(".github/workflows/") &&
-            !lower.startsWith(".env") && !lower.contains("secret") &&
+        val segments = lower.split("/")
+        require(segments.none { segment ->
+            segment == ".git" || segment == ".github" || segment.startsWith(".env")
+        } && !lower.contains("secret") &&
             !lower.endsWith(".pem") && !lower.endsWith(".key") &&
             !lower.endsWith(".jks") && !lower.endsWith(".keystore")) {
             "JARVIS will not generate credential, key, or workflow files."
