@@ -242,7 +242,7 @@ private fun JarvisDeveloperStudio(api: JarvisDeveloperApi, onClose: () -> Unit) 
             DropdownMenu(expanded = repoMenu, onDismissRequest = { repoMenu = false }) {
                 repos.forEach { repo ->
                     DropdownMenuItem(
-                        text = { Text(repo.fullName + if (repo.private) " • private" else " • public") },
+                        text = { Text(repo.fullName + if (repo.isPrivate) " • private" else " • public") },
                         onClick = {
                             selectedRepo = repo
                             preview = null

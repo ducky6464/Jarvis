@@ -14,7 +14,7 @@ import java.util.Locale
 internal data class JarvisDevRepo(
     val fullName: String,
     val defaultBranch: String,
-    val private: Boolean,
+    val isPrivate: Boolean,
     val htmlUrl: String
 )
 internal data class JarvisDevFile(val path: String, val content: String)
