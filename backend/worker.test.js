@@ -382,6 +382,8 @@ test("voice mode uses a shorter answer budget", async () => {
   }));
   assert.equal(response.status, 200);
   assert.equal(received.max_tokens, 96);
+  assert.equal(received.temperature, 0.3);
+  assert.equal(received.top_p, undefined);
   assert.match(received.messages[0].content, /You are JARVIS, a voice assistant/);
   assert.match(received.messages[0].content, /under-18 user/);
   assert.match(received.messages[0].content, /easy to speak aloud/);
@@ -398,7 +400,9 @@ test("complex code and reasoning requests use the free Qwen Max model", async ()
   }));
   assert.equal(response.status, 200);
   assert.equal(received.model, "qwen/qwen3.8-max:free");
-  assert.equal(received.reasoning_effort, "on");
+  assert.equal(received.reasoning_effort, "high");
+  assert.equal(received.temperature, undefined);
+  assert.equal(received.top_p, undefined);
   assert.equal((await response.json()).model, "qwen/qwen3.8-max:free");
 });
 
@@ -412,10 +416,29 @@ test("translation mode requires translation-only output", async () => {
     received = JSON.parse(init.body);
   }));
   assert.equal(response.status, 200);
-  assert.equal(received.max_tokens, 96);
+  assert.equal(received.max_tokens, 160);
+  assert.equal(received.temperature, 0.1);
+  assert.equal(received.top_p, undefined);
   assert.equal(received.messages.length, 2);
   assert.match(received.messages[0].content, /precise translation engine/i);
   assert.match(received.messages[0].content, /Return only the translation/);
+});
+
+test("long translation requests receive a larger output budget without exceeding the cap", async () => {
+  let received;
+  const longMessage = "Translate this Farsi transcript into English: " + "سلام، من امروز به مکتب می‌روم. ".repeat(90);
+  const response = await worker.fetch(new Request("https://jarvis.example/command", {
+    method: "POST",
+    headers: { "content-type": "application/json", "CF-Connecting-IP": "translation-long-" + (++requestId) },
+    body: JSON.stringify({ message: longMessage, responseMode: "translation" })
+  }), xkiroEnv("I am going to school today.", (url, init) => {
+    received = JSON.parse(init.body);
+  }));
+  assert.equal(response.status, 200);
+  assert.ok(received.max_tokens > 160);
+  assert.ok(received.max_tokens <= 1400);
+  assert.equal(received.temperature, 0.1);
+  assert.equal(received.top_p, undefined);
 });
 
 test("image generation uses the Cloudflare Flux model and returns JPEG bytes", async () => {
