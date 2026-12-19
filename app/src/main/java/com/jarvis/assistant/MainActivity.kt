@@ -675,7 +675,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             callback(
                 JarvisCapabilityCatalog.directoryText() +
                 "\n\nANDROID FEATURES ALREADY IN THE APP\n" +
-                "Voice wake word and multi-turn voice sessions; offline British voice output; live camera/image understanding; visual web-reference search; web search links; app launching; supported phone settings; alarms, timers and reminders; private on-device memory; routines; task lists; calculator and unit conversion; notifications and calendar briefing; accessibility-based screen guidance; and optional Home Assistant or PC companion connections. Some features need Android permissions or connection setup."
+                "Voice wake word and multi-turn voice sessions; online xKiro voice with Android TTS backup; live camera/image understanding; visual web-reference search; web search links; app launching; supported phone settings; alarms, timers and reminders; private on-device memory; routines; task lists; calculator and unit conversion; notifications and calendar briefing; accessibility-based screen guidance; and optional Home Assistant or PC companion connections. Some features need Android permissions or connection setup."
             )
             return
         }
@@ -1643,7 +1643,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         activeSpeechJob = scope.launch {
             if (generation != speechGeneration) return@launch
             val voicePrefs = getSharedPreferences("jarvis_settings", MODE_PRIVATE)
-            val speed = voicePrefs.getFloat("speech_rate", 0.92f)
+            val speed = voicePrefs.getFloat("speech_rate", 1.1f)
             val cloudSpoken = try {
                 val audio = CloudAiClient.synthesizeSpeech(text, speed)
                 if (generation != speechGeneration) return@launch
@@ -1705,7 +1705,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private fun speakNow(text: String, utteranceId: String = "jarvis-reply"): Int {
         val engine = tts ?: return TextToSpeech.ERROR
         val voicePrefs = getSharedPreferences("jarvis_settings", MODE_PRIVATE)
-        engine.setSpeechRate(voicePrefs.getFloat("speech_rate", 0.92f))
+        engine.setSpeechRate(voicePrefs.getFloat("speech_rate", 1.1f))
         engine.setPitch(voicePrefs.getFloat("speech_pitch", 0.95f))
         val tag = if (containsPersianCharacters(text)) "fa-IR"
             else voicePrefs.getString("speech_language", "en-GB") ?: "en-GB"
@@ -1820,7 +1820,7 @@ private fun JarvisScreen(
         "Forest" -> Color(0xFF061710)
         else -> Color(0xFF080D14)
     }
-    var speechRate by remember { mutableFloatStateOf(agePrefs.getFloat("speech_rate", 0.92f)) }
+    var speechRate by remember { mutableFloatStateOf(agePrefs.getFloat("speech_rate", 1.1f)) }
     var speechPitch by remember { mutableFloatStateOf(agePrefs.getFloat("speech_pitch", 0.95f)) }
     var haUrl by remember { mutableStateOf(agePrefs.getString("ha_url_draft", "") ?: "") }
     var haToken by remember { mutableStateOf("") }
@@ -2426,8 +2426,8 @@ private fun JarvisScreen(
                                     Text("xKiro", color = Color.White, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
                                     Text("CHAT + VISION", color = Color(0xFF8DEFC2), style = MaterialTheme.typography.labelSmall)
                                 }
-                                Text("Qwen 3.8 Omni Flash (Free)", color = Color(0xFF54D6FF), style = MaterialTheme.typography.bodySmall)
-                                Text("Chat and image understanding use xKiro. Cloudflare Workers hosts the secure backend proxy. Speech transcription uses Whisper, and spoken replies use xKiro's dedicated voice model. Android text-to-speech is the backup if online speech is unavailable. No paid model fallback is enabled.", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
+                                Text("Qwen 3.8 Omni Flash + Qwen 3.8 Max (Free)", color = Color(0xFF54D6FF), style = MaterialTheme.typography.bodySmall)
+                                Text("Omni Flash handles normal chat, voice replies and vision. Qwen Max is reserved for complex coding, research and deeper reasoning. Whisper handles speech input. xKiro Voice reads replies aloud, with Android text-to-speech as backup. No paid model fallback is enabled.", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
                             }
                         }
                         Surface(color = Color(0xFF18212D), shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
