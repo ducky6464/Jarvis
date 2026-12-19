@@ -112,9 +112,7 @@ private fun parseInterpreterJson(raw: String): JSONObject {
 class InterpreterActivity : ComponentActivity() {
     private val activityScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var captureJob: Job? = null
-    private var englishVoice: JarvisSpeechEngine? = null
-    private var farsiVoice: JarvisPersianSpeechEngine? = null
-    private var activeOfflineLanguage: String? = null
+    private val cloudSpeechPlayer by lazy(LazyThreadSafetyMode.NONE) { JarvisCloudSpeechPlayer(this) }
     private var tts: TextToSpeech? = null
     private var ttsReady = false
     private var interpreterGeneration = 0
@@ -284,35 +282,15 @@ class InterpreterActivity : ComponentActivity() {
     }
 
     private suspend fun speakAndWait(text: String, language: InterpreterLanguage) {
-        when (language.whisperCode) {
-            "en" -> {
-                releaseOfflineVoiceExcept("en")
-                try {
-                    val engine = englishVoice ?: withContext(Dispatchers.IO) {
-                        JarvisSpeechEngine(applicationContext).also { it.initialize() }
-                    }.also { englishVoice = it }
-                    engine.speak(text)
-                } catch (offlineFailure: Exception) {
-                    if (offlineFailure is CancellationException) throw offlineFailure
-                    android.util.Log.w("JARVIS_TRANSLATOR", "Offline English playback failed; trying Android TTS.", offlineFailure)
-                    speakWithAndroidVoiceAndWait(text, language)
-                }
-            }
-            "fa" -> {
-                releaseOfflineVoiceExcept("fa")
-                try {
-                    val engine = farsiVoice ?: withContext(Dispatchers.IO) {
-                        JarvisPersianSpeechEngine(applicationContext).also { it.initialize() }
-                    }.also { farsiVoice = it }
-                    engine.speak(text)
-                } catch (offlineFailure: Exception) {
-                    if (offlineFailure is CancellationException) throw offlineFailure
-                    android.util.Log.w("JARVIS_TRANSLATOR", "Offline Farsi playback failed; trying Android TTS.", offlineFailure)
-                    speakWithAndroidVoiceAndWait(text, language)
-                }
-            }
-            else -> speakWithAndroidVoiceAndWait(text, language)
+        try {
+            val audio = CloudAiClient.synthesizeSpeech(text)
+            if (cloudSpeechPlayer.play(audio)) return
+            android.util.Log.w("JARVIS_TRANSLATOR", "Cloud voice playback failed; trying Android TTS.")
+        } catch (cloudFailure: Exception) {
+            if (cloudFailure is CancellationException) throw cloudFailure
+            android.util.Log.w("JARVIS_TRANSLATOR", "Cloud voice generation failed; trying Android TTS.", cloudFailure)
         }
+        speakWithAndroidVoiceAndWait(text, language)
     }
 
     private suspend fun speakWithAndroidVoiceAndWait(text: String, language: InterpreterLanguage) {
@@ -366,26 +344,12 @@ class InterpreterActivity : ComponentActivity() {
         }
     }
 
-    private fun releaseOfflineVoiceExcept(language: String) {
-        if (activeOfflineLanguage == language) return
-        if (language != "en") {
-            englishVoice?.close()
-            englishVoice = null
-        }
-        if (language != "fa") {
-            farsiVoice?.close()
-            farsiVoice = null
-        }
-        activeOfflineLanguage = language
-    }
-
     private fun stopAudio(notify: Boolean = true) {
         interpreterGeneration++
         pendingConversationStart = null
         captureJob?.cancel()
         captureJob = null
-        englishVoice?.stop()
-        farsiVoice?.stop()
+        cloudSpeechPlayer.stop()
         tts?.stop()
         if (notify) onStatus?.invoke("Stopped")
     }
@@ -410,10 +374,7 @@ class InterpreterActivity : ComponentActivity() {
 
     override fun onDestroy() {
         stopAudio()
-        englishVoice?.close()
-        farsiVoice?.close()
-        englishVoice = null
-        farsiVoice = null
+        cloudSpeechPlayer.stop()
         tts?.shutdown()
         tts = null
         activityScope.cancel()
