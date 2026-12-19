@@ -87,6 +87,7 @@ internal class JarvisDeveloperApi(context: Context) {
         require(id.matches(Regex("[A-Fa-f0-9]{32}"))) {
             "Enter the 32-character Cloudflare Account ID from your account dashboard."
         }
+        connections.saveDeveloperCloudflareAccountId(id)
         val verify = cloudflare("GET", "/accounts/$id/tokens/verify")
         val status = verify.optJSONObject("result")?.optString("status").orEmpty()
         if (!status.equals("active", ignoreCase = true)) {
@@ -102,7 +103,6 @@ internal class JarvisDeveloperApi(context: Context) {
         val workerNames = (0 until workerArray.length()).mapNotNull { index ->
             workerArray.optJSONObject(index)?.optString("id")?.takeIf { name -> name.isNotBlank() }
         }
-        connections.saveDeveloperCloudflareAccountId(id)
         return JarvisCloudflareOverview(
             listOf(JarvisCloudflareAccount(id, "Cloudflare account")),
             pageNames,

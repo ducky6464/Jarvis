@@ -1,4 +1,4 @@
-# JARVIS Android v0.26.2
+# JARVIS Android v0.26.4
 
 JARVIS is a Kotlin + Jetpack Compose Android assistant with a lightweight chat app, a futuristic home dashboard, local phone commands, on-device memory, speech input, and optional spoken replies.
 
@@ -60,7 +60,7 @@ The free allowance is limited and may change if Cloudflare changes its pricing o
 - User-taught custom skills can execute up to five safe app-opening and search steps. Sensitive actions and connected-device commands are not allowed inside automatic routines or skills.
 
 
-## AI Developer Studio (v0.26.2)
+## AI Developer Studio (v0.26.4)
 
 - GitHub and Cloudflare API tokens can be connected from Settings -> Connections -> Open Developer Studio.
 - Provider tokens are stored encrypted with Android Keystore. They are sent only to the matching provider API and are never put into xKiro prompts.

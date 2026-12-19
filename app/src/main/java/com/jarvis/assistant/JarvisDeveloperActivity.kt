@@ -1,5 +1,7 @@
 package com.jarvis.assistant
 
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -35,6 +37,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -66,6 +69,7 @@ class JarvisDeveloperActivity : ComponentActivity() {
 @Composable
 private fun JarvisDeveloperStudio(api: JarvisDeveloperApi, onClose: () -> Unit) {
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
     var githubToken by remember { mutableStateOf("") }
     var cloudflareToken by remember { mutableStateOf("") }
     var cloudflareAccountId by remember { mutableStateOf(api.cloudflareAccountId().orEmpty()) }
@@ -138,9 +142,13 @@ private fun JarvisDeveloperStudio(api: JarvisDeveloperApi, onClose: () -> Unit) 
                 visualTransformation = PasswordVisualTransformation()
             )
             Text(
-                "Use a fine-grained token with access to the repositories you want JARVIS to edit. Give Contents read/write and Metadata read-only. The token is encrypted on this phone and is never sent to the AI model.",
+                "Use a fine-grained token restricted to the repositories JARVIS should edit. Give Contents read/write and Metadata read-only. The token is encrypted on this phone and is never sent to the AI model.",
                 color = muted, fontSize = 11.sp
             )
+            OutlinedButton(
+                onClick = { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/settings/personal-access-tokens/new"))) },
+                modifier = Modifier.fillMaxWidth()
+            ) { Text("Open GitHub token settings") }
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(
                     onClick = {
@@ -158,7 +166,8 @@ private fun JarvisDeveloperStudio(api: JarvisDeveloperApi, onClose: () -> Unit) 
                             message = "GitHub connected. Found ${loaded.size} accessible repositories."
                         }
                     },
-                    enabled = busy.isBlank(), modifier = Modifier.weight(1f)
+                    enabled = busy.isBlank() && (githubToken.isNotBlank() || api.isGitHubConnected()),
+                    modifier = Modifier.weight(1f)
                 ) { Text("Connect / Verify") }
                 OutlinedButton(
                     onClick = {
@@ -197,6 +206,10 @@ private fun JarvisDeveloperStudio(api: JarvisDeveloperApi, onClose: () -> Unit) 
                 "Create an account-scoped API token for this account. For read-only browsing, grant Pages Metadata Read (or Pages Read) and Workers Scripts Read (or Workers Content Read-Only). JARVIS asks for no deployment permissions in this version. Find the Account ID on your Cloudflare account overview page.",
                 color = muted, fontSize = 11.sp
             )
+            OutlinedButton(
+                onClick = { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://dash.cloudflare.com/"))) },
+                modifier = Modifier.fillMaxWidth()
+            ) { Text("Open Cloudflare dashboard") }
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(
                     onClick = {
