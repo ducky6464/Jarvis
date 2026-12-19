@@ -31,14 +31,9 @@ internal object JarvisErrorReporter {
         val safeStage = stage.lowercase().replace(Regex("[^a-z0-9_]+"), "_").take(60)
         val key = "$safeFeature:$safeStage"
         val now = System.currentTimeMillis()
-        synchronized(prefs) {
-            if (now - prefs.getLong(key, 0L) < 5 * 60 * 1000L) return
-            prefs.edit().putLong(key, now).apply()
-        }
-
         val errorType = error.javaClass.simpleName.take(100).ifBlank { "UnknownError" }
         val safeMessage = sanitize(error.message ?: "No error message supplied")
-        val safeFix = sanitize(suggestedFix).take(300)
+        val safeFix = sanitize(diagnose(error, suggestedFix)).take(500)
         val localRecord = JSONObject()
             .put("feature", feature.take(80))
             .put("stage", safeStage)
@@ -48,6 +43,10 @@ internal object JarvisErrorReporter {
             .put("suggestedFix", safeFix)
             .put("time", java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss z", java.util.Locale.US).format(java.util.Date(now)))
         prefs.edit().putString("latest_report", localRecord.toString()).apply()
+        synchronized(prefs) {
+            if (now - prefs.getLong(key, 0L) < 5 * 60 * 1000L) return
+            prefs.edit().putLong(key, now).apply()
+        }
         val payload = JSONObject()
             .put("eventId", UUID.randomUUID().toString())
             .put("feature", feature.take(80))
@@ -91,6 +90,36 @@ internal object JarvisErrorReporter {
         }.onFailure {
             android.util.Log.w("JARVIS_DIAGNOSTICS", "Diagnostic upload queue rejected a report", it)
         }
+    }
+
+    private fun diagnose(error: Throwable, original: String): String {
+        val message = (error.message ?: "").lowercase()
+        val specific = when {
+            error is java.net.UnknownHostException ->
+                "DNS could not resolve the service host. Check Wi-Fi/mobile data, disable any DNS filter temporarily, and retry."
+            error is java.net.SocketTimeoutException ->
+                "The service did not respond before the timeout. Retry once on a stable connection; if it repeats, check the Worker and provider status."
+            error is javax.net.ssl.SSLException ->
+                "The secure connection failed. Check the phone's date and time, update Android system components, and retry on another network."
+            error is java.net.ConnectException ->
+                "The server refused or could not accept the connection. Check that the Worker is deployed and the provider is reachable."
+            error is SecurityException ->
+                "Android blocked this action because a permission or system access setting is missing. Review the permission for this feature in Android Settings."
+            error is org.json.JSONException ->
+                "The service response was not valid JSON in the format JARVIS expected. This likely needs a response-format or API compatibility fix in the app or Worker."
+            message.contains("401") || message.contains("unauthorized") ->
+                "The provider rejected authentication. Verify the server-side API secret is present and valid; never put the key in the Android app."
+            message.contains("403") || message.contains("forbidden") ->
+                "The provider denied access. Check the account's model access and Worker permissions."
+            message.contains("404") || message.contains("not found") ->
+                "The requested API route or model was not found. Check the endpoint path and model name in the Worker."
+            message.contains("429") || message.contains("rate limit") || message.contains("quota") ->
+                "The service rate limit or free quota was reached. Wait for its reset window and retry; JARVIS should not switch to a paid model."
+            message.contains("500") || message.contains("502") || message.contains("503") || message.contains("504") ->
+                "The server or upstream provider returned an error. Check Worker logs and provider status, then retry after the service recovers."
+            else -> ""
+        }
+        return if (specific.isBlank()) original else "$specific Original guidance: $original"
     }
 
     fun latestReport(context: Context): String? {
