@@ -309,10 +309,6 @@ export default {
         const input = String(body?.text || "").trim();
         if (!input) return json({ error: "Enter text for JARVIS to speak.", code: "TTS_TEXT_EMPTY" }, 400);
         if (input.length > 2500) return json({ error: "Spoken text cannot exceed 2,500 characters.", code: "TTS_TEXT_TOO_LARGE" }, 413);
-        const speed = Number(body?.speed ?? 1.0);
-        if (!Number.isFinite(speed) || speed < 0.25 || speed > 4.0) {
-          return json({ error: "Speech speed must be between 0.25 and 4.0.", code: "TTS_SPEED_INVALID" }, 400);
-        }
         const apiKey = String(env.XKIRO_API_KEY || "").trim();
         if (!apiKey) return json({ error: "The xKiro voice service is not configured.", code: "XKIRO_KEY_MISSING" }, 503);
         const fetcher = typeof env.XKIRO_FETCH === "function" ? env.XKIRO_FETCH : fetch;
@@ -326,8 +322,7 @@ export default {
           body: JSON.stringify({
             model: XKIRO_SPEECH_MODEL,
             input,
-            response_format: "mp3",
-            speed
+            response_format: "mp3"
           })
         });
         if (!upstream.ok) {
