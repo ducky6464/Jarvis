@@ -19,7 +19,7 @@ internal object CloudAiClient {
 
     suspend fun transcribeWav(
         audioWav: ByteArray,
-        languageCode: String = "en",
+        languageCode: String? = "en",
         dialect: String? = null
     ): String = withContext(Dispatchers.IO) {
         require(audioWav.size in 48..1_500_000) { "The voice recording is empty or too large." }
@@ -29,10 +29,10 @@ internal object CloudAiClient {
             readTimeout = 30_000
             doOutput = true
             setRequestProperty("Content-Type", "audio/wav")
-            setRequestProperty("X-Jarvis-Language", languageCode.take(8))
+            languageCode?.takeIf { it.isNotBlank() }?.let { setRequestProperty("X-Jarvis-Language", it.take(8)) }
             if (!dialect.isNullOrBlank()) setRequestProperty("X-Jarvis-Dialect", dialect.take(32))
             setRequestProperty("Accept", "application/json")
-            setRequestProperty("User-Agent", "JARVIS-Android/0.23.0")
+            setRequestProperty("User-Agent", "JARVIS-Android/0.25.0")
         }
         try {
             connection.outputStream.use { it.write(audioWav) }
@@ -65,7 +65,7 @@ internal object CloudAiClient {
             doOutput = true
             setRequestProperty("Content-Type", "application/json; charset=utf-8")
             setRequestProperty("Accept", "application/json")
-            setRequestProperty("User-Agent", "JARVIS-Android/0.23.0")
+            setRequestProperty("User-Agent", "JARVIS-Android/0.25.0")
         }
         try {
             val turns = JSONArray()
@@ -116,7 +116,7 @@ internal object CloudAiClient {
             doOutput = true
             setRequestProperty("Content-Type", "application/json; charset=utf-8")
             setRequestProperty("Accept", "image/jpeg, application/json")
-            setRequestProperty("User-Agent", "JARVIS-Android/0.23.0")
+            setRequestProperty("User-Agent", "JARVIS-Android/0.25.0")
         }
         try {
             val payload = JSONObject().put("prompt", prompt.trim())

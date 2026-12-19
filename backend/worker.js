@@ -124,7 +124,7 @@ export default {
       imageGenerationModel: IMAGE_MODEL,
       imageEditingProvider: "cloudflare-workers-ai",
       imageEditingModel: IMAGE_EDIT_MODEL,
-      version: "0.23.0"
+      version: "0.25.0"
     });
     if (request.method === "POST" && ["/image/generate", "/image/edit"].includes(url.pathname)) {
       const editing = url.pathname === "/image/edit";
@@ -250,25 +250,41 @@ export default {
           "ta", "te", "tg", "th", "tk", "tl", "tr", "tt", "uk", "ur", "uz", "vi",
           "yi", "yo", "zh"
         ]);
-        const requestedLanguage = String(request.headers.get("X-Jarvis-Language") || "en")
+        const languageHeader = request.headers.get("X-Jarvis-Language");
+        const requestedLanguage = languageHeader === null ? "" : String(languageHeader)
           .trim().toLowerCase().replace(/[^a-z]/g, "").slice(0, 3);
         const dialect = String(request.headers.get("X-Jarvis-Dialect") || "").trim().toLowerCase();
-        const speechLanguage = supportedSpeechLanguages.has(requestedLanguage) ? requestedLanguage : "en";
-        const result = await env.AI.run(SPEECH_MODEL, {
+        // If no language header is provided, let Whisper detect the original spoken language.
+        const speechLanguage = languageHeader === null
+          ? ""
+          : (supportedSpeechLanguages.has(requestedLanguage) ? requestedLanguage : "en");
+        const transcriptionInput = {
           audio: btoa(binary),
-          task: "transcribe",
-          language: speechLanguage,
-          initial_prompt: speechLanguage === "fa"
+          task: "transcribe"
+        };
+        if (speechLanguage) {
+          transcriptionInput.language = speechLanguage;
+          transcriptionInput.initial_prompt = speechLanguage === "fa"
             ? dialect === "afghan_dari"
               ? "این گفتگوی دری افغانستان است، نه فارسی ایران. گوینده ممکن است لهجه کابل، هرات، مزار، بدخشان، قندهار یا گویش منطقه‌ای افغانستان داشته باشد. واژگان دری افغانستان، اصطلاحات محاوره‌ای و نام‌های محلی را دقیقاً همان‌طور که گفته می‌شوند بنویس. متن را به فارسی ایران تبدیل نکن. اگر واژه‌ای نامأنوس است، آن را حدس نزن."
               : dialect === "iranian_persian"
                 ? "این گفتگوی فارسی ایران است. واژگان و اصطلاحات رایج فارسی ایران را حفظ کن و نام‌ها و کلمات را دقیقاً همان‌طور که گفته می‌شوند بنویس."
                 : "این یک گفتگوی فارسی یا دری است. گوینده ممکن است لهجه منطقه‌ای داشته باشد. واژگان، نام‌ها و کلمات را دقیقاً همان‌طور که گفته می‌شوند حفظ کن و آن‌ها را حدس نزن."
-            : "The assistant is called JARVIS. Preserve the words exactly as spoken."
-        });
+            : "The assistant is called JARVIS. Preserve the words exactly as spoken.";
+        } else {
+          transcriptionInput.initial_prompt = "Transcribe the speech in the original language actually spoken. The audio may contain any language. Do not translate it. Preserve regional words, names, and the speaker's exact meaning. If the speech is Persian or Dari, preserve the speaker's regional wording rather than changing it to another regional variety. Do not guess unclear words.";
+        }
+        const result = await env.AI.run(SPEECH_MODEL, transcriptionInput);
         const transcript = String(result?.text || result?.transcription_info?.text || "").trim();
         if (!transcript) return json({ error: "No clear speech was detected. Please try speaking again.", code: "VOICE_EMPTY_TRANSCRIPT" }, 422);
-        return json({ text: transcript, language: speechLanguage, dialect: speechLanguage === "fa" ? (dialect || "unspecified_persian") : null, provider: "Cloudflare Workers AI", model: SPEECH_MODEL });
+        return json({
+          text: transcript,
+          language: speechLanguage || null,
+          autoDetected: !speechLanguage,
+          dialect: speechLanguage === "fa" ? (dialect || "unspecified_persian") : null,
+          provider: "Cloudflare Workers AI",
+          model: SPEECH_MODEL
+        });
       } catch (error) {
         const detail = String(error?.message || error || "");
         console.error("JARVIS voice transcription failed", detail.slice(0, 800));

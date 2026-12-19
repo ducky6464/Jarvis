@@ -95,7 +95,7 @@ test("voice transcription still supports English and Farsi through the existing 
   } } };
   const english = await worker.fetch(new Request("https://jarvis.example/voice/transcribe", {
     method: "POST",
-    headers: { "content-type": "audio/wav", "CF-Connecting-IP": "voice-en-" + (++requestId) },
+    headers: { "content-type": "audio/wav", "X-Jarvis-Language": "en", "CF-Connecting-IP": "voice-en-" + (++requestId) },
     body: wav
   }), env);
   assert.equal(english.status, 200);
@@ -114,6 +114,23 @@ test("voice transcription still supports English and Farsi through the existing 
   assert.equal(calls[0].input.task, "transcribe");
   assert.equal(calls[0].input.language, "en");
   assert.equal(calls[1].input.language, "fa");
+});
+
+test("voice transcription omits the language hint for automatic multilingual detection", async () => {
+  let receivedInput;
+  const response = await worker.fetch(new Request("https://jarvis.example/voice/transcribe", {
+    method: "POST",
+    headers: { "content-type": "audio/wav", "CF-Connecting-IP": "voice-auto-" + (++requestId) },
+    body: new Uint8Array(320)
+  }), { AI: { async run(model, input) { receivedInput = input; return { text: "Bonjour, comment allez-vous ?" }; } } });
+  assert.equal(response.status, 200);
+  const data = await response.json();
+  assert.equal(data.text, "Bonjour, comment allez-vous ?");
+  assert.equal(data.autoDetected, true);
+  assert.equal(data.language, null);
+  assert.equal(receivedInput.task, "transcribe");
+  assert.equal(Object.hasOwn(receivedInput, "language"), false);
+  assert.match(receivedInput.initial_prompt, /original language actually spoken/i);
 });
 
 test("unsupported voice language codes safely fall back to English", async () => {
