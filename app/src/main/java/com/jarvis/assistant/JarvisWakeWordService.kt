@@ -98,13 +98,13 @@ class JarvisWakeWordService : Service() {
                 modelConfig.transducer.encoder = "$modelDir/encoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx"
                 modelConfig.transducer.decoder = "$modelDir/decoder-epoch-12-avg-2-chunk-16-left-64.onnx"
                 modelConfig.transducer.joiner = "$modelDir/joiner-epoch-12-avg-2-chunk-16-left-64.int8.onnx"
-                val keywordFile = "$modelDir/keywords.txt"
+                val keywordFile = "$modelDir/jarvis-keywords.txt"
                 listOf(
                     "encoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx",
                     "decoder-epoch-12-avg-2-chunk-16-left-64.onnx",
                     "joiner-epoch-12-avg-2-chunk-16-left-64.int8.onnx",
                     "tokens.txt",
-                    "keywords.txt"
+                    "jarvis-keywords.txt"
                 ).forEach { fileName -> assets.open("$modelDir/$fileName").use { } }
                 KeywordSpotter(
                     assetManager = assets,
