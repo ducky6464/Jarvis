@@ -964,8 +964,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     }
 
     private fun editImageLocally(uri: Uri, prompt: String): Bitmap {
-        val source = contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
-            ?: throw IllegalArgumentException("The selected image could not be opened.")
+        // Keep local editing within a predictable memory budget on lower-RAM phones.
+        val source = decodeScaledImage(uri, maxSide = 1536)
         val command = prompt.lowercase(Locale.ROOT)
         try {
             if (Regex("""\b(?:grayscale|greyscale|black and white|black-and-white)\b""").containsMatchIn(command)) {
@@ -1044,17 +1044,57 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         return "data:image/jpeg;base64," + Base64.encodeToString(bytes.toByteArray(), Base64.NO_WRAP)
     }
 
+    private fun decodeScaledImage(uri: Uri, maxSide: Int): Bitmap {
+        require(maxSide in 128..2048)
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        contentResolver.openInputStream(uri)?.use { input ->
+            BitmapFactory.decodeStream(input, null, bounds)
+        } ?: throw IllegalArgumentException("Image could not be opened.")
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+            throw IllegalArgumentException("The selected file is not a supported image.")
+        }
+
+        var sampleSize = 1
+        while (maxOf(bounds.outWidth / sampleSize, bounds.outHeight / sampleSize) > maxSide * 2) {
+            sampleSize *= 2
+        }
+        val options = BitmapFactory.Options().apply {
+            inSampleSize = sampleSize
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+        val decoded = contentResolver.openInputStream(uri)?.use { input ->
+            BitmapFactory.decodeStream(input, null, options)
+        } ?: throw IllegalArgumentException("The selected image could not be decoded.")
+
+        val scale = minOf(1f, maxSide.toFloat() / maxOf(decoded.width, decoded.height))
+        if (scale >= 1f) return decoded
+        return try {
+            Bitmap.createScaledBitmap(
+                decoded,
+                (decoded.width * scale).toInt().coerceAtLeast(1),
+                (decoded.height * scale).toInt().coerceAtLeast(1),
+                true
+            ).also { scaled ->
+                if (scaled !== decoded) decoded.recycle()
+            }
+        } catch (failure: Throwable) {
+            decoded.recycle()
+            throw failure
+        }
+    }
+
     private suspend fun encodeImage(uri: Uri, maxSide: Int = 1280): String = withContext(Dispatchers.IO) {
         require(maxSide in 128..1280)
-        val source = contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
-            ?: throw IllegalArgumentException("Image could not be opened.")
-        val scale = minOf(1f, maxSide.toFloat() / maxOf(source.width, source.height))
-        val bitmap = if (scale < 1f) Bitmap.createScaledBitmap(source, (source.width * scale).toInt().coerceAtLeast(1), (source.height * scale).toInt().coerceAtLeast(1), true) else source
-        val bytes = ByteArrayOutputStream()
-        bitmap.compress(Bitmap.CompressFormat.JPEG, 78, bytes)
-        if (bitmap !== source) bitmap.recycle()
-        source.recycle()
-        "data:image/jpeg;base64," + Base64.encodeToString(bytes.toByteArray(), Base64.NO_WRAP)
+        val bitmap = decodeScaledImage(uri, maxSide)
+        try {
+            val bytes = ByteArrayOutputStream()
+            check(bitmap.compress(Bitmap.CompressFormat.JPEG, 78, bytes) && bytes.size() > 0) {
+                "The selected image could not be compressed."
+            }
+            "data:image/jpeg;base64," + Base64.encodeToString(bytes.toByteArray(), Base64.NO_WRAP)
+        } finally {
+            bitmap.recycle()
+        }
     }
 
     private fun addConversationTurn(user: String, assistant: String) {
