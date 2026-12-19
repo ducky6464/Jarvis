@@ -49,7 +49,7 @@ jobs:
             throw new Error(`JARVIS health check failed (${response.status}): ${JSON.stringify(data)}`);
           }
           const deployed = process.env.JARVIS_WORKER_DEPLOYED === "true";
-          if ((deployed && (data.version !== "0.27.0" || data.workersAiConfigured !== true || data.voiceOutputProvider !== "xKiro" || data.voiceOutputModel !== "xkiro-voice")) ||
+          if ((deployed && (data.version !== "0.27.1" || data.workersAiConfigured !== true || data.voiceOutputProvider !== "xKiro" || data.voiceOutputModel !== "xkiro-voice")) ||
               data.provider !== "xKiro" ||
               data.model !== "qwen/qwen3.8-omni-flash:free" ||
               data.visionModel !== "qwen/qwen3.8-omni-flash:free" ||
@@ -69,7 +69,8 @@ jobs:
               xKiroConfigured: data.xKiroConfigured
             })}`);
           }
-          console.log("JARVIS chat and vision are configured for xKiro Qwen 3.8 Omni Flash (free).");
+          console.log("JARVIS normal chat and vision use xKiro Qwen 3.8 Omni Flash (free).");
+          console.log("JARVIS complex coding and reasoning use xKiro Qwen 3.8 Max (free).");
           console.log("Voice transcription remains on Cloudflare Workers AI Whisper.");
           console.log("Image creation and editing use Cloudflare Workers AI FLUX models.");
           NODE
