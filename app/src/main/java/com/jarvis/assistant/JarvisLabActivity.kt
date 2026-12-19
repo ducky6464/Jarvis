@@ -197,7 +197,8 @@ private fun JarvisLabScreen(
         Column(Modifier.fillMaxWidth().background(panelColor, RoundedCornerShape(16.dp))
             .border(1.dp, Color(0xFF1B3548), RoundedCornerShape(16.dp)).padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(13.dp)) {
-            SystemLine("AI ENGINE", "Qwen 3.8 Omni Flash (Free)", "xKIRO", Green)
+            SystemLine("FAST AI + VISION", "Qwen 3.8 Omni Flash (Free)", "xKIRO", Green)
+            SystemLine("DEEP TASK AI", "Qwen 3.8 Max (Free)", "xKIRO", Green)
             SystemLine("VOICE INPUT", "Whisper multilingual recognition", "CLOUDFLARE", accentColor)
             SystemLine("VOICE OUTPUT", "xKiro natural voice + Android backup", "ONLINE", Green)
             SystemLine("CONNECTION", "Encrypted HTTPS", "SECURE", Green)
