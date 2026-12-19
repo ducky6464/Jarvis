@@ -37,7 +37,7 @@ Internet is required for cloud AI features. Local phone commands and saved on-de
 - Local self-diagnostics: `run diagnostics` checks app version, internet connectivity, speech-recognition availability, microphone permission, TTS initialization, accessibility, and notification access. It does not test the live AI backend or automatically repair problems.
 - Open Android Settings, installed apps, YouTube, and Snapchat profile links when a username is supplied.
 - Optional Android Accessibility Service: tap visible text/buttons, enter text in the focused field, scroll up/down, go Back/Home/Recents, open notifications and quick settings, lock the phone, and open the system power menu.
-- Accessibility control is opt-in and must be enabled manually in Android Settings. It acts only on explicit commands typed or spoken to JARVIS; it is not an autonomous screen reader or background controller.
+- Accessibility control is opt-in and must be enabled manually in Android Settings. While enabled, it temporarily keeps visible text and a recent screenshot of the current non-JARVIS app in app memory so JARVIS can answer screen questions. Password and editable text fields are excluded from extracted text. This context is sent to the AI only when the user explicitly asks JARVIS about the screen; screenshots are not automatically saved to the gallery. It does not autonomously control apps.
 - Lock and power-menu actions require confirmation. Android does not let a normal third-party app force a complete shutdown or reboot.
 - Search YouTube or request an AI summary of live Wikipedia search snippets.
 - Open Google Maps directions for a spoken or typed destination.
