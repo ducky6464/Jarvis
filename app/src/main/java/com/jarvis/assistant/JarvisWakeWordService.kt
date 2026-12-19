@@ -8,8 +8,6 @@ import android.app.Service
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.AudioFormat
-import android.media.AudioManager
-import android.media.AudioPlaybackConfiguration
 import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.os.Build
@@ -23,7 +21,6 @@ import com.k2fsa.sherpa.onnx.KeywordSpotter
 import com.k2fsa.sherpa.onnx.KeywordSpotterConfig
 import com.k2fsa.sherpa.onnx.OnlineStream
 import com.k2fsa.sherpa.onnx.getFeatureConfig
-import com.k2fsa.sherpa.onnx.getKeywordsFile
 import com.k2fsa.sherpa.onnx.getKwsModelConfig
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -48,23 +45,12 @@ class JarvisWakeWordService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     @Volatile private var listening = false
     @Volatile private var commandInProgress = false
-    @Volatile private var pausedForMedia = false
     @Volatile private var initializing = false
-    private var audioManager: AudioManager? = null
     private var spotter: KeywordSpotter? = null
     @Volatile private var stream: OnlineStream? = null
     @Volatile private var recorder: AudioRecord? = null
     @Volatile private var recordingThread: Thread? = null
     @Volatile private var destroyed = false
-
-    private fun isMediaPlaying(): Boolean = audioManager?.isMusicActive == true
-
-    private val playbackCallback = object : AudioManager.AudioPlaybackCallback() {
-        override fun onPlaybackConfigChanged(configs: MutableList<AudioPlaybackConfiguration>?) {
-            pausedForMedia = isMediaPlaying()
-            if (pausedForMedia) stopCapture() else startCaptureWhenReady()
-        }
-    }
 
     override fun onCreate() {
         super.onCreate()
@@ -83,10 +69,6 @@ class JarvisWakeWordService : Service() {
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .build()
         startForeground(NOTIFICATION_ID, notification)
-
-        audioManager = getSystemService(AudioManager::class.java)
-        audioManager?.registerAudioPlaybackCallback(playbackCallback, handler)
-        pausedForMedia = isMediaPlaying()
 
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             getSharedPreferences("jarvis_settings", MODE_PRIVATE).edit().putBoolean("wake_enabled", false).apply()
@@ -116,19 +98,20 @@ class JarvisWakeWordService : Service() {
                 modelConfig.transducer.encoder = "$modelDir/encoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx"
                 modelConfig.transducer.decoder = "$modelDir/decoder-epoch-12-avg-2-chunk-16-left-64.onnx"
                 modelConfig.transducer.joiner = "$modelDir/joiner-epoch-12-avg-2-chunk-16-left-64.int8.onnx"
+                val keywordFile = "$modelDir/jarvis-keywords.txt"
                 listOf(
                     "encoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx",
                     "decoder-epoch-12-avg-2-chunk-16-left-64.onnx",
                     "joiner-epoch-12-avg-2-chunk-16-left-64.int8.onnx",
                     "tokens.txt",
-                    "keywords.txt"
+                    "jarvis-keywords.txt"
                 ).forEach { fileName -> assets.open("$modelDir/$fileName").use { } }
                 KeywordSpotter(
                     assetManager = assets,
                     config = KeywordSpotterConfig(
                         featConfig = getFeatureConfig(sampleRate = SAMPLE_RATE, featureDim = 80),
                         modelConfig = modelConfig,
-                        keywordsFile = getKeywordsFile(type = type)
+                        keywordsFile = keywordFile
                     )
                 )
             }.onFailure { failure ->
@@ -171,15 +154,14 @@ class JarvisWakeWordService : Service() {
                 commandInProgress = false
                 handler.removeCallbacks(wakeHandoffTimeout)
                 getSystemService(NotificationManager::class.java).cancel(RESULT_NOTIFICATION_ID)
-                pausedForMedia = isMediaPlaying()
-                if (!pausedForMedia) startCaptureWhenReady()
+                startCaptureWhenReady()
             }
         }
         return START_STICKY
     }
 
     private fun startCaptureWhenReady() {
-        if (destroyed || listening || recordingThread?.isAlive == true || commandInProgress || pausedForMedia || isMediaPlaying()) return
+        if (destroyed || listening || recordingThread?.isAlive == true || commandInProgress) return
         if (!getSharedPreferences("jarvis_settings", MODE_PRIVATE).getBoolean("wake_enabled", false)) return
         val model = spotter
         if (model == null) {
@@ -211,10 +193,11 @@ class JarvisWakeWordService : Service() {
             failWakeListener("Android did not initialize the wake-word microphone recorder.")
             return
         }
-        val keywordStream = runCatching { model.createStream("jarvis") }.getOrNull()
+        val keywordStream = runCatching { model.createStream() }
+            .onFailure { failWakeListener("The offline wake-word detector could not create its audio stream.", it) }
+            .getOrNull()
         if (keywordStream == null) {
             audio.release()
-            failWakeListener("The offline wake-word detector could not create its audio stream.")
             return
         }
         try {
@@ -236,9 +219,14 @@ class JarvisWakeWordService : Service() {
             val buffer = ShortArray(FRAME_SAMPLES)
             val recentFrames = ArrayDeque<ShortArray>()
             try {
-                while (listening && !commandInProgress && !pausedForMedia) {
+                while (listening && !commandInProgress) {
                     val count = audio.read(buffer, 0, buffer.size, AudioRecord.READ_BLOCKING)
-                    if (count < 0) break
+                    if (count < 0) {
+                        if (listening && !commandInProgress && !destroyed) {
+                            throw IllegalStateException("Android microphone read failed ($count).")
+                        }
+                        break
+                    }
                     if (count == 0) continue
                     val frame = buffer.copyOf(count)
                     recentFrames.addLast(frame)
@@ -264,6 +252,16 @@ class JarvisWakeWordService : Service() {
                 }
             } catch (error: Exception) {
                 android.util.Log.w("JARVIS_WAKE", "Wake-word audio loop stopped", error)
+                if (!destroyed) {
+                    commandInProgress = false
+                    JarvisErrorReporter.report(
+                        this@JarvisWakeWordService,
+                        "Wake-word listener",
+                        error,
+                        "Check microphone access and Android audio capture, then restart Hey JARVIS.",
+                        stage = "audio_loop"
+                    )
+                }
             } finally {
                 // The listener thread owns its native stream and AudioRecord. StopCapture
                 // only signals it; releasing these objects here avoids racing native decode.
@@ -284,7 +282,7 @@ class JarvisWakeWordService : Service() {
                     if (destroyed) return@post
                     if (wakeDetected) {
                         onWakeWordDetected(wakeAudioPath)
-                    } else if (!commandInProgress && !pausedForMedia &&
+                    } else if (!commandInProgress &&
                         getSharedPreferences("jarvis_settings", MODE_PRIVATE)
                             .getBoolean("wake_enabled", false)
                     ) {
@@ -361,12 +359,6 @@ class JarvisWakeWordService : Service() {
 
     private fun onWakeWordDetected(commandAudioPath: String?) {
         if (!commandInProgress) return
-        if (pausedForMedia || isMediaPlaying()) {
-            commandInProgress = false
-            pausedForMedia = true
-            handler.postDelayed({ startCaptureWhenReady() }, 900)
-            return
-        }
         stopCapture()
         if (!commandAudioPath.isNullOrBlank()) {
             serviceScope.launch {
@@ -376,6 +368,13 @@ class JarvisWakeWordService : Service() {
                     CloudAiClient.transcribeWav(bytes)
                 }.onFailure {
                     android.util.Log.w("JARVIS_WAKE", "Background wake command transcription failed", it)
+                    JarvisErrorReporter.report(
+                        this@JarvisWakeWordService,
+                        "Wake command transcription",
+                        it,
+                        "Check the Worker Whisper endpoint and network connection.",
+                        stage = "transcription"
+                    )
                 }.getOrNull()
                 val directAction = transcript?.let(::resolveBackgroundPhoneCommand)
                 if (directAction != null) {
@@ -543,6 +542,13 @@ class JarvisWakeWordService : Service() {
     private fun failWakeListener(message: String, error: Throwable? = null) {
         if (error != null) android.util.Log.e("JARVIS_WAKE", message, error)
         else android.util.Log.e("JARVIS_WAKE", message)
+        JarvisErrorReporter.report(
+            this,
+            "Wake-word service",
+            error ?: IllegalStateException(message),
+            "Check the wake-word model assets, microphone permission, and Android foreground-service state.",
+            stage = "service_initialization"
+        )
         getSharedPreferences("jarvis_settings", MODE_PRIVATE)
             .edit().putBoolean("wake_enabled", false).apply()
         handler.post {
@@ -569,8 +575,6 @@ class JarvisWakeWordService : Service() {
         serviceScope.cancel()
         getSystemService(NotificationManager::class.java).cancel(RESULT_NOTIFICATION_ID)
         stopCapture()
-        runCatching { audioManager?.unregisterAudioPlaybackCallback(playbackCallback) }
-        audioManager = null
         if (recordingThread?.isAlive != true) {
             runCatching { spotter?.release() }
             spotter = null

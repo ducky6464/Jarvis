@@ -126,8 +126,16 @@ internal object CloudAiClient {
             val contentType = connection.contentType.orEmpty()
             if (status !in 200..299) {
                 val raw = connection.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty()
-                val message = runCatching { JSONObject(raw).optString("error") }.getOrNull()
-                throw IllegalStateException(message?.takeIf { it.isNotBlank() } ?: "Image request failed (HTTP $status).")
+                val result = runCatching { JSONObject(raw) }.getOrNull()
+                val code = result?.optString("code").orEmpty()
+                val diagnosticId = result?.optString("diagnosticId").orEmpty()
+                val message = result?.optString("error").orEmpty()
+                val detail = listOf(
+                    code.takeIf { it.isNotBlank() },
+                    message.takeIf { it.isNotBlank() },
+                    diagnosticId.takeIf { it.isNotBlank() }?.let { "diagnostic $it" }
+                ).filterNotNull().joinToString(": ")
+                throw IllegalStateException(detail.ifBlank { "Image request failed (HTTP $status)." })
             }
             if (!contentType.startsWith("image/", ignoreCase = true)) {
                 val raw = connection.inputStream.bufferedReader().use { it.readText() }

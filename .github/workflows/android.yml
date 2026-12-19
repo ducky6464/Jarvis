@@ -21,9 +21,24 @@ jobs:
       - name: Test JARVIS Worker
         working-directory: backend
         run: npm test
+      - name: Deploy JARVIS Worker when existing GitHub credentials are available
+        id: deploy_worker
+        working-directory: backend
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -n "$CLOUDFLARE_API_TOKEN" ] && [ -n "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            npx --yes wrangler@4 deploy
+            echo "deployed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "deployed=false" >> "$GITHUB_OUTPUT"
+            echo "Worker deployment skipped: no existing GitHub Cloudflare secrets were found."
+          fi
       - name: Verify deployed JARVIS AI provider without consuming free model quota
         env:
           JARVIS_WORKER_URL: https://jarvis-assistant-api.duckbahaduri.workers.dev
+          JARVIS_WORKER_DEPLOYED: ${{ steps.deploy_worker.outputs.deployed }}
         run: |
           node --input-type=module <<'NODE'
           const response = await fetch(`${process.env.JARVIS_WORKER_URL}/health`, {
@@ -33,7 +48,9 @@ jobs:
           if (!response.ok || data.status !== "ok") {
             throw new Error(`JARVIS health check failed (${response.status}): ${JSON.stringify(data)}`);
           }
-          if (data.provider !== "xKiro" ||
+          const deployed = process.env.JARVIS_WORKER_DEPLOYED === "true";
+          if ((deployed && (data.version !== "0.26.5" || data.workersAiConfigured !== true)) ||
+              data.provider !== "xKiro" ||
               data.model !== "qwen/qwen3.8-omni-flash:free" ||
               data.visionModel !== "qwen/qwen3.8-omni-flash:free" ||
               data.imageGenerationProvider !== "cloudflare-workers-ai" ||

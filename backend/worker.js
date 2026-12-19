@@ -58,8 +58,10 @@ const XKIRO_ENDPOINT = "https://api.xkiro.com/v1/chat/completions";
 const SPEECH_MODEL = "@cf/openai/whisper-large-v3-turbo";
 const IMAGE_MODEL = "@cf/black-forest-labs/flux-1-schnell";
 const IMAGE_EDIT_MODEL = "@cf/black-forest-labs/flux-2-klein-4b";
+const VOICE_SYSTEM = "You are JARVIS, a voice assistant. Answer the exact question first. Be accurate, calm, and natural. Use one or two short sentences, usually under 45 words. Do not claim an action succeeded unless the app confirms it. Follow all safety rules and keep replies age-appropriate for an under-18 user. If unsure, say so.";
 const buckets = new Map();
 const imageBuckets = new Map();
+const diagnosticBuckets = new Map();
 function json(data, status = 200) {
   return new Response(JSON.stringify(data), { status, headers: {
     "content-type": "application/json; charset=utf-8", "cache-control": "no-store",
@@ -120,11 +122,12 @@ export default {
       visionModel: XKIRO_MODEL, xKiroConfigured: Boolean(String(env.XKIRO_API_KEY || "").trim()),
       voiceTranscriptionProvider: "cloudflare-workers-ai",
       voiceTranscriptionModel: SPEECH_MODEL,
+      workersAiConfigured: Boolean(env.AI && typeof env.AI.run === "function"),
       imageGenerationProvider: "cloudflare-workers-ai",
       imageGenerationModel: IMAGE_MODEL,
       imageEditingProvider: "cloudflare-workers-ai",
       imageEditingModel: IMAGE_EDIT_MODEL,
-      version: "0.25.0"
+      version: "0.26.5"
     });
     if (request.method === "POST" && ["/image/generate", "/image/edit"].includes(url.pathname)) {
       const editing = url.pathname === "/image/edit";
@@ -150,7 +153,9 @@ export default {
         }
         const restrictedContent = /\b(?:nude|nudity|explicit sexual|porn(?:ography)?|gore|graphic violence|self[- ]?harm|suicide|weapon|firearm|gun|knife|bomb|explosive|drug|cocaine|methamphetamine)\b/i;
         if (restrictedContent.test(prompt)) return json({ error: "That image request is not supported. Try a safe, non-violent image prompt." }, 400);
-        if (!env.AI || typeof env.AI.run !== "function") return json({ error: "Cloudflare image generation is not available on this Worker." }, 503);
+        if (!env.AI || typeof env.AI.run !== "function") {
+          return json({ error: "Cloudflare image generation is not available on this Worker.", code: "IMAGE_AI_BINDING_MISSING" }, 503);
+        }
         let result;
         if (editing) {
           const encoded = image.slice(image.indexOf(",") + 1);
@@ -172,7 +177,7 @@ export default {
           result = await env.AI.run(IMAGE_MODEL, { prompt, steps: 4 });
         }
         const encodedOutput = String(result?.image || "").trim();
-        if (!encodedOutput) return json({ error: "The image model returned an empty image. Please try a different prompt." }, 502);
+        if (!encodedOutput) return json({ error: "The image model returned an empty image. Please try a different prompt.", code: "IMAGE_EMPTY_RESULT" }, 502);
         const binaryOutput = atob(encodedOutput);
         const imageBytes = Uint8Array.from(binaryOutput, character => character.charCodeAt(0));
         if (imageBytes.byteLength < 4096 || imageBytes.byteLength > 8_000_000) {
@@ -189,37 +194,81 @@ export default {
         });
       } catch (error) {
         const detail = String(error?.message || error || "");
-        console.error("JARVIS image request failed", detail.slice(0, 500));
-        if (/quota|limit|neuron|billing|daily allocation|free allowance/i.test(detail)) {
-          return json({ error: "Cloudflare's free daily image allowance is unavailable right now. It resets daily. JARVIS will not switch to a paid image model." }, 429);
+        const diagnosticId = crypto.randomUUID();
+        const quotaFailure = /quota|limit|neuron|billing|daily allocation|free allowance/i.test(detail);
+        const code = quotaFailure ? "IMAGE_FREE_QUOTA_EXHAUSTED" : "IMAGE_GENERATION_FAILED";
+        console.error("[JARVIS_IMAGE_FAILURE]", JSON.stringify({
+          diagnosticId, code, model: modelName,
+          errorType: error?.name || "Error",
+          status: error?.status || null,
+          detail: detail.slice(0, 300)
+        }));
+        if (quotaFailure) {
+          return json({
+            error: "Cloudflare's free daily image allowance is unavailable right now. It resets daily. JARVIS will not switch to a paid image model.",
+            code, diagnosticId
+          }, 429);
         }
-        return json({ error: "JARVIS image request failed: " + detail.slice(0, 180) }, 502);
+        return json({ error: "JARVIS image request failed: " + detail.slice(0, 180), code, diagnosticId }, 502);
       }
     }
     if (request.method === "POST" && url.pathname === "/report") {
+      const ip = request.headers.get("CF-Connecting-IP") || "unknown";
+      const now = Date.now();
+      let bucket = diagnosticBuckets.get(ip);
+      if (!bucket || now - bucket.startedAt >= 60000) bucket = { startedAt: now, count: 0 };
+      bucket.count += 1;
+      diagnosticBuckets.set(ip, bucket);
+      if (bucket.count > 10) {
+        return json({ error: "Diagnostic reports are limited to 10 per minute.", code: "DIAGNOSTIC_RATE_LIMITED" }, 429);
+      }
+      if (diagnosticBuckets.size > 1000) {
+        for (const [key, value] of diagnosticBuckets) {
+          if (now - value.startedAt >= 60000) diagnosticBuckets.delete(key);
+        }
+      }
       try {
-        const body = await request.json();
-        const clean = (value, max) => String(value || "").replace(/[\\r\\n]+/g, " ").trim().slice(0, max);
+        const raw = await request.text();
+        if (raw.length > 8192) {
+          return json({ error: "The diagnostic report is too large.", code: "DIAGNOSTIC_TOO_LARGE" }, 413);
+        }
+        const body = raw ? JSON.parse(raw) : {};
+        const clean = (value, max) => String(value ?? "")
+          .replace(/[\r\n\t]+/g, " ")
+          .replace(/data:image\/[^\s]+/gi, "[image data redacted]")
+          .replace(/(bearer\s+)[^\s]+/gi, "$1[redacted]")
+          .replace(/(api[_-]?key|token|password|secret)(\s*[:=]\s*)[^\s,;]+/gi, "$1$2[redacted]")
+          .trim()
+          .slice(0, max);
         const feature = clean(body?.feature, 80);
         const errorType = clean(body?.errorType, 100);
-        const errorMessage = clean(body?.errorMessage, 500);
-        const suggestedFix = clean(body?.suggestedFix, 500);
+        const errorCode = clean(body?.errorCode || body?.errorType, 100);
+        const errorMessage = clean(body?.errorMessage, 400);
+        const suggestedFix = clean(body?.suggestedFix, 300);
         if (!feature || !errorType || !errorMessage || !suggestedFix) {
-          return json({ error: "A feature, error type, error message, and suggested fix are required." }, 400);
+          return json({ error: "A feature, error type, error message, and suggested fix are required.", code: "DIAGNOSTIC_FIELDS_MISSING" }, 400);
         }
         const reportId = crypto.randomUUID();
         const report = {
-          reportId, feature, errorType, errorMessage, suggestedFix,
+          reportId,
+          eventId: clean(body?.eventId, 64),
+          feature,
+          stage: clean(body?.stage || "runtime", 60),
+          errorType,
+          errorCode,
+          errorMessage,
+          suggestedFix,
           appVersion: clean(body?.appVersion, 32),
           androidApi: Number.isFinite(Number(body?.androidApi)) ? Number(body.androidApi) : null,
+          deviceModel: clean(body?.deviceModel, 80),
           receivedAt: new Date().toISOString()
         };
-        // Deliberately exclude chat history, prompts, images, files, and clipboard data.
+        // Never accept or log chat history, prompts, transcripts, images, files or clipboard data.
         console.error("[JARVIS_DIAGNOSTIC_REPORT]", JSON.stringify(report));
         return json({ ok: true, reportId });
       } catch (error) {
-        console.error("JARVIS diagnostic report rejected", String(error?.message || error).slice(0, 300));
-        return json({ error: "The diagnostic report could not be processed." }, 400);
+        console.error("JARVIS diagnostic report rejected", String(error?.message || error).slice(0, 200));
+        return json({ error: "The diagnostic report could not be processed.", code: "DIAGNOSTIC_REJECTED" }, 400);
       }
     }
     if (request.method === "POST" && url.pathname === "/voice/transcribe") {
@@ -311,9 +360,11 @@ export default {
       if ((!message && !image) || message.length > maxMessageLength) return json({ error: documentMode
         ? "Document text can be up to 24,000 characters."
         : "Add a message or an image. Messages can be up to 3,000 characters." }, 400);
-      const history = Array.isArray(body?.history) ? body.history.slice(-6) : [];
       const ageGroup = body?.ageGroup === "adult" ? "adult" : "under18";
       const responseMode = String(body?.responseMode || "").trim().toLowerCase();
+      const history = Array.isArray(body?.history)
+        ? body.history.slice(responseMode === "voice" ? -3 : -6)
+        : [];
       if (image && (!/^data:image\/(jpeg|png|webp);base64,/i.test(image) || image.length > 5_500_000)) {
         return json({ error: "Image must be JPEG, PNG, or WebP and smaller than 4 MB." }, 400);
       }
@@ -357,7 +408,8 @@ export default {
           : responseMode === "voice"
             ? "\nVOICE MODE: Give a direct, natural answer that is easy to speak aloud. Keep it to one or two short sentences, usually under 45 words. Put the direct answer first."
             : "";
-        const messages = [{ role: "system", content: SYSTEM + "\nAGE CONTEXT (self-declared, not verified): " + ageGuidance + modeGuidance }];
+        const selectedSystem = responseMode === "voice" ? VOICE_SYSTEM : SYSTEM;
+        const messages = [{ role: "system", content: selectedSystem + "\nAGE CONTEXT (self-declared, not verified): " + ageGuidance + modeGuidance }];
         for (const turn of history) {
           const user = String(turn?.user || "").slice(0, 900);
           const assistant = String(turn?.assistant || "").slice(0, 1200);
@@ -367,9 +419,9 @@ export default {
         const appBuilderMode = message.startsWith("JARVIS_APP_BUILDER:");
         const advancedMode = /^(JARVIS_MULTI_AGENT:|JARVIS_RESEARCH:|JARVIS_SIMULATION:|JARVIS_CODE_DEBUGGER:|JARVIS_REALITY_CHECK:|JARVIS_DEVELOPER:)/.test(message);
         const maxTokens = responseMode === "translation" ? 220
-          : responseMode === "voice" ? 150
+          : responseMode === "voice" ? 120
           : appBuilderMode ? 1400 : advancedMode ? 1800 : 420;
-        const temperature = responseMode === "translation" ? 0.15 : responseMode === "voice" ? 0.35 : 0.55;
+        const temperature = responseMode === "translation" ? 0.15 : responseMode === "voice" ? 0.3 : 0.55;
         result = await requestXKiro(env, { model: XKIRO_MODEL, messages, max_tokens: maxTokens, temperature, top_p: 0.9 });
       }
       const reply = extractReply(result);

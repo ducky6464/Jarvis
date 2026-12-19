@@ -424,6 +424,13 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
+                JarvisErrorReporter.report(
+                    applicationContext,
+                    "Voice capture and transcription",
+                    error,
+                    "Check microphone permission, audio capture, and Worker Whisper availability.",
+                    stage = "speech_turn"
+                )
                 Toast.makeText(
                     this@MainActivity,
                     error.message?.take(140) ?: "JARVIS couldn't understand that recording.",
@@ -455,6 +462,13 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 throw cancelled
             } catch (failure: Exception) {
                 android.util.Log.w("JARVIS", "Wake command transcription failed", failure)
+                JarvisErrorReporter.report(
+                    applicationContext,
+                    "Wake command transcription",
+                    failure,
+                    "Check Worker Whisper availability and the captured wake-command audio.",
+                    stage = "wake_transcription"
+                )
                 Toast.makeText(this@MainActivity, failure.message?.take(120) ?: "JARVIS couldn't hear the wake command.", Toast.LENGTH_SHORT).show()
             }
             callback(phrase)
@@ -577,6 +591,13 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         addConversationTurn(text, "Generated image: " + imagePrompt.take(160))
                         callback(GENERATED_IMAGE_PREFIX + encoded)
                     } catch (failure: Exception) {
+                        JarvisErrorReporter.report(
+                            applicationContext,
+                            "Image generation",
+                            failure,
+                            "Check the Worker FLUX model binding and free daily Workers AI allowance.",
+                            stage = "image_generation"
+                        )
                         callback("Image generation failed: " + (failure.message ?: "unknown error"))
                     }
                 }
@@ -756,6 +777,13 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     addConversationTurn(text, "Edited image: " + editPrompt.take(160))
                     callback(GENERATED_IMAGE_PREFIX + encoded)
                 } catch (failure: Exception) {
+                    JarvisErrorReporter.report(
+                        applicationContext,
+                        "Image editing",
+                        failure,
+                        "Check the selected image format, available memory, and local image-edit operation.",
+                        stage = "image_editing"
+                    )
                     callback("Image editing failed: " + (failure.message ?: "unknown error"))
                 }
                 return@launch

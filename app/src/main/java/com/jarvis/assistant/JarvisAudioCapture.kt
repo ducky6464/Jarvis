@@ -24,7 +24,7 @@ internal object JarvisAudioCapture {
     private const val MIN_SPEECH_RMS_THRESHOLD = 75.0
     private const val MAX_SPEECH_RMS_THRESHOLD = 520.0
     private const val END_SILENCE_MS = 600
-    private const val NO_SPEECH_TIMEOUT_MS = 6_000
+    private const val NO_SPEECH_TIMEOUT_MS = 4_000
     private const val MAX_TURN_MS = 20_000
 
     suspend fun captureTurn(context: Context): ByteArray? = withContext(Dispatchers.IO) {

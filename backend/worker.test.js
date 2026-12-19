@@ -160,7 +160,8 @@ test("voice transcription rejects non-WAV and oversized recordings before infere
 
 test("health reports xKiro and whether its secret is configured without exposing it", async () => {
   const response = await worker.fetch(new Request("https://jarvis.example/health"), {
-    XKIRO_API_KEY: "test-secret"
+    XKIRO_API_KEY: "test-secret",
+    AI: { async run() {} }
   });
   const data = await response.json();
   assert.equal(data.status, "ok");
@@ -168,6 +169,8 @@ test("health reports xKiro and whether its secret is configured without exposing
   assert.equal(data.model, "qwen/qwen3.8-omni-flash:free");
   assert.equal(data.visionModel, "qwen/qwen3.8-omni-flash:free");
   assert.equal(data.xKiroConfigured, true);
+  assert.equal(data.workersAiConfigured, true);
+  assert.equal(data.version, "0.26.5");
   assert.equal(data.voiceTranscriptionProvider, "cloudflare-workers-ai");
   assert.equal(data.voiceTranscriptionModel, "@cf/openai/whisper-large-v3-turbo");
   assert.equal(data.imageGenerationProvider, "cloudflare-workers-ai");
@@ -242,11 +245,14 @@ test("privacy-safe diagnostic reports are accepted without chat or image fields"
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
         feature: "Live Vision",
+        stage: "visual_analysis",
         errorType: "IllegalStateException",
-        errorMessage: "AI_EMPTY_RESPONSE",
+        errorCode: "AI_EMPTY_RESPONSE",
+        errorMessage: "AI_EMPTY_RESPONSE token=do-not-log-this",
         suggestedFix: "Check the xKiro model response.",
         appVersion: "0.21.0",
-        androidApi: 31
+        androidApi: 31,
+        deviceModel: "Test Device"
       })
     }), {});
     assert.equal(response.status, 200);
@@ -254,10 +260,33 @@ test("privacy-safe diagnostic reports are accepted without chat or image fields"
     assert.equal(data.ok, true);
     assert.ok(data.reportId);
     assert.match(logged, /JARVIS_DIAGNOSTIC_REPORT/);
-    assert.doesNotMatch(logged, /conversation|imageData|clipboardContents/);
+    assert.match(logged, /visual_analysis/);
+    assert.match(logged, /AI_EMPTY_RESPONSE/);
+    assert.doesNotMatch(logged, /conversation|imageData|clipboardContents|do-not-log-this/);
   } finally {
     console.error = originalError;
   }
+});
+
+
+test("diagnostic reports are rate-limited per client", async () => {
+  const headers = { "content-type": "application/json", "CF-Connecting-IP": "diagnostic-limit-" + (++requestId) };
+  const body = JSON.stringify({
+    feature: "Voice",
+    errorType: "IllegalStateException",
+    errorMessage: "VOICE_EMPTY_TRANSCRIPT",
+    suggestedFix: "Retry voice transcription."
+  });
+  let last;
+  for (let index = 0; index < 11; index += 1) {
+    last = await worker.fetch(new Request("https://jarvis.example/report", {
+      method: "POST",
+      headers,
+      body
+    }), {});
+  }
+  assert.equal(last.status, 429);
+  assert.equal((await last.json()).code, "DIAGNOSTIC_RATE_LIMITED");
 });
 
 test("voice mode uses a shorter answer budget", async () => {
@@ -270,7 +299,9 @@ test("voice mode uses a shorter answer budget", async () => {
     received = JSON.parse(init.body);
   }));
   assert.equal(response.status, 200);
-  assert.equal(received.max_tokens, 150);
+  assert.equal(received.max_tokens, 120);
+  assert.match(received.messages[0].content, /You are JARVIS, a voice assistant/);
+  assert.match(received.messages[0].content, /under-18 user/);
   assert.match(received.messages[0].content, /easy to speak aloud/);
 });
 
@@ -344,7 +375,10 @@ test("image generation reports free allowance exhaustion without trying another 
   assert.equal(response.status, 429);
   assert.equal(models.length, 1);
   assert.equal(models[0], "@cf/black-forest-labs/flux-1-schnell");
-  assert.match((await response.json()).error, /will not switch to a paid image model/i);
+  const data = await response.json();
+  assert.equal(data.code, "IMAGE_FREE_QUOTA_EXHAUSTED");
+  assert.ok(data.diagnosticId);
+  assert.match(data.error, /will not switch to a paid image model/i);
 });
 
 test("image generation rejects missing prompts", async () => {
