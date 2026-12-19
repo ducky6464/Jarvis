@@ -51,7 +51,7 @@ internal object CloudAiClient {
         }
     }
 
-    suspend fun synthesizeSpeech(text: String, speed: Float = 1.0f): ByteArray =
+    suspend fun synthesizeSpeech(text: String): ByteArray =
         withContext(Dispatchers.IO) {
             val cleanText = text.trim().take(2_500)
             require(cleanText.isNotEmpty()) { "There is no text to speak." }
@@ -65,9 +65,8 @@ internal object CloudAiClient {
                 setRequestProperty("User-Agent", "JARVIS-Android/0.27.1")
             }
             try {
-                val payload = JSONObject()
-                    .put("text", cleanText)
-                    .put("speed", speed.coerceIn(0.25f, 4.0f).toDouble())
+                // Leave provider-side speed unset so xKiro can send audio chunks as it generates them.
+                val payload = JSONObject().put("text", cleanText)
                 OutputStreamWriter(connection.outputStream, Charsets.UTF_8).use { it.write(payload.toString()) }
                 val status = connection.responseCode
                 val contentType = connection.contentType.orEmpty()
