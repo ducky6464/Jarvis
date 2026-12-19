@@ -37,14 +37,25 @@ internal object JarvisErrorReporter {
         }
 
         val errorType = error.javaClass.simpleName.take(100).ifBlank { "UnknownError" }
+        val safeMessage = sanitize(error.message ?: "No error message supplied")
+        val safeFix = sanitize(suggestedFix).take(300)
+        val localRecord = JSONObject()
+            .put("feature", feature.take(80))
+            .put("stage", safeStage)
+            .put("errorType", errorType)
+            .put("errorCode", errorType)
+            .put("errorMessage", safeMessage)
+            .put("suggestedFix", safeFix)
+            .put("time", java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss z", java.util.Locale.US).format(java.util.Date(now)))
+        prefs.edit().putString("latest_report", localRecord.toString()).apply()
         val payload = JSONObject()
             .put("eventId", UUID.randomUUID().toString())
             .put("feature", feature.take(80))
             .put("stage", safeStage)
             .put("errorType", errorType)
             .put("errorCode", errorType)
-            .put("errorMessage", sanitize(error.message ?: "No error message supplied"))
-            .put("suggestedFix", sanitize(suggestedFix).take(300))
+            .put("errorMessage", safeMessage)
+            .put("suggestedFix", safeFix)
             .put("appVersion", runCatching {
                 app.packageManager.getPackageInfo(app.packageName, 0).versionName ?: "unknown"
             }.getOrDefault("unknown"))
@@ -80,6 +91,23 @@ internal object JarvisErrorReporter {
         }.onFailure {
             android.util.Log.w("JARVIS_DIAGNOSTICS", "Diagnostic upload queue rejected a report", it)
         }
+    }
+
+    fun latestReport(context: Context): String? {
+        val raw = context.applicationContext
+            .getSharedPreferences("jarvis_error_reports", Context.MODE_PRIVATE)
+            .getString("latest_report", null) ?: return null
+        return runCatching {
+            val item = JSONObject(raw)
+            buildString {
+                appendLine("Feature: ${item.optString("feature", "Unknown")}")
+                appendLine("Stage: ${item.optString("stage", "Unknown")}")
+                appendLine("Error type/code: ${item.optString("errorType", "Unknown")} / ${item.optString("errorCode", "Unknown")}")
+                appendLine("Exact message: ${item.optString("errorMessage", "No message")}")
+                appendLine("Suggested solution: ${item.optString("suggestedFix", "No fix was recorded")}")
+                append("When: ${item.optString("time", "Unknown")}")
+            }.trim()
+        }.getOrNull()
     }
 
     private fun sanitize(value: String): String = value
