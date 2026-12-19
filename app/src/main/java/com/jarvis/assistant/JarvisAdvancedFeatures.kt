@@ -77,12 +77,8 @@ object JarvisDiagnostics {
         }
 
         val version = runCatching {
-            if (android.os.Build.VERSION.SDK_INT >=  P) {
-                pm.getPackageInfo(app.packageName, 0).versionName
-            } else {
-                @Suppress("DEPRECATION")
-                pm.getPackageInfo(app.packageName, 0).versionName
-            }
+            @Suppress("DEPRECATION")
+            pm.getPackageInfo(app.packageName, 0).versionName
         }.getOrNull() ?: "unknown"
         add("App installation", "PASS", "JARVIS version $version is installed.")
 
