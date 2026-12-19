@@ -109,6 +109,25 @@ private fun parseInterpreterJson(raw: String): JSONObject {
     return JSONObject(raw.substring(start, end + 1))
 }
 
+private fun detectCommonTranslationSourceCode(text: String): String? {
+    val hasArabicScript = text.any { it.code in 0x0600..0x06FF }
+    val hasLatinScript = text.any {
+        it.code in 0x0041..0x005A || it.code in 0x0061..0x007A
+    }
+    val hasPersianSpecificLetter = text.any {
+        it.code in setOf(0x067E, 0x0686, 0x0698, 0x06AF, 0x06A9, 0x06CC)
+    }
+    return when {
+        hasPersianSpecificLetter -> "fa"
+        hasArabicScript -> null
+        hasLatinScript -> "en"
+        else -> null
+    }
+}
+
+private fun containsPersianScript(text: String): Boolean =
+    text.any { it.code in 0x0600..0x06FF }
+
 class InterpreterActivity : ComponentActivity() {
     private val activityScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var captureJob: Job? = null
@@ -216,6 +235,41 @@ class InterpreterActivity : ComponentActivity() {
 
     private suspend fun detectAndTranslate(phrase: String): AutoTranslation {
         val currentPartner = partnerLanguage
+        val fastSourceCode = detectCommonTranslationSourceCode(phrase)
+        if (fastSourceCode != null) {
+            val source = if (fastSourceCode == "fa") defaultPartnerLanguage else englishLanguage
+            val target = if (fastSourceCode == "fa") englishLanguage else currentPartner
+            val targetStyle = if (target.whisperCode == "fa") {
+                "Use natural Afghan Dari wording and Persian script, not Latin transliteration."
+            } else {
+                "Use natural, everyday English."
+            }
+            val instruction = """
+                You are JARVIS's fast, accurate translation engine.
+                Translate the transcript from ${source.name} into ${target.name}.
+                Preserve the exact meaning, names, numbers, questions, politeness, and tone.
+                Do not answer the speaker or add explanations, labels, or quotation marks.
+                $targetStyle
+                Return only the translated text.
+                Transcript:
+                $phrase
+            """.trimIndent()
+            val translation = CloudAiClient.reply(
+                instruction, emptyList(), "under18", responseMode = "translation"
+            ).trim()
+            if (translation.isBlank() || translation.length > 2_500) {
+                throw IllegalStateException("The translation was empty or too long. Please try again.")
+            }
+            if (target.whisperCode == "fa" && !containsPersianScript(translation)) {
+                throw IllegalStateException("JARVIS received the translation but not in Persian script. Please retry.")
+            }
+            if (fastSourceCode != "en") {
+                partnerLanguage = interpreterLanguageForCode(fastSourceCode, source.name)
+            }
+            sessionHistory.add(("[" + source.name + "] " + phrase) to ("[" + target.name + "] " + translation))
+            while (sessionHistory.size > 12) sessionHistory.removeAt(0)
+            return AutoTranslation(source, target, translation)
+        }
         val history = sessionHistory.takeLast(5).joinToString("\n") { pair ->
             "Earlier source: " + pair.first + "\nEarlier translation: " + pair.second
         }
