@@ -208,10 +208,10 @@ private fun JarvisDeveloperStudio(api: JarvisDeveloperApi, onClose: () -> Unit) 
                             val overview = api.verifyCloudflare(cloudflareAccountId)
                             cloudflareOverview = overview
                             cloudflareStatus = "Connected • ${overview.accounts.size} account(s)"
-                            message = "Cloudflare connected. Found ${overview.pagesProjects.size} Pages project(s) and ${overview.workers.size} Worker(s) in the first account."
+                            message = "Cloudflare connected. Found ${overview.pagesProjects.size} Pages project(s) and ${overview.workers.size} Worker(s) in the selected account."
                         }
                     },
-                    enabled = busy.isBlank() && cloudflareAccountId.length == 32 && cloudflareToken.isNotBlank(), modifier = Modifier.weight(1f)
+                    enabled = busy.isBlank() && cloudflareAccountId.length == 32 && (cloudflareToken.isNotBlank() || api.isCloudflareConnected()), modifier = Modifier.weight(1f)
                 ) { Text("Connect / Verify") }
                 OutlinedButton(
                     onClick = {

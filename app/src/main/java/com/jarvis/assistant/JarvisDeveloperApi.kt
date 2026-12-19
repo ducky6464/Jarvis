@@ -118,7 +118,10 @@ internal class JarvisDeveloperApi(context: Context) {
         val ref = github("GET", "/repos/$fullName/git/ref/heads/${encodePathSegment(branch)}")
         val commitSha = ref.optJSONObject("object")?.optString("sha").orEmpty()
         require(commitSha.isNotBlank()) { "Couldn't find the repository's default branch commit." }
-        val tree = github("GET", "/repos/$fullName/git/trees/$commitSha?recursive=1")
+        val commit = github("GET", "/repos/$fullName/git/commits/$commitSha")
+        val treeSha = commit.optJSONObject("tree")?.optString("sha").orEmpty()
+        require(treeSha.isNotBlank()) { "Couldn't read the repository's default branch tree." }
+        val tree = github("GET", "/repos/$fullName/git/trees/$treeSha?recursive=1")
         val entries = tree.optJSONArray("tree") ?: JSONArray()
         val candidates = mutableListOf<String>()
         for (i in 0 until entries.length()) {
@@ -329,16 +332,24 @@ REQUIREMENTS:
         if (path.startsWith(".git/") || path.startsWith("node_modules/") || path.startsWith("build/")) return false
         if (path.startsWith(".github/workflows/") || path.startsWith(".env")) return false
         val name = path.substringAfterLast('/').lowercase(Locale.ROOT)
-        return name in setOf("readme.md", "package.json", "index.html", "vite.config.ts", "next.config.js", "app.json") ||
-            path in setOf("src/App.tsx", "src/App.jsx", "src/main/AndroidManifest.xml", "app/build.gradle.kts")
+        val sourceFile = path.startsWith("src/") || path.startsWith("app/src/main/java/") ||
+            path.startsWith("app/src/main/kotlin/") || path.startsWith("src/main/java/")
+        val sourceExtension = name.endsWith(".kt") || name.endsWith(".java") ||
+            name.endsWith(".tsx") || name.endsWith(".jsx") || name.endsWith(".ts") ||
+            name.endsWith(".js") || name.endsWith(".py") || name.endsWith(".css")
+        return name in setOf("readme.md", "package.json", "index.html", "vite.config.ts", "next.config.js", "app.json", "build.gradle.kts") ||
+            path.endsWith("src/main/AndroidManifest.xml") ||
+            path in setOf("src/App.tsx", "src/App.jsx", "app/build.gradle.kts") ||
+            (sourceFile && sourceExtension)
     }
 
     private fun contextPriority(path: String): Int = when {
         path.equals("README.md", true) -> 0
         path.equals("package.json", true) -> 1
-        path.equals("index.html", true) -> 2
-        path == "src/App.tsx" || path == "src/App.jsx" -> 3
-        path == "app/build.gradle.kts" -> 4
+        path == "src/App.tsx" || path == "src/App.jsx" -> 2
+        path.endsWith("MainActivity.kt") || path.endsWith("App.kt") -> 2
+        path.equals("index.html", true) -> 3
+        path.endsWith("AndroidManifest.xml") || path == "app/build.gradle.kts" -> 4
         else -> 5
     }
 
