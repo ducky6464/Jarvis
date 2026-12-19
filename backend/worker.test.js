@@ -109,7 +109,7 @@ test("xKiro speech output returns MP3 audio and keeps the API key server-side", 
   assert.equal(receivedPayload.model, "xkiro-voice");
   assert.equal(receivedPayload.input, "Hello from JARVIS.");
   assert.equal(receivedPayload.response_format, "mp3");
-  assert.equal(receivedPayload.speed, 0.92);
+  assert.equal(receivedPayload.speed, undefined);
   assert.equal(response.headers.get("content-type"), "audio/mpeg");
   assert.equal(response.headers.get("x-jarvis-voice-provider"), "xKiro");
   assert.equal(response.headers.get("x-jarvis-voice-model"), "xkiro-voice");
