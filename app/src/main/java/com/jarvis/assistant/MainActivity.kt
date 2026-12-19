@@ -1728,71 +1728,13 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ReactorCore(modifier: Modifier = Modifier) {
-    val transition = rememberInfiniteTransition(label = "reactor_rotation")
-    val outerRotation by transition.animateFloat(
-        initialValue = 0f, targetValue = 360f,
-        animationSpec = infiniteRepeatable(tween(9000, easing = LinearEasing), RepeatMode.Restart),
-        label = "outer_ring"
+    JarvisParticleGlobe(
+        modifier = modifier,
+        state = JarvisGlobeState.IDLE,
+        compact = true
     )
-    val innerRotation by transition.animateFloat(
-        initialValue = 360f, targetValue = 0f,
-        animationSpec = infiniteRepeatable(tween(5200, easing = LinearEasing), RepeatMode.Restart),
-        label = "inner_ring"
-    )
-    androidx.compose.foundation.layout.Box(modifier, contentAlignment = Alignment.Center) {
-        Canvas(Modifier.fillMaxSize()) {
-            val c = Offset(size.width / 2f, size.height / 2f)
-            val r = size.minDimension * 0.43f
-            drawCircle(Color(0xFF0A2638), r, c)
-            drawCircle(Color(0xFF39CFFF).copy(alpha = 0.22f), r * 0.94f, c, style = Stroke(r * 0.12f))
-            drawCircle(Color(0xFF59E5FF), r * 0.76f, c, style = Stroke(r * 0.035f))
-            drawCircle(Color(0xFF1B779B), r * 0.59f, c, style = Stroke(r * 0.045f))
-            drawCircle(Color(0xFF071522), r * 0.48f, c)
-            drawCircle(Color(0xFF2CCEFF).copy(alpha = 0.35f), r * 0.39f, c)
-        }
-        Canvas(
-            Modifier.fillMaxSize().graphicsLayer {
-                rotationX = 66f
-                cameraDistance = 12f * density
-                rotationZ = outerRotation
-            }
-        ) {
-            val ringSize = size.minDimension * 0.82f
-            drawOval(
-                color = Color(0xFF62E7FF),
-                topLeft = Offset((size.width - ringSize) / 2f, (size.height - ringSize * 0.48f) / 2f),
-                size = Size(ringSize, ringSize * 0.48f),
-                style = Stroke(width = size.minDimension * 0.035f)
-            )
-            drawCircle(Color(0xFFB7F7FF), size.minDimension * 0.045f,
-                Offset(size.width / 2f + ringSize * 0.48f, size.height / 2f))
-        }
-        Canvas(
-            Modifier.fillMaxSize().graphicsLayer {
-                rotationX = -58f
-                rotationY = 24f
-                cameraDistance = 12f * density
-                rotationZ = innerRotation
-            }
-        ) {
-            val ringSize = size.minDimension * 0.66f
-            drawOval(
-                color = Color(0xFF168DB7),
-                topLeft = Offset((size.width - ringSize) / 2f, (size.height - ringSize * 0.44f) / 2f),
-                size = Size(ringSize, ringSize * 0.44f),
-                style = Stroke(width = size.minDimension * 0.045f)
-            )
-        }
-        Canvas(Modifier.fillMaxSize()) {
-            val c = Offset(size.width / 2f, size.height / 2f)
-            drawCircle(Color(0xFF0A3046), size.minDimension * 0.20f, c)
-            drawCircle(Color(0xFF75EDFF), size.minDimension * 0.13f, c)
-            drawCircle(Color.White.copy(alpha = 0.9f), size.minDimension * 0.055f, c)
-        }
-    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -2907,57 +2849,13 @@ private fun JarvisLivingCore(
     active: Boolean = false,
     compact: Boolean = false
 ) {
-    val transition = rememberInfiniteTransition(label = "jarvis_particle_core")
-    val rotation by transition.animateFloat(
-        initialValue = 0f, targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(if (compact) 14000 else 9000, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "core_rotation"
+    JarvisParticleGlobe(
+        modifier = modifier,
+        state = if (active) JarvisGlobeState.THINKING else JarvisGlobeState.IDLE,
+        compact = compact
     )
-    val pulse by transition.animateFloat(
-        initialValue = 0.82f, targetValue = if (active) 1.18f else 1.04f,
-        animationSpec = infiniteRepeatable(tween(if (active) 420 else 1500), RepeatMode.Reverse),
-        label = "core_pulse"
-    )
-    Canvas(modifier) {
-        val center = Offset(size.width / 2f, size.height / 2f)
-        val radius = size.minDimension * if (compact) 0.31f else 0.37f
-        drawCircle(
-            brush = androidx.compose.ui.graphics.Brush.radialGradient(
-                listOf(Color(0x4437F09A), Color(0x1830D982), Color.Transparent),
-                center = center, radius = radius * 2.6f
-            ),
-            radius = radius * 2.6f, center = center
-        )
-        drawCircle(Color(0x2228D98B), radius * 1.16f * pulse, center, style = Stroke(size.minDimension * 0.009f))
-        drawCircle(Color(0x5538EFA4), radius * 0.86f, center, style = Stroke(size.minDimension * 0.006f))
-        val points = 88
-        for (i in 0 until points) {
-            val t = i.toFloat() / points
-            val angle = i * 2.3999632f + rotation * (if (i % 2 == 0) 0.010f else -0.007f)
-            val wave = 0.52f + 0.22f * kotlin.math.sin(angle * 3.1f) +
-                0.15f * kotlin.math.cos(angle * 5.0f + rotation * 0.012f)
-            val radial = radius * (0.24f + (t * 0.76f) * wave) * pulse
-            val x = center.x + kotlin.math.cos(angle) * radial
-            val y = center.y + kotlin.math.sin(angle) * radial * 0.84f
-            val dot = size.minDimension * (0.004f + (1f - t) * 0.008f)
-            val alpha = (0.30f + (1f - t) * 0.60f).coerceIn(0.22f, 0.94f)
-            drawCircle(Color(0xFF69FFB5).copy(alpha = alpha),
-                radius = dot * if (active) 1.2f else 1f, center = Offset(x, y))
-        }
-        val orbit = radius * 1.32f
-        for (i in 0..11) {
-            val angle = Math.toRadians((i * 30f + rotation * 0.7f).toDouble())
-            drawCircle(Color(0xFF2DEB92).copy(alpha = 0.40f),
-                radius = size.minDimension * 0.006f,
-                center = Offset(center.x + kotlin.math.cos(angle).toFloat() * orbit,
-                    center.y + kotlin.math.sin(angle).toFloat() * orbit))
-        }
-        drawCircle(Color(0xFF7DFFC2).copy(alpha = 0.8f), radius * 0.11f, center)
-    }
 }
+
 class JarvisNotificationListener : android.service.notification.NotificationListenerService() {
     override fun onNotificationPosted(sbn: android.service.notification.StatusBarNotification?) {
         if (sbn == null) return
@@ -3224,9 +3122,14 @@ private fun JarvisVoiceChatPanel(
             }
         }
 
-        JarvisLivingCore(
-            modifier = Modifier.fillMaxWidth().height(190.dp).padding(top = 3.dp),
-            active = listening || thinking || speaking,
+        JarvisParticleGlobe(
+            modifier = Modifier.fillMaxWidth().height(210.dp).padding(top = 3.dp),
+            state = when {
+                listening -> JarvisGlobeState.LISTENING
+                thinking -> JarvisGlobeState.THINKING
+                speaking -> JarvisGlobeState.SPEAKING
+                else -> JarvisGlobeState.IDLE
+            },
             compact = false
         )
         Surface(
