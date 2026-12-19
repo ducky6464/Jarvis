@@ -547,17 +547,9 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                             .replace("{PHRASE}", translation.phrase)
                         val ageGroup = getSharedPreferences("jarvis_settings", MODE_PRIVATE)
                             .getString("age_group", "under18") ?: "under18"
-                        var result = CloudAiClient.reply(
+                        val result = CloudAiClient.reply(
                             instruction, emptyList(), ageGroup, responseMode = "translation"
                         ).trim()
-                        if (translation.languageTag.startsWith("fa", ignoreCase = true) &&
-                            !containsPersianCharacters(result)
-                        ) {
-                            result = CloudAiClient.reply(
-                                instruction + "\n\nReturn the translation again, but this time use Persian/Arabic script only.",
-                                emptyList(), ageGroup, responseMode = "translation"
-                            ).trim()
-                        }
                         if (translation.languageTag.startsWith("fa", ignoreCase = true) &&
                             !containsPersianCharacters(result)
                         ) {
