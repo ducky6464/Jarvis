@@ -113,6 +113,8 @@ private fun assistantMessage(reply: String): ChatMessage {
 private data class JarvisAction(val type: String, val value: String, val needsConfirmation: Boolean)
 private data class JarvisResponse(val reply: String, val action: JarvisAction?)
 
+private class RemoteImageEditRequired : Exception()
+
 private fun conciseVoiceReply(reply: String): String {
     val cleaned = reply.replace(Regex("""\s+"""), " ").trim()
     if (cleaned.length <= 280) return cleaned
@@ -754,9 +756,24 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             if (imageUri != null && !editPrompt.isNullOrBlank()) {
                 callback("Editing your image…")
                 try {
-                    val edited = withContext(Dispatchers.IO) { editImageLocally(imageUri, editPrompt) }
-                    val encoded = Base64.encodeToString(android.util.Base64.decode(encodeBitmap(edited).substringAfter(","), Base64.DEFAULT), Base64.NO_WRAP)
-                    edited.recycle()
+                    val encoded = try {
+                        val edited = withContext(Dispatchers.IO) { editImageLocally(imageUri, editPrompt) }
+                        try {
+                            Base64.encodeToString(
+                                Base64.decode(encodeBitmap(edited).substringAfter(","), Base64.DEFAULT),
+                                Base64.NO_WRAP
+                            )
+                        } finally {
+                            edited.recycle()
+                        }
+                    } catch (_: RemoteImageEditRequired) {
+                        // FLUX.2 klein accepts reference images smaller than 512x512.
+                        // Keep simple filters local and send only unsupported creative edits
+                        // to the existing free Cloudflare Workers AI image-edit route.
+                        val referenceImage = encodeImage(imageUri, maxSide = 511)
+                        val editedBytes = CloudAiClient.editImage(editPrompt, referenceImage)
+                        Base64.encodeToString(editedBytes, Base64.NO_WRAP)
+                    }
                     addConversationTurn(text, "Edited image: " + editPrompt.take(160))
                     callback(GENERATED_IMAGE_PREFIX + encoded)
                 } catch (failure: Exception) {
@@ -1011,7 +1028,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 val top = (source.height - side) / 2
                 return Bitmap.createBitmap(source, left, top, side, side).copy(Bitmap.Config.ARGB_8888, false)
             }
-            throw IllegalArgumentException("This edit is not supported offline yet. Try grayscale, sepia, brighten, darken, contrast, rotate, flip horizontally, or center crop.")
+            throw RemoteImageEditRequired()
         } finally {
             source.recycle()
         }
