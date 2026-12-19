@@ -3166,8 +3166,8 @@ private fun JarvisVoiceChatPanel(
     onBackToChat: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val status = when {
     val appContext = LocalContext.current
+    val status = when {
         speaking -> "J.A.R.V.I.S IS SPEAKING"
         listening -> "LISTENING • SPEAK NATURALLY"
         thinking -> "THINKING • PREPARING A RESPONSE"
