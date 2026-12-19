@@ -517,14 +517,15 @@ export default {
         messages.push({ role: "user", content: message });
         const appBuilderMode = message.startsWith("JARVIS_APP_BUILDER:");
         const advancedMode = /^(JARVIS_MULTI_AGENT:|JARVIS_RESEARCH:|JARVIS_SIMULATION:|JARVIS_CODE_DEBUGGER:|JARVIS_REALITY_CHECK:|JARVIS_DEVELOPER:)/.test(message);
-        model = advancedMode ? XKIRO_REASONING_MODEL : XKIRO_MODEL;
+        const complexTask = advancedMode || appBuilderMode;
+        model = complexTask ? XKIRO_REASONING_MODEL : XKIRO_MODEL;
         const maxTokens = responseMode === "translation" ? 96
           : responseMode === "voice" ? 96
           : appBuilderMode ? 1400 : advancedMode ? 1800 : 420;
         const temperature = responseMode === "translation" ? 0.1 : responseMode === "voice" ? 0.3 : 0.55;
         result = await requestXKiro(env, {
           model, messages, max_tokens: maxTokens, temperature, top_p: 0.9,
-          ...(advancedMode ? { reasoning_effort: "on" } : {})
+          ...(complexTask ? { reasoning_effort: "on" } : {})
         });
       }
       const reply = extractReply(result);
@@ -533,7 +534,7 @@ export default {
         console.error("JARVIS AI returned an unsupported/empty output shape", JSON.stringify({ model, outputKeys }));
         return json({ error: "The AI service returned an empty or unsupported response. The failure details were recorded in JARVIS diagnostics.", code: "AI_EMPTY_RESPONSE", model, outputKeys }, 502);
       }
-      return json({ reply, provider: "xKiro", model: XKIRO_MODEL, usage: result?.usage || null });
+      return json({ reply, provider: "xKiro", model, usage: result?.usage || null });
     } catch (error) {
       const detail = String(error?.message || error || "");
       console.error("JARVIS xKiro inference failed", JSON.stringify({
