@@ -49,7 +49,7 @@ jobs:
             throw new Error(`JARVIS health check failed (${response.status}): ${JSON.stringify(data)}`);
           }
           const deployed = process.env.JARVIS_WORKER_DEPLOYED === "true";
-          if ((deployed && (data.version !== "0.26.5" || data.workersAiConfigured !== true)) ||
+          if ((deployed && (data.version !== "0.27.0" || data.workersAiConfigured !== true || data.voiceOutputProvider !== "xKiro" || data.voiceOutputModel !== "xkiro-voice")) ||
               data.provider !== "xKiro" ||
               data.model !== "qwen/qwen3.8-omni-flash:free" ||
               data.visionModel !== "qwen/qwen3.8-omni-flash:free" ||
@@ -100,7 +100,7 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.9"
-      - name: Download local JARVIS voice models
+      - name: Download JARVIS wake-word model
         run: |
           mkdir -p app/libs app/src/main/assets
           curl --fail --location --retry 5 --retry-all-errors --retry-delay 2 \
@@ -130,20 +130,7 @@ jobs:
               exit 1
             }
           done
-          curl --fail --location --retry 5 --retry-all-errors --retry-delay 2 \
-            https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-en_GB-southern_english_male-medium-int8.tar.bz2 \
-            --output /tmp/jarvis-british-voice.tar.bz2
-          tar -xjf /tmp/jarvis-british-voice.tar.bz2 -C app/src/main/assets
-          test -s app/src/main/assets/vits-piper-en_GB-southern_english_male-medium-int8/en_GB-southern_english_male-medium.onnx
-          curl --fail --location --retry 5 --retry-all-errors --retry-delay 2 \
-            https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-fa_IR-amir-medium-int8.tar.bz2 \
-            --output /tmp/jarvis-persian-voice.tar.bz2
-          tar -xjf /tmp/jarvis-persian-voice.tar.bz2 -C app/src/main/assets
-          test -s app/src/main/assets/vits-piper-fa_IR-amir-medium-int8/fa_IR-amir-medium.onnx
-          test -s app/src/main/assets/vits-piper-fa_IR-amir-medium-int8/fa_IR-amir-medium.onnx.json
-          test -s app/src/main/assets/vits-piper-fa_IR-amir-medium-int8/tokens.txt
-          test -d app/src/main/assets/vits-piper-fa_IR-amir-medium-int8/espeak-ng-data
-          echo "Bundled KWS, English and Farsi TTS models:"
+          echo "Bundled wake-word model:"
           du -sh app/src/main/assets/*
       - name: Build debug APK
         run: gradle --no-daemon :app:assembleDebug

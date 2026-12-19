@@ -1,19 +1,22 @@
-# JARVIS Android v0.26.4
+# JARVIS Android v0.27.0
 
 JARVIS is a Kotlin + Jetpack Compose Android assistant with a lightweight chat app, a futuristic home dashboard, local phone commands, on-device memory, speech input, and optional spoken replies.
 
 GitHub Actions builds a debug APK on pushes to `main`. The Android app is pure Kotlin/Java and does not bundle a native LLM runtime, so it does not depend on the phone's CPU being able to run a large language model.
 
-## AI chat
+## AI routing
 
-- **Provider:** Cloudflare Workers AI through the existing `jarvis-assistant-api` Worker.
-- **Model:** `@cf/ibm-granite/granite-4.0-h-micro`.
-- **API key:** no provider API key is stored in the APK; the Worker uses its Cloudflare AI binding.
-- **Free allowance:** Cloudflare currently includes 10,000 AI Neurons per day. On the Workers Free plan, requests stop after the free daily allowance is used and resume after the reset. Do not upgrade the account or add paid billing for JARVIS.
-- **Network:** internet is required for AI chat. Local phone commands and saved on-device memory remain available without the AI service.
-- **Guardrails:** the Worker validates request sizes, limits requests per IP, keeps only a short recent conversation window, and has no paid-provider fallback.
+JARVIS uses different AI systems for different jobs rather than forcing one model to do everything.
 
-The free allowance is limited and may change if Cloudflare changes its pricing or terms. It is not unlimited usage.
+- **Chat and image understanding:** xKiro with `qwen/qwen3.8-omni-flash:free`.
+- **Speech-to-text:** Cloudflare Workers AI Whisper large v3 turbo.
+- **Text-to-speech:** xKiro's dedicated `xkiro-voice` model through the Worker. The API key stays on the server and is never shipped in the APK.
+- **Image generation and editing:** the existing Cloudflare Workers AI FLUX models.
+- **Translation:** handled by the multilingual Qwen chat model; a separate translation model can be evaluated later against real test phrases before changing this route.
+
+The Worker is a secure proxy and keeps provider keys out of the Android app. The online xKiro voice falls back to Android's installed text-to-speech engine if it is unavailable. xKiro's current pricing documentation lists text-to-speech as having no extra charge, with input characters counted against the daily free-model allowance. No paid-model fallback is enabled.
+
+Internet is required for cloud AI features. Local phone commands and saved on-device memory remain available without the AI services.
 
 ## App experience
 
@@ -28,7 +31,7 @@ The free allowance is limited and may change if Cloudflare changes its pricing o
 
 - Push-to-talk speech recognition and manual text-to-speech.
 - Predictive Assistant learns broad command categories and approximate time patterns locally. It does not store full command text or location.
-- Multilingual AI replies follow the language of the user's message when possible. Set voice language with `set speech language to Farsi` or a BCP-47 tag such as `fa-IR`; Android speech recognition and TTS must support that language.
+- Multilingual AI replies follow the language of the user's message when possible. Set voice language with `set speech language to Farsi` or a BCP-47 tag such as `fa-IR`; speech input uses Whisper and spoken replies use xKiro's dedicated voice model, with Android TTS as backup.
 - AI App Builder drafts an Android project outline and compact Kotlin + Jetpack Compose starter code in chat. It does not compile, install, or publish APKs.
 - Music Intelligence searches music, drafts playlists, and can read song titles from supported media notifications when Notification Access is enabled. It does not continuously listen to music or identify songs acoustically.
 - Local self-diagnostics: `run diagnostics` checks app version, internet connectivity, speech-recognition availability, microphone permission, TTS initialization, accessibility, and notification access. It does not test the live AI backend or automatically repair problems.
@@ -44,7 +47,8 @@ The free allowance is limited and may change if Cloudflare changes its pricing o
 - Daily briefing with date, time, recent notifications, and the next 24 hours of local calendar events after permission is granted.
 - Live weather by city name through Open-Meteo.
 - Create and run local routines with up to five safe app-opening/search steps; multi-step commands support the same restricted actions.
-- Adjust Android text-to-speech speed and pitch.
+- Spoken replies use xKiro's `xkiro-voice` text-to-speech API through the existing Worker. The API key stays on the server, never in the APK.
+- Android's installed text-to-speech engine remains as a backup if online speech is unavailable. Speech speed applies to xKiro; pitch applies to the Android backup.
 - Set alarms, timers, and reminders.
 - Adjust media volume and brightness (with Android permission).
 - Summarize text, Markdown, CSV, JSON, HTML, XML, and DOCX files up to 24,000 characters.
@@ -56,7 +60,7 @@ The free allowance is limited and may change if Cloudflare changes its pricing o
 - Daily briefing can read the next 24 hours of local Android calendar events after the user grants Calendar permission. Live weather works by city name through Open-Meteo. Live topic search uses Wikipedia search snippets and asks JARVIS AI to summarize them; it is not a general-purpose web crawler.
 - File summarization supports up to 24,000 characters from plain text, Markdown, CSV, JSON, HTML, XML, and DOCX. PDF extraction and other binary office formats are not included.
 - Emergency shortcuts open the dialer for 911 or a saved trusted contact. JARVIS never places calls automatically.
-- Voice presets (Standard, Calm, Energetic) adjust Android text-to-speech speed and pitch. They do not identify individual speakers. Automatic speaker identification is not supported by the standard Android speech-recognition API.
+- Voice presets (Standard, Calm, Energetic) adjust speech speed and Android backup-voice pitch. They do not identify individual speakers. Automatic speaker identification is not supported by the standard Android speech-recognition API.
 - User-taught custom skills can execute up to five safe app-opening and search steps. Sensitive actions and connected-device commands are not allowed inside automatic routines or skills.
 
 

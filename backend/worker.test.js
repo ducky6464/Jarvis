@@ -85,6 +85,85 @@ test("free model allowance errors never fall back to a paid model", async () => 
   assert.match((await response.json()).error, /No paid-model fallback is enabled/i);
 });
 
+test("xKiro speech output returns MP3 audio and keeps the API key server-side", async () => {
+  const expectedAudio = new Uint8Array([73, 68, 51, 4, 5, 6, 7, 8]);
+  let receivedUrl = "";
+  let receivedHeaders;
+  let receivedPayload;
+  const response = await worker.fetch(new Request("https://jarvis.example/voice/speak", {
+    method: "POST",
+    headers: { "content-type": "application/json", "CF-Connecting-IP": "tts-basic-" + (++requestId) },
+    body: JSON.stringify({ text: "Hello from JARVIS.", speed: 0.92 })
+  }), {
+    XKIRO_API_KEY: "private-test-key",
+    XKIRO_FETCH: async (url, init) => {
+      receivedUrl = String(url);
+      receivedHeaders = init.headers;
+      receivedPayload = JSON.parse(init.body);
+      return new Response(expectedAudio, { status: 200, headers: { "content-type": "audio/mpeg" } });
+    }
+  });
+  assert.equal(response.status, 200);
+  assert.equal(receivedUrl, "https://api.xkiro.com/v1/audio/speech");
+  assert.equal(receivedHeaders.authorization, "Bearer private-test-key");
+  assert.equal(receivedPayload.model, "xkiro-voice");
+  assert.equal(receivedPayload.input, "Hello from JARVIS.");
+  assert.equal(receivedPayload.response_format, "mp3");
+  assert.equal(receivedPayload.speed, 0.92);
+  assert.equal(response.headers.get("content-type"), "audio/mpeg");
+  assert.equal(response.headers.get("x-jarvis-voice-provider"), "xKiro");
+  assert.equal(response.headers.get("x-jarvis-voice-model"), "xkiro-voice");
+  assert.deepEqual(new Uint8Array(await response.arrayBuffer()), expectedAudio);
+  assert.equal(response.headers.get("authorization"), null);
+});
+
+test("xKiro speech output rejects empty and oversized input before inference", async () => {
+  let called = false;
+  const env = {
+    XKIRO_API_KEY: "private-test-key",
+    XKIRO_FETCH: async () => {
+      called = true;
+      return new Response(new Uint8Array([1]), { headers: { "content-type": "audio/mpeg" } });
+    }
+  };
+  const empty = await worker.fetch(new Request("https://jarvis.example/voice/speak", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ text: "   " })
+  }), env);
+  assert.equal(empty.status, 400);
+  assert.equal((await empty.json()).code, "TTS_TEXT_EMPTY");
+  const oversized = await worker.fetch(new Request("https://jarvis.example/voice/speak", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ text: "x".repeat(2501) })
+  }), env);
+  assert.equal(oversized.status, 413);
+  assert.equal((await oversized.json()).code, "TTS_TEXT_TOO_LARGE");
+  assert.equal(called, false);
+});
+
+test("xKiro speech quota errors do not try a paid model", async () => {
+  const requestedModels = [];
+  const response = await worker.fetch(new Request("https://jarvis.example/voice/speak", {
+    method: "POST",
+    headers: { "content-type": "application/json", "CF-Connecting-IP": "tts-quota-" + (++requestId) },
+    body: JSON.stringify({ text: "Small free test." })
+  }), {
+    XKIRO_API_KEY: "private-test-key",
+    XKIRO_FETCH: async (url, init) => {
+      requestedModels.push(JSON.parse(init.body).model);
+      return new Response(JSON.stringify({ error: { message: "daily free quota exceeded" } }), {
+        status: 429,
+        headers: { "content-type": "application/json" }
+      });
+    }
+  });
+  assert.equal(response.status, 429);
+  assert.equal((await response.json()).code, "TTS_FREE_QUOTA_EXHAUSTED");
+  assert.deepEqual(requestedModels, ["xkiro-voice"]);
+});
+
 test("voice transcription still supports English and Farsi through the existing Whisper route", async () => {
   const wav = new Uint8Array(320);
   wav.set([82, 73, 70, 70, 1, 2, 3, 4], 0);
@@ -170,8 +249,10 @@ test("health reports xKiro and whether its secret is configured without exposing
   assert.equal(data.visionModel, "qwen/qwen3.8-omni-flash:free");
   assert.equal(data.xKiroConfigured, true);
   assert.equal(data.workersAiConfigured, true);
-  assert.equal(data.version, "0.26.5");
+  assert.equal(data.version, "0.27.0");
   assert.equal(data.voiceTranscriptionProvider, "cloudflare-workers-ai");
+  assert.equal(data.voiceOutputProvider, "xKiro");
+  assert.equal(data.voiceOutputModel, "xkiro-voice");
   assert.equal(data.voiceTranscriptionModel, "@cf/openai/whisper-large-v3-turbo");
   assert.equal(data.imageGenerationProvider, "cloudflare-workers-ai");
   assert.equal(data.imageGenerationModel, "@cf/black-forest-labs/flux-1-schnell");

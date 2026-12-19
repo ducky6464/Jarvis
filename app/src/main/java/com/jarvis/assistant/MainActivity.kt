@@ -138,8 +138,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private var speechShouldResumeWake = true
     private var activeSpeechCaptureJob: Job? = null
     private var speechCaptureGeneration = 0
-    private var speechEngine: JarvisSpeechEngine? = null
-    private var persianSpeechEngine: JarvisPersianSpeechEngine? = null
+    private val cloudSpeechPlayer by lazy(LazyThreadSafetyMode.NONE) { JarvisCloudSpeechPlayer(this) }
     private val pendingSpeechCallbacks = mutableMapOf<String, () -> Unit>()
     private var speechUtteranceSequence = 0
     private var speechGeneration = 0
@@ -207,14 +206,6 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         wakeResumePending = !pendingStartVoiceSession && !pendingWakeCommand.isNullOrBlank()
         pendingScreenImageUri = intent?.getStringExtra(JarvisVoiceSession.EXTRA_SCREENSHOT_PATH)?.let { Uri.fromFile(java.io.File(it)) }
         tts = TextToSpeech(this, this)
-        scope.launch {
-            val initialized = withContext(Dispatchers.IO) {
-                runCatching { JarvisSpeechEngine(applicationContext).also { it.initialize() } }
-                    .onFailure { android.util.Log.e("JARVIS", "Bundled British voice failed to initialize", it) }
-                    .getOrNull()
-            }
-            speechEngine = initialized
-        }
         brain = JarvisBrain(applicationContext)
         automation = JarvisAutomation(applicationContext)
         connections = JarvisConnections(applicationContext)
@@ -1648,44 +1639,30 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private fun speakWithCallback(text: String, onComplete: () -> Unit) {
         val generation = ++speechGeneration
         activeSpeechJob?.cancel()
+        cloudSpeechPlayer.stop()
         activeSpeechJob = scope.launch {
-            // Select the bundled voice from the writing system, not the user's input-language setting.
-            val isPersian = containsPersianCharacters(text)
             if (generation != speechGeneration) return@launch
-            if (isPersian) {
-                val engine = persianSpeechEngine ?: withContext(Dispatchers.IO) {
-                    runCatching { JarvisPersianSpeechEngine(applicationContext).also { it.initialize() } }
-                }.onFailure {
-                    android.util.Log.e("JARVIS", "Bundled Farsi voice failed to initialize", it)
-                }.getOrNull()?.also { persianSpeechEngine = it }
+            val voicePrefs = getSharedPreferences("jarvis_settings", MODE_PRIVATE)
+            val speed = voicePrefs.getFloat("speech_rate", 0.92f)
+            val cloudSpoken = try {
+                val audio = CloudAiClient.synthesizeSpeech(text, speed)
                 if (generation != speechGeneration) return@launch
-                if (engine != null) {
-                    val spoken = runCatching { engine.speak(text) }
-                        .onFailure { android.util.Log.e("JARVIS", "Bundled Farsi voice playback failed", it) }
-                        .isSuccess
-                    if (generation != speechGeneration) return@launch
-                    if (spoken) {
-                        onComplete()
-                        return@launch
-                    }
-                }
-            } else {
-                // English replies use the bundled British voice whenever it is ready.
-                val engine = speechEngine
-                if (engine != null) {
-                    val spoken = runCatching { engine.speak(text) }
-                        .onFailure { android.util.Log.e("JARVIS", "Bundled British voice playback failed", it) }
-                        .isSuccess
-                    if (generation != speechGeneration) return@launch
-                    if (spoken) {
-                        onComplete()
-                        return@launch
-                    }
-                }
+                cloudSpeechPlayer.play(audio)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                android.util.Log.w("JARVIS", "xKiro voice failed; using Android speech fallback.", error)
+                false
             }
             if (generation != speechGeneration) return@launch
+            if (cloudSpoken) {
+                onComplete()
+                return@launch
+            }
+
+            // Android's installed speech engine remains available if the online voice fails.
             val guardedCompletion = { if (generation == speechGeneration) onComplete() }
-            val utteranceId = "jarvis-voice-fallback-${++speechUtteranceSequence}"
+            val utteranceId = "jarvis-voice-fallback-" + (++speechUtteranceSequence)
             if (!ttsReady && !ttsFailed) {
                 pendingSpeech = text
                 pendingSpeechUtteranceId = utteranceId
@@ -1708,8 +1685,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         activeSpeechJob = null
         pendingSpeech = null
         pendingSpeechCallbacks.clear()
-        speechEngine?.stop()
-        persianSpeechEngine?.stop()
+        cloudSpeechPlayer.stop()
         runCatching { tts?.stop() }
     }
 
@@ -1741,10 +1717,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     }
     override fun onDestroy() {
         scope.cancel()
-        speechEngine?.close()
-        speechEngine = null
-        persianSpeechEngine?.close()
-        persianSpeechEngine = null
+        cloudSpeechPlayer.stop()
         tts?.shutdown()
         super.onDestroy()
     }
@@ -2499,7 +2472,7 @@ private fun JarvisScreen(
                         Slider(value = speechRate, onValueChange = { speechRate = it; agePrefs.edit().putFloat("speech_rate", it).apply() }, valueRange = 0.7f..1.5f)
                         Text("Voice pitch: " + String.format(Locale.ROOT, "%.1f", speechPitch) + "x", color = Color.White)
                         Slider(value = speechPitch, onValueChange = { speechPitch = it; agePrefs.edit().putFloat("speech_pitch", it).apply() }, valueRange = 0.7f..1.4f)
-                        Text("These controls adjust the Android text-to-speech voice installed on your phone.", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
+                        Text("Speech speed controls JARVIS's online xKiro voice. Pitch applies to the Android backup voice.", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
 
                         
                          }
@@ -2512,7 +2485,7 @@ private fun JarvisScreen(
                                     Text("CHAT + VISION", color = Color(0xFF8DEFC2), style = MaterialTheme.typography.labelSmall)
                                 }
                                 Text("Qwen 3.8 Omni Flash (Free)", color = Color(0xFF54D6FF), style = MaterialTheme.typography.bodySmall)
-                                Text("Chat and image understanding use xKiro. Cloudflare Workers only hosts the secure backend proxy. Speech transcription separately uses Cloudflare Workers AI Whisper large v3 turbo. Spoken replies use the phone's local voice engine or Android voice fallback. No paid model fallback is enabled.", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
+                                Text("Chat and image understanding use xKiro. Cloudflare Workers hosts the secure backend proxy. Speech transcription uses Whisper, and spoken replies use xKiro's dedicated voice model. Android text-to-speech is the backup if online speech is unavailable. No paid model fallback is enabled.", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
                             }
                         }
                         Surface(color = Color(0xFF18212D), shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
@@ -2595,7 +2568,7 @@ private fun JarvisScreen(
                          Text("VOICE PROFILES", color = Color(0xFF54D6FF), style = MaterialTheme.typography.labelLarge)
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             OutlinedButton(onClick = { speechRate = 1.0f; speechPitch = 1.0f; agePrefs.edit().putFloat("speech_rate", 1.0f).putFloat("speech_pitch", 1.0f).apply() }, modifier = Modifier.weight(1f)) { Text("Standard") }
-                            OutlinedButton(onClick = { speechRate = 0.92f; speechPitch = 0.95f; agePrefs.edit().putFloat("speech_rate", 0.92f).putFloat("speech_pitch", 0.95f).apply() }, modifier = Modifier.weight(1f)) { Text("Calm British") }
+                            OutlinedButton(onClick = { speechRate = 0.92f; speechPitch = 0.95f; agePrefs.edit().putFloat("speech_rate", 0.92f).putFloat("speech_pitch", 0.95f).apply() }, modifier = Modifier.weight(1f)) { Text("Calm") }
                             OutlinedButton(onClick = { speechRate = 1.2f; speechPitch = 1.1f; agePrefs.edit().putFloat("speech_rate", 1.2f).putFloat("speech_pitch", 1.1f).apply() }, modifier = Modifier.weight(1f)) { Text("Energetic") }
                         }
                         Text("JARVIS has manual voice presets through speech speed and pitch. Automatic speaker identification is not supported by Android's standard speech recognition service, so it will not guess who is speaking.", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)

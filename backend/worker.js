@@ -4,7 +4,7 @@ AI PROVIDER IDENTITY (IMPORTANT):
 - Your chat and image/vision reasoning are powered by xKiro using the model qwen/qwen3.8-omni-flash:free. Do not claim that Granite or Cloudflare Workers AI powers chat or vision.
 - Cloudflare Workers is only the backend hosting/proxy layer for chat and vision. It is not the chat model provider.
 - Speech-to-text transcription is a separate service powered by Cloudflare Workers AI Whisper large v3 turbo.
-- Spoken audio output uses the app's local voice engine / Android voice fallback, not xKiro.
+- Spoken audio output uses xKiro text-to-speech through this Worker, with Android text-to-speech as a local fallback.
 - If asked which AI you use, explain these roles accurately and distinguish chat/vision from transcription and speech output. Never describe the old Granite model as current.
 
 MASTER / CREATOR IDENTITY:
@@ -55,11 +55,14 @@ STYLE (IMPORTANT):
 `;
 const XKIRO_MODEL = "qwen/qwen3.8-omni-flash:free";
 const XKIRO_ENDPOINT = "https://api.xkiro.com/v1/chat/completions";
+const XKIRO_SPEECH_ENDPOINT = "https://api.xkiro.com/v1/audio/speech";
+const XKIRO_SPEECH_MODEL = "xkiro-voice";
 const SPEECH_MODEL = "@cf/openai/whisper-large-v3-turbo";
 const IMAGE_MODEL = "@cf/black-forest-labs/flux-1-schnell";
 const IMAGE_EDIT_MODEL = "@cf/black-forest-labs/flux-2-klein-4b";
 const VOICE_SYSTEM = "You are JARVIS, a voice assistant. Answer the exact question first. Be accurate, calm, and natural. Use one or two short sentences, usually under 45 words. Do not claim an action succeeded unless the app confirms it. Follow all safety rules and keep replies age-appropriate for an under-18 user. If unsure, say so.";
 const buckets = new Map();
+const speechBuckets = new Map();
 const imageBuckets = new Map();
 const diagnosticBuckets = new Map();
 function json(data, status = 200) {
@@ -122,12 +125,14 @@ export default {
       visionModel: XKIRO_MODEL, xKiroConfigured: Boolean(String(env.XKIRO_API_KEY || "").trim()),
       voiceTranscriptionProvider: "cloudflare-workers-ai",
       voiceTranscriptionModel: SPEECH_MODEL,
+      voiceOutputProvider: "xKiro",
+      voiceOutputModel: XKIRO_SPEECH_MODEL,
       workersAiConfigured: Boolean(env.AI && typeof env.AI.run === "function"),
       imageGenerationProvider: "cloudflare-workers-ai",
       imageGenerationModel: IMAGE_MODEL,
       imageEditingProvider: "cloudflare-workers-ai",
       imageEditingModel: IMAGE_EDIT_MODEL,
-      version: "0.26.5"
+      version: "0.27.0"
     });
     if (request.method === "POST" && ["/image/generate", "/image/edit"].includes(url.pathname)) {
       const editing = url.pathname === "/image/edit";
@@ -269,6 +274,95 @@ export default {
       } catch (error) {
         console.error("JARVIS diagnostic report rejected", String(error?.message || error).slice(0, 200));
         return json({ error: "The diagnostic report could not be processed.", code: "DIAGNOSTIC_REJECTED" }, 400);
+      }
+    }
+    if (request.method === "POST" && url.pathname === "/voice/speak") {
+      const ip = request.headers.get("CF-Connecting-IP") || "unknown";
+      const now = Date.now();
+      let bucket = speechBuckets.get(ip);
+      if (!bucket || now - bucket.startedAt >= 60000) bucket = { startedAt: now, count: 0 };
+      bucket.count += 1;
+      speechBuckets.set(ip, bucket);
+      if (bucket.count > 12) {
+        return json({ error: "Voice requests are limited to 12 per minute. Please wait and try again.", code: "TTS_RATE_LIMITED" }, 429);
+      }
+      if (speechBuckets.size > 1000) {
+        for (const [key, value] of speechBuckets) {
+          if (now - value.startedAt >= 60000) speechBuckets.delete(key);
+        }
+      }
+      try {
+        const raw = await request.text();
+        if (raw.length > 12000) return json({ error: "The spoken text is too large.", code: "TTS_TEXT_TOO_LARGE" }, 413);
+        const body = raw ? JSON.parse(raw) : {};
+        const input = String(body?.text || "").trim();
+        if (!input) return json({ error: "Enter text for JARVIS to speak.", code: "TTS_TEXT_EMPTY" }, 400);
+        if (input.length > 2500) return json({ error: "Spoken text cannot exceed 2,500 characters.", code: "TTS_TEXT_TOO_LARGE" }, 413);
+        const speed = Number(body?.speed ?? 1.0);
+        if (!Number.isFinite(speed) || speed < 0.25 || speed > 4.0) {
+          return json({ error: "Speech speed must be between 0.25 and 4.0.", code: "TTS_SPEED_INVALID" }, 400);
+        }
+        const apiKey = String(env.XKIRO_API_KEY || "").trim();
+        if (!apiKey) return json({ error: "The xKiro voice service is not configured.", code: "XKIRO_KEY_MISSING" }, 503);
+        const fetcher = typeof env.XKIRO_FETCH === "function" ? env.XKIRO_FETCH : fetch;
+        const upstream = await fetcher(XKIRO_SPEECH_ENDPOINT, {
+          method: "POST",
+          headers: {
+            "authorization": "Bearer " + apiKey,
+            "content-type": "application/json",
+            "accept": "audio/mpeg, audio/*"
+          },
+          body: JSON.stringify({
+            model: XKIRO_SPEECH_MODEL,
+            input,
+            response_format: "mp3",
+            speed
+          })
+        });
+        if (!upstream.ok) {
+          const upstreamStatus = upstream.status;
+          await upstream.text();
+          const quotaFailure = upstreamStatus === 429;
+          const code = quotaFailure ? "TTS_FREE_QUOTA_EXHAUSTED" : "TTS_PROVIDER_FAILED";
+          console.error("[JARVIS_TTS_FAILURE]", JSON.stringify({
+            code, status: upstreamStatus, characters: input.length
+          }));
+          return json({
+            error: quotaFailure
+              ? "The xKiro free voice allowance is unavailable right now. JARVIS will use the phone's built-in voice instead."
+              : "The online JARVIS voice is temporarily unavailable. JARVIS will use the phone's built-in voice instead.",
+            code
+          }, quotaFailure ? 429 : 502);
+        }
+        const contentType = String(upstream.headers.get("content-type") || "").toLowerCase();
+        if (!contentType.startsWith("audio/") || !upstream.body) {
+          console.error("[JARVIS_TTS_FAILURE]", JSON.stringify({
+            code: "TTS_INVALID_AUDIO_RESPONSE", status: upstream.status, characters: input.length
+          }));
+          return json({ error: "The voice service returned an invalid audio response.", code: "TTS_INVALID_AUDIO_RESPONSE" }, 502);
+        }
+        return new Response(upstream.body, {
+          status: 200,
+          headers: {
+            "content-type": contentType,
+            "cache-control": "no-store",
+            "access-control-allow-origin": "*",
+            "x-jarvis-voice-provider": "xKiro",
+            "x-jarvis-voice-model": XKIRO_SPEECH_MODEL
+          }
+        });
+      } catch (error) {
+        const isBadJson = error instanceof SyntaxError;
+        const code = isBadJson ? "TTS_INVALID_REQUEST" : "TTS_REQUEST_FAILED";
+        console.error("[JARVIS_TTS_FAILURE]", JSON.stringify({
+          code, errorType: error?.name || "Error"
+        }));
+        return json({
+          error: isBadJson
+            ? "The voice request was not valid JSON."
+            : "The online JARVIS voice could not be reached. JARVIS will use the phone's built-in voice instead.",
+          code
+        }, isBadJson ? 400 : 502);
       }
     }
     if (request.method === "POST" && url.pathname === "/voice/transcribe") {

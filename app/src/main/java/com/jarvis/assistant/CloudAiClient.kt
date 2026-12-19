@@ -14,6 +14,7 @@ internal object CloudAiClient {
     private const val BASE_URL = "https://jarvis-assistant-api.duckbahaduri.workers.dev"
     private const val ENDPOINT = "$BASE_URL/command"
     private const val VOICE_ENDPOINT = "$BASE_URL/voice/transcribe"
+    private const val SPEECH_ENDPOINT = "$BASE_URL/voice/speak"
     private const val IMAGE_ENDPOINT = "$BASE_URL/image/generate"
     private const val IMAGE_EDIT_ENDPOINT = "$BASE_URL/image/edit"
 
@@ -49,6 +50,47 @@ internal object CloudAiClient {
             connection.disconnect()
         }
     }
+
+    suspend fun synthesizeSpeech(text: String, speed: Float = 1.0f): ByteArray =
+        withContext(Dispatchers.IO) {
+            val cleanText = text.trim().take(2_500)
+            require(cleanText.isNotEmpty()) { "There is no text to speak." }
+            val connection = (URL(SPEECH_ENDPOINT).openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 8_000
+                readTimeout = 45_000
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                setRequestProperty("Accept", "audio/mpeg, application/json")
+                setRequestProperty("User-Agent", "JARVIS-Android/0.27.0")
+            }
+            try {
+                val payload = JSONObject()
+                    .put("text", cleanText)
+                    .put("speed", speed.coerceIn(0.25f, 4.0f).toDouble())
+                OutputStreamWriter(connection.outputStream, Charsets.UTF_8).use { it.write(payload.toString()) }
+                val status = connection.responseCode
+                val contentType = connection.contentType.orEmpty()
+                if (status !in 200..299) {
+                    val raw = connection.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty()
+                    val result = runCatching { JSONObject(raw) }.getOrNull()
+                    val code = result?.optString("code").orEmpty()
+                    val message = result?.optString("error").orEmpty()
+                    val detail = listOf(code, message).filter { it.isNotBlank() }.joinToString(": ")
+                    throw IllegalStateException(detail.ifBlank { "JARVIS voice generation failed (HTTP $status)." })
+                }
+                if (!contentType.startsWith("audio/", ignoreCase = true)) {
+                    throw IllegalStateException("The voice service returned an invalid audio format.")
+                }
+                val audio = connection.inputStream.use { it.readBytes() }
+                require(audio.size in 128..6_000_000) {
+                    "The voice service returned empty or oversized audio."
+                }
+                audio
+            } finally {
+                connection.disconnect()
+            }
+        }
 
     suspend fun reply(
         message: String,
