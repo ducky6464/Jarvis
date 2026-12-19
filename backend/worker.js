@@ -504,8 +504,7 @@ export default {
           model: XKIRO_MODEL,
           messages,
           max_tokens: 180,
-          temperature: 0.1,
-          top_p: 0.9
+          temperature: 0.1
         });
       } else {
         const modeGuidance = responseMode === "translation"
@@ -526,14 +525,20 @@ export default {
         const advancedMode = /^(JARVIS_MULTI_AGENT:|JARVIS_RESEARCH:|JARVIS_SIMULATION:|JARVIS_CODE_DEBUGGER:|JARVIS_REALITY_CHECK:|JARVIS_DEVELOPER:)/.test(message);
         const complexTask = advancedMode || appBuilderMode;
         model = complexTask ? XKIRO_REASONING_MODEL : XKIRO_MODEL;
-        const maxTokens = responseMode === "translation" ? 96
+        const translationMaxTokens = Math.min(1400, Math.max(160, Math.ceil(message.length * 0.5)));
+        const maxTokens = responseMode === "translation" ? translationMaxTokens
           : responseMode === "voice" ? 96
           : appBuilderMode ? 1400 : advancedMode ? 1800 : 420;
         const temperature = responseMode === "translation" ? 0.1 : responseMode === "voice" ? 0.3 : 0.55;
-        result = await requestXKiro(env, {
-          model, messages, max_tokens: maxTokens, temperature, top_p: 0.9,
-          ...(complexTask ? { reasoning_effort: "on" } : {})
-        });
+        const payload = { model, messages, max_tokens: maxTokens };
+        if (complexTask) {
+          // xKiro documents high as a portable reasoning-effort intent and
+          // adapts it to the levels supported by the selected model.
+          payload.reasoning_effort = "high";
+        } else {
+          payload.temperature = temperature;
+        }
+        result = await requestXKiro(env, payload);
       }
       const reply = extractReply(result);
       if (!reply) {
