@@ -966,6 +966,19 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         }
     }
 
+
+    private fun isRestrictedTeenToolTarget(value: String): Boolean {
+        val target = value.lowercase(Locale.ROOT)
+        val restrictedPatterns = listOf(
+            Regex("""\\b(porn(?:ography)?|xxx|hentai|adult porn|adult video sites?)\\b"""),
+            Regex("""\\b(casino|sportsbook|sports betting|online betting|gambling site|slot machine sites?)\\b"""),
+            Regex("""\\b(?:buy|purchase|order|shop for|find|locate|where to get|download|use|how to use)\\b.{0,50}\\b(?:firearm|gun|rifle|pistol|ammunition|ammo|explosive|bomb|grenade|taser|pepper spray|switchblade)\\b"""),
+            Regex("""\\b(?:buy|purchase|order|find|where to get|how to use|use|consume|access)\\b.{0,50}\\b(?:vape|nicotine|cigarette|tobacco|marijuana|weed|cannabis|thc|alcohol|beer|liquor|recreational drugs?)\\b"""),
+            Regex("""\\b(?:blackout|choking|fire|pass.?out|skull.?breaker) challenge\\b""")
+        )
+        return restrictedPatterns.any { it.containsMatchIn(target) }
+    }
+
     private suspend fun executeAiToolCall(name: String, args: org.json.JSONObject): String {
         fun requiredText(key: String, maxLength: Int = 180): String {
             val value = args.optString(key).trim()
@@ -973,9 +986,14 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             return value
         }
         return when (name) {
-            "launch_app" -> executeAction(JarvisAction("open_app", requiredText("app_name", 80), false))
+            "launch_app" -> {
+                val appName = requiredText("app_name", 80)
+                if (isRestrictedTeenToolTarget(appName)) "I can't use app tools to access restricted content."
+                else executeAction(JarvisAction("open_app", appName, false))
+            }
             "open_website" -> {
                 val address = requiredText("url", 2048)
+                if (isRestrictedTeenToolTarget(address)) return "I can't use browser tools to access restricted content."
                 val uri = Uri.parse(address)
                 require(uri.scheme.equals("https", true) || uri.scheme.equals("http", true)) {
                     "Only HTTP and HTTPS websites can be opened."
@@ -984,9 +1002,21 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 startActivity(Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE))
                 "Opened " + uri.host + " in the browser."
             }
-            "search_web" -> runConnectedAction(JarvisAction("browser_agent", requiredText("query"), false))
-            "search_youtube" -> executeAction(JarvisAction("youtube_search", requiredText("query"), false))
-            "find_latest_youtube_video" -> fetchAndOpenLatestYouTubeVideo(requiredText("creator", 100))
+            "search_web" -> {
+                val query = requiredText("query")
+                if (isRestrictedTeenToolTarget(query)) "I can't use browser tools to access restricted content."
+                else runConnectedAction(JarvisAction("browser_agent", query, false))
+            }
+            "search_youtube" -> {
+                val query = requiredText("query")
+                if (isRestrictedTeenToolTarget(query)) "I can't use YouTube tools to access restricted content."
+                else executeAction(JarvisAction("youtube_search", query, false))
+            }
+            "find_latest_youtube_video" -> {
+                val creator = requiredText("creator", 100)
+                if (isRestrictedTeenToolTarget(creator)) "I can't use YouTube tools to access restricted content."
+                else fetchAndOpenLatestYouTubeVideo(creator)
+            }
             "get_screen_context" -> {
                 if (!JarvisAccessibilityService.isEnabled()) {
                     startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
@@ -998,6 +1028,10 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             "control_screen" -> {
                 val action = requiredText("action", 30).lowercase(Locale.ROOT)
                 val value = args.optString("value").take(500)
+                if (isRestrictedTeenToolTarget(value)) return "I can't use screen tools to access restricted content."
+                if (action == "tap" && Regex("""(?i)\\b(send|submit|post|delete|remove|purchase|buy|pay|transfer|confirm|approve|publish|place order)\\b""").containsMatchIn(value)) {
+                    return "That button could send, delete, purchase, publish, or approve something. Please confirm the exact action before I tap it."
+                }
                 val allowed = setOf("tap", "type", "scroll_down", "scroll_up", "back", "home", "notifications", "quick_settings")
                 require(action in allowed) { "That screen action is not supported." }
                 if (action in setOf("tap", "type")) require(value.isNotBlank()) { "The screen action needs a visible label or text." }
