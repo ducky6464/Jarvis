@@ -352,7 +352,7 @@ class JarvisAccessibilityService : AccessibilityService() {
     private fun enterText(value: String): String {
         if (value.isBlank()) return "Tell me what text to enter."
         if (value.length > 500) return "JARVIS can enter up to 500 characters at a time."
-        val root = rootInActiveWindow ?: return "No app screen is available. Open the app first."
+        val root = targetAppRoot() ?: return "No external app screen is available to JARVIS."
         val fields = mutableListOf<AccessibilityNodeInfo>()
         collectEditable(root, fields)
         val field = fields.firstOrNull { it.isFocused } ?: fields.firstOrNull()
