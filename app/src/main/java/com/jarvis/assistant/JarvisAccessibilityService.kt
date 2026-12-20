@@ -30,11 +30,21 @@ class JarvisAccessibilityService : AccessibilityService() {
     @Volatile private var destroyed = false
     private var lastScreenshotAt = 0L
     private var lastTextContextAt = 0L
+    @Volatile private var lastExternalPackageName: String? = null
+
     override fun onServiceConnected() { super.onServiceConnected(); instance = this }
+
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        val root = rootInActiveWindow ?: return
-        val packageName = event?.packageName?.toString() ?: root.packageName?.toString().orEmpty()
-        if (packageName == "com.jarvis.assistant") return
+        val eventPackage = event?.packageName?.toString().orEmpty()
+        if (eventPackage.isNotBlank() &&
+            eventPackage != packageName &&
+            eventPackage != "com.android.systemui"
+        ) {
+            lastExternalPackageName = eventPackage
+        }
+        val root = targetAppRoot(lastExternalPackageName) ?: return
+        val packageName = root.packageName?.toString().orEmpty()
+        if (packageName.isBlank() || packageName == this.packageName) return
         val now = System.currentTimeMillis()
         // Accessibility can fire dozens of events per second. Refresh text less
         // often and screenshots even less often to avoid wasting CPU and battery.
@@ -205,6 +215,7 @@ class JarvisAccessibilityService : AccessibilityService() {
     override fun onInterrupt() = Unit
     override fun onDestroy() {
         destroyed = true
+        lastExternalPackageName = null
         if (instance === this) { instance = null; JarvisScreenContext.clear() }
         serviceScope.cancel()
         super.onDestroy()
@@ -284,8 +295,38 @@ class JarvisAccessibilityService : AccessibilityService() {
         return "Opened Snapchat. I'm navigating to Stories and trying to search for '$search'. If Snapchat's layout has changed, you may need to finish the search."
     }
 
+    /**
+     * The assistant HUD can be the top accessibility window while remaining
+     * transparent. Prefer the last external app's visible window so taps,
+     * typing and scrolling go to the app underneath JARVIS instead of its HUD.
+     */
+    private fun targetAppRoot(preferredPackage: String? = lastExternalPackageName): AccessibilityNodeInfo? {
+        val externalWindows = runCatching {
+            windows.mapNotNull { window ->
+                val root = runCatching { window.root }.getOrNull() ?: return@mapNotNull null
+                val rootPackage = root.packageName?.toString().orEmpty()
+                if (rootPackage.isBlank() ||
+                    rootPackage == packageName ||
+                    rootPackage == "com.android.systemui"
+                ) null else Triple(window.layer, rootPackage, root)
+            }
+        }.getOrDefault(emptyList())
+
+        val preferred = externalWindows
+            .filter { it.second == preferredPackage }
+            .maxByOrNull { it.first }
+        if (preferred != null) return preferred.third
+
+        val topExternal = externalWindows.maxByOrNull { it.first }?.third
+        if (topExternal != null) return topExternal
+
+        return rootInActiveWindow?.takeIf {
+            it.packageName?.toString() != packageName
+        }
+    }
+
     private fun tapAnyText(labels: List<String>): Boolean {
-        val root = rootInActiveWindow ?: return false
+        val root = targetAppRoot() ?: return false
         for (label in labels) {
             val node = root.findAccessibilityNodeInfosByText(label)
                 .firstOrNull { it.isVisibleToUser && it.isEnabled } ?: continue
@@ -299,7 +340,7 @@ class JarvisAccessibilityService : AccessibilityService() {
     private fun tapText(query: String): String {
         val target = query.trim()
         if (target.isBlank()) return "Tell me which visible button or text to tap."
-        val root = rootInActiveWindow ?: return "No app screen is available. Open the app first."
+        val root = targetAppRoot() ?: return "No external app screen is available to JARVIS."
         val node = root.findAccessibilityNodeInfosByText(target).firstOrNull { it.isVisibleToUser && it.isEnabled }
             ?: return "I couldn't find '$target' on the current screen."
         var clickable: AccessibilityNodeInfo? = node
@@ -336,7 +377,7 @@ class JarvisAccessibilityService : AccessibilityService() {
     }
 
     private fun performScrollOnce(forward: Boolean): Boolean {
-        val root = rootInActiveWindow ?: return false
+        val root = targetAppRoot() ?: return false
         val nodes = mutableListOf<AccessibilityNodeInfo>()
         collectScrollable(root, nodes)
         val action = if (forward) AccessibilityNodeInfo.ACTION_SCROLL_FORWARD else AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
