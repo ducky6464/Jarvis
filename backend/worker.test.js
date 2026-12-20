@@ -322,43 +322,91 @@ test("empty model output is rejected with a diagnostic code", async () => {
   assert.equal((await response.json()).code, "AI_EMPTY_RESPONSE");
 });
 
-test("privacy-safe diagnostic reports are accepted without chat or image fields", async () => {
-  const originalError = console.error;
-  let logged = "";
-  console.error = (...args) => { logged = args.join(" "); };
-  try {
-    const response = await worker.fetch(new Request("https://jarvis.example/report", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        feature: "Live Vision",
-        stage: "visual_analysis",
-        errorType: "IllegalStateException",
-        errorCode: "AI_EMPTY_RESPONSE",
-        errorMessage: "AI_EMPTY_RESPONSE token=do-not-log-this",
-        suggestedFix: "Check the xKiro model response.",
-        appVersion: "0.21.0",
-        androidApi: 31,
-        deviceModel: "Test Device"
-      })
-    }), {});
-    assert.equal(response.status, 200);
-    const data = await response.json();
-    assert.equal(data.ok, true);
-    assert.ok(data.reportId);
-    assert.match(logged, /JARVIS_DIAGNOSTIC_REPORT/);
-    assert.match(logged, /visual_analysis/);
-    assert.match(logged, /AI_EMPTY_RESPONSE/);
-    assert.doesNotMatch(logged, /conversation|imageData|clipboardContents|do-not-log-this/);
-  } finally {
-    console.error = originalError;
-  }
+function fakeDiagnosticsDb(options = {}) {
+  const calls = [];
+  return {
+    calls,
+    prepare(sql) {
+      return {
+        bind(...params) {
+          return {
+            async run() {
+              calls.push({ sql, params });
+              if (options.failInsert && sql.includes("INSERT INTO diagnostic_reports")) {
+                throw new Error("simulated D1 write failure");
+              }
+              return { success: true };
+            }
+          };
+        }
+      };
+    }
+  };
+}
+
+const diagnosticBody = {
+  eventId: "event-123456789",
+  installationId: "01234567-89ab-cdef-0123-456789abcdef",
+  feature: "Live Vision",
+  stage: "visual_analysis",
+  errorType: "IllegalStateException",
+  errorCode: "AI_EMPTY_RESPONSE",
+  errorMessage: "AI_EMPTY_RESPONSE token=do-not-log-this",
+  suggestedFix: "Check the xKiro model response.",
+  appVersion: "0.30.0",
+  androidApi: 31,
+  deviceModel: "Test Device"
+};
+
+test("diagnostic reports are stored in D1 and secrets are scrubbed", async () => {
+  const db = fakeDiagnosticsDb();
+  const response = await worker.fetch(new Request("https://jarvis.example/report", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(diagnosticBody)
+  }), { DIAGNOSTICS_DB: db });
+
+  assert.equal(response.status, 200);
+  const data = await response.json();
+  assert.equal(data.ok, true);
+  assert.equal(data.stored, true);
+  assert.ok(data.reportId);
+  assert.ok(data.receivedAt);
+  assert.equal(db.calls.length, 3);
+  assert.match(db.calls[0].sql, /INSERT INTO diagnostic_reports/);
+  assert.equal(db.calls[0].params[0], data.reportId);
+  assert.equal(db.calls[0].params[2], diagnosticBody.installationId);
+  assert.equal(db.calls[0].params[3], "Live Vision");
+  assert.match(db.calls[0].params[7], /token=\[redacted\]/);
+  assert.doesNotMatch(JSON.stringify(db.calls), /do-not-log-this/);
 });
 
+test("diagnostics never claim success when durable storage is missing", async () => {
+  const response = await worker.fetch(new Request("https://jarvis.example/report", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(diagnosticBody)
+  }), {});
+  assert.equal(response.status, 503);
+  assert.equal((await response.json()).code, "DIAGNOSTICS_STORAGE_UNAVAILABLE");
+});
+
+test("diagnostics report storage failures instead of false success", async () => {
+  const db = fakeDiagnosticsDb({ failInsert: true });
+  const response = await worker.fetch(new Request("https://jarvis.example/report", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(diagnosticBody)
+  }), { DIAGNOSTICS_DB: db });
+  assert.equal(response.status, 503);
+  assert.equal((await response.json()).code, "DIAGNOSTIC_STORAGE_FAILED");
+});
 
 test("diagnostic reports are rate-limited per client", async () => {
+  const db = fakeDiagnosticsDb();
   const headers = { "content-type": "application/json", "CF-Connecting-IP": "diagnostic-limit-" + (++requestId) };
   const body = JSON.stringify({
+    ...diagnosticBody,
     feature: "Voice",
     errorType: "IllegalStateException",
     errorMessage: "VOICE_EMPTY_TRANSCRIPT",
@@ -370,7 +418,7 @@ test("diagnostic reports are rate-limited per client", async () => {
       method: "POST",
       headers,
       body
-    }), {});
+    }), { DIAGNOSTICS_DB: db });
   }
   assert.equal(last.status, 429);
   assert.equal((await last.json()).code, "DIAGNOSTIC_RATE_LIMITED");
