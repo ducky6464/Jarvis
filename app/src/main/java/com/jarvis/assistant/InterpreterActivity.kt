@@ -246,8 +246,7 @@ class InterpreterActivity : ComponentActivity() {
                                 "Check the cloud voice provider and the Android voice data for the selected language.",
                                 stage = "speech_output"
                             )
-                            error("Translation is ready, but speech output failed: " +
-                                (voiceFailure.message ?: "no compatible voice is available") + ".")
+                            error("Translation ready • speech output unavailable. See JARVIS diagnostics for the cause.")
                             delay(500)
                         }
                     } catch (cancelled: CancellationException) {
@@ -316,6 +315,13 @@ class InterpreterActivity : ComponentActivity() {
             android.util.Log.w("JARVIS_TRANSLATOR", "Cloud voice playback failed; trying Android TTS.")
         } catch (cloudFailure: Exception) {
             if (cloudFailure is CancellationException) throw cloudFailure
+            JarvisErrorReporter.report(
+                this@InterpreterActivity,
+                "Live translator cloud speech",
+                cloudFailure,
+                "Check the xKiro speech endpoint, its free voice allowance, and the Worker configuration. JARVIS will try Android TTS as a fallback.",
+                stage = "cloud_speech"
+            )
             android.util.Log.w("JARVIS_TRANSLATOR", "Cloud voice generation failed; trying Android TTS.", cloudFailure)
         }
         speakWithAndroidVoiceAndWait(text, language)
