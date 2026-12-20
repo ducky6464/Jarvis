@@ -10,6 +10,13 @@ import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URL
 
+internal data class JarvisLiveTranslation(
+    val sourceText: String,
+    val sourceLanguageCode: String,
+    val sourceLanguageName: String,
+    val translation: String
+)
+
 internal data class JarvisAiToolCall(val id: String, val name: String, val arguments: String)
 
 internal data class JarvisAiToolResponse(
@@ -22,6 +29,7 @@ internal object CloudAiClient {
     private const val BASE_URL = "https://jarvis-assistant-api.duckbahaduri.workers.dev"
     private const val ENDPOINT = "$BASE_URL/command"
     private const val VOICE_ENDPOINT = "$BASE_URL/voice/transcribe"
+    private const val LIVE_TRANSLATION_ENDPOINT = "$BASE_URL/voice/translate"
     private const val SPEECH_ENDPOINT = "$BASE_URL/voice/speak"
     private const val IMAGE_ENDPOINT = "$BASE_URL/image/generate"
     private const val IMAGE_EDIT_ENDPOINT = "$BASE_URL/image/edit"
@@ -58,6 +66,49 @@ internal object CloudAiClient {
             connection.disconnect()
         }
     }
+
+    suspend fun translateVoiceTurn(audioWav: ByteArray, partnerLanguage: String): JarvisLiveTranslation =
+        withContext(Dispatchers.IO) {
+            require(audioWav.size in 48..1_500_000) { "The voice recording is empty or too large." }
+            val partner = partnerLanguage.trim().take(80).ifBlank { "Afghan Dari" }
+            val connection = (URL(LIVE_TRANSLATION_ENDPOINT).openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 8_000
+                readTimeout = 45_000
+                doOutput = true
+                setRequestProperty("Content-Type", "audio/wav")
+                setRequestProperty("X-Jarvis-Partner-Language", partner)
+                setRequestProperty("Accept", "application/json")
+                setRequestProperty("User-Agent", "JARVIS-Android/0.29.1")
+            }
+            try {
+                connection.outputStream.use { it.write(audioWav) }
+                val status = connection.responseCode
+                val stream = if (status in 200..299) connection.inputStream else connection.errorStream
+                val raw = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+                val result = JSONObject(raw)
+                if (status !in 200..299) {
+                    throw IllegalStateException(
+                        result.optString("error").ifBlank { "Live translation failed (HTTP $status)." }
+                    )
+                }
+                val spoken = result.optString("source_text").trim()
+                val languageCode = result.optString("source_language_code").trim().lowercase()
+                val languageName = result.optString("source_language_name").trim()
+                val translation = result.optString("translation").trim()
+                require(spoken.isNotBlank() && languageCode.matches(Regex("^[a-z]{2,3}$")) && translation.isNotBlank()) {
+                    "JARVIS received an incomplete live-translation result. Please repeat that sentence."
+                }
+                JarvisLiveTranslation(
+                    sourceText = spoken.take(2500),
+                    sourceLanguageCode = languageCode,
+                    sourceLanguageName = languageName.ifBlank { languageCode }.take(60),
+                    translation = translation.take(2500)
+                )
+            } finally {
+                connection.disconnect()
+            }
+        }
 
     suspend fun synthesizeSpeech(text: String): ByteArray =
         withContext(Dispatchers.IO) {
