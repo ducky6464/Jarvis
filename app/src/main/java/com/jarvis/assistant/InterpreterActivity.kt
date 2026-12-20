@@ -89,6 +89,31 @@ private fun normalizeInterpreterLanguageCode(value: String): String {
     }
 }
 
+private fun interpreterLanguageForName(value: String): InterpreterLanguage {
+    return when (value.trim().lowercase(Locale.ROOT)) {
+        "afghan dari", "dari" -> defaultPartnerLanguage
+        "farsi", "persian", "iranian farsi" -> InterpreterLanguage("Farsi", "fa-IR", "fa")
+        "arabic" -> InterpreterLanguage("Arabic", "ar-SA", "ar")
+        "spanish" -> InterpreterLanguage("Spanish", "es-ES", "es")
+        "french" -> InterpreterLanguage("French", "fr-FR", "fr")
+        "urdu" -> InterpreterLanguage("Urdu", "ur-PK", "ur")
+        "hindi" -> InterpreterLanguage("Hindi", "hi-IN", "hi")
+        "pashto" -> InterpreterLanguage("Pashto", "ps-AF", "ps")
+        "german" -> InterpreterLanguage("German", "de-DE", "de")
+        "chinese" -> InterpreterLanguage("Chinese", "zh-CN", "zh")
+        "japanese" -> InterpreterLanguage("Japanese", "ja-JP", "ja")
+        "russian" -> InterpreterLanguage("Russian", "ru-RU", "ru")
+        "turkish" -> InterpreterLanguage("Turkish", "tr-TR", "tr")
+        "portuguese" -> InterpreterLanguage("Portuguese", "pt-PT", "pt")
+        else -> {
+            val code = normalizeInterpreterLanguageCode(value)
+            require(Regex("^[a-z]{2,3}$").matches(code) && Locale.getISOLanguages().contains(code)) {
+                "Choose a supported language name, such as Afghan Dari, Farsi, Arabic, Spanish, or French."
+            }
+            interpreterLanguageForCode(code)
+        }
+    }
+}
 private fun interpreterLanguageForCode(codeValue: String, detectedName: String = ""): InterpreterLanguage {
     val code = normalizeInterpreterLanguageCode(codeValue)
     if (code == "en") return englishLanguage
@@ -138,8 +163,19 @@ class InterpreterActivity : ComponentActivity() {
                 surface = InterpreterPanel
             )) {
                 InterpreterScreen(
-                    onStart = { onTurn, status, error ->
-                        startAutomaticConversation(onTurn, status, error)
+                    onStart = { partnerLanguageName, onTurn, status, error ->
+                        startAutomaticConversation(partnerLanguageName, onTurn, status, error)
+                    },
+                    onTranslateText = { text, targetLanguage, onSuccess, onFailure ->
+                        activityScope.launch {
+                            try {
+                                onSuccess(CloudAiClient.translateText(text, targetLanguage))
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (failure: Exception) {
+                                onFailure(failure.message ?: "JARVIS could not translate that text.")
+                            }
+                        }
                     },
                     onStop = { stopAudio() }
                 )
@@ -148,6 +184,7 @@ class InterpreterActivity : ComponentActivity() {
     }
 
     private fun startAutomaticConversation(
+        partnerLanguageName: String,
         onTurn: InterpreterTurnCallback,
         status: InterpreterStatusCallback,
         error: InterpreterErrorCallback
@@ -157,7 +194,7 @@ class InterpreterActivity : ComponentActivity() {
 
         if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             pendingConversationStart = {
-                startAutomaticConversation(onTurn, status, error)
+                startAutomaticConversation(partnerLanguageName, onTurn, status, error)
             }
             status("Allow microphone access to start the live translator.")
             requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), 7301)
@@ -169,7 +206,7 @@ class InterpreterActivity : ComponentActivity() {
         onError = error
         pendingConversationStart = null
         sessionHistory.clear()
-        partnerLanguage = defaultPartnerLanguage
+        partnerLanguage = interpreterLanguageForName(partnerLanguageName)
         val generation = interpreterGeneration
 
         captureJob = activityScope.launch {
@@ -391,7 +428,8 @@ class InterpreterActivity : ComponentActivity() {
 
 @Composable
 private fun InterpreterScreen(
-    onStart: (InterpreterTurnCallback, InterpreterStatusCallback, InterpreterErrorCallback) -> Unit,
+    onStart: (String, InterpreterTurnCallback, InterpreterStatusCallback, InterpreterErrorCallback) -> Unit,
+    onTranslateText: (String, String, (String) -> Unit, (String) -> Unit) -> Unit,
     onStop: () -> Unit
 ) {
     var running by remember { mutableStateOf(false) }
@@ -402,6 +440,13 @@ private fun InterpreterScreen(
     var targetLanguage by remember { mutableStateOf("Translation") }
     var targetText by remember { mutableStateOf("") }
     var saveTranscript by remember { mutableStateOf(false) }
+    var selectedPartnerLanguage by remember { mutableStateOf("Afghan Dari") }
+    var showPartnerLanguageMenu by remember { mutableStateOf(false) }
+    var quickSourceText by remember { mutableStateOf("") }
+    var quickTargetLanguage by remember { mutableStateOf("Afghan Dari") }
+    var quickTranslation by remember { mutableStateOf("") }
+    var quickTranslationError by remember { mutableStateOf("") }
+    var quickTranslationLoading by remember { mutableStateOf(false) }
     val transcript = remember { mutableStateListOf<Pair<String, String>>() }
     val recentTurns = remember { mutableStateListOf<InterpreterTurn>() }
     val saveTranscriptState = rememberUpdatedState(saveTranscript)
@@ -451,15 +496,40 @@ private fun InterpreterScreen(
             ) {
                 Text("AUTOMATIC MODE", color = InterpreterCyan, fontSize = 11.sp, letterSpacing = 1.5.sp, fontWeight = FontWeight.Bold)
                 Text(
-                    "Starts with English ↔ Afghan Dari. If another non-English language is detected, JARVIS switches the conversation pair automatically.",
+                    "English ↔ $selectedPartnerLanguage. JARVIS detects the spoken language and translates in the other direction automatically.",
                     color = Color(0xFFB3C4D0),
                     fontSize = 12.sp
                 )
+                Box(Modifier.fillMaxWidth()) {
+                    OutlinedButton(
+                        onClick = { showPartnerLanguageMenu = true },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Text("PARTNER LANGUAGE: $selectedPartnerLanguage")
+                    }
+                    DropdownMenu(
+                        expanded = showPartnerLanguageMenu,
+                        onDismissRequest = { showPartnerLanguageMenu = false }
+                    ) {
+                        listOf("Afghan Dari", "Farsi", "Arabic", "Spanish", "French", "Urdu", "Hindi", "Pashto", "German", "Chinese", "Japanese", "Russian", "Turkish", "Portuguese").forEach { language ->
+                            DropdownMenuItem(
+                                text = { Text(language) },
+                                onClick = {
+                                    selectedPartnerLanguage = language
+                                    quickTargetLanguage = language
+                                    showPartnerLanguageMenu = false
+                                }
+                            )
+                        }
+                    }
+                }
                 Button(
                     onClick = {
                         error = ""
                         running = true
                         onStart(
+                            selectedPartnerLanguage,
                             { fromLanguage, heard, toLanguage, translated ->
                                 sourceLanguage = fromLanguage
                                 sourceText = heard
@@ -502,6 +572,63 @@ private fun InterpreterScreen(
                 }
                 Text("Status: " + status, color = InterpreterCyan, fontSize = 12.sp)
                 if (error.isNotBlank()) Text(error, color = Color(0xFFFFB4AB), fontSize = 12.sp)
+            }
+        }
+
+        Card(colors = CardDefaults.cardColors(containerColor = InterpreterPanel), shape = RoundedCornerShape(18.dp)) {
+            Column(
+                Modifier.fillMaxWidth().padding(15.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text("QUICK TEXT TRANSLATION", color = InterpreterCyan, fontSize = 11.sp, letterSpacing = 1.5.sp, fontWeight = FontWeight.Bold)
+                Text("Translate typed text without starting the microphone.", color = Color(0xFFB3C4D0), fontSize = 12.sp)
+                OutlinedTextField(
+                    value = quickSourceText,
+                    onValueChange = { quickSourceText = it.take(2500) },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Text to translate") },
+                    minLines = 3,
+                    maxLines = 6
+                )
+                OutlinedTextField(
+                    value = quickTargetLanguage,
+                    onValueChange = { quickTargetLanguage = it.take(100) },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Translate into") },
+                    singleLine = true
+                )
+                Button(
+                    onClick = {
+                        quickTranslation = ""
+                        quickTranslationError = ""
+                        quickTranslationLoading = true
+                        onTranslateText(
+                            quickSourceText,
+                            quickTargetLanguage,
+                            { result ->
+                                quickTranslation = result
+                                quickTranslationLoading = false
+                            },
+                            { message ->
+                                quickTranslationError = message
+                                quickTranslationLoading = false
+                            }
+                        )
+                    },
+                    enabled = quickSourceText.isNotBlank() && quickTargetLanguage.isNotBlank() && !quickTranslationLoading,
+                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Text(if (quickTranslationLoading) "TRANSLATING…" else "TRANSLATE TEXT", fontWeight = FontWeight.Bold)
+                }
+                if (quickTranslation.isNotBlank()) {
+                    HorizontalDivider(color = Color(0xFF2B4355))
+                    Text("TRANSLATION", color = InterpreterCyan, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    Text(quickTranslation, color = Color.White, fontSize = 16.sp)
+                }
+                if (quickTranslationError.isNotBlank()) {
+                    Text(quickTranslationError, color = Color(0xFFFFB4AB), fontSize = 12.sp)
+                }
             }
         }
 
