@@ -719,6 +719,34 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 if (action in setOf("tap", "type")) require(value.isNotBlank()) { "The screen action needs a visible label or text." }
                 JarvisAccessibilityService.execute(action, value)
             }
+            "search_snapchat" -> {
+                val query = requiredText("query", 120)
+                if (isRestrictedTeenToolTarget(query)) return "I can't search for restricted content."
+                val contentType = args.optString("content_type").trim().lowercase(Locale.ROOT)
+                val actionType = when (contentType) {
+                    "account" -> "snapchat_account_search"
+                    "story" -> "snapchat_story_search"
+                    else -> throw IllegalArgumentException("Choose account or story search.")
+                }
+                executeAction(JarvisAction(actionType, query, false))
+            }
+            "open_snapchat_profile" -> {
+                val username = requiredText("username", 40).removePrefix("@")
+                require(Regex("""^[a-zA-Z0-9._-]{3,40}$""").matches(username)) { "That Snapchat username is not valid." }
+                executeAction(JarvisAction("snapchat_profile", username, false))
+            }
+            "open_random_app" -> executeAction(JarvisAction("open_random_app", "", false))
+            "open_phone_dialer" -> {
+                val phoneNumber = args.optString("phone_number").trim().take(40)
+                require(phoneNumber.isBlank() || Regex("""^\+?[0-9 ()-]{3,40}$""").matches(phoneNumber)) {
+                    "That phone number is not valid."
+                }
+                val dialUri = if (phoneNumber.isBlank()) Uri.parse("tel:")
+                    else Uri.fromParts("tel", phoneNumber, null)
+                startActivity(Intent(Intent.ACTION_DIAL, dialUri))
+                if (phoneNumber.isBlank()) "Opened the phone dialer. No call was placed."
+                else "Opened the phone dialer with the number filled in. No call was placed."
+            }
             "maps_directions" -> {
                 val destination = requiredText("destination", 200)
                 if (isRestrictedTeenToolTarget(destination)) return "I can't open directions to restricted content."
