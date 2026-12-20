@@ -27,6 +27,11 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.tween
@@ -87,6 +92,12 @@ private object JarvisVoiceSessionState {
     @Volatile var active: Boolean = false
 }
 
+private object JarvisVoiceOverlayState {
+    var dismissRevision by mutableIntStateOf(0)
+        private set
+    fun dismissImage() { dismissRevision++ }
+}
+
 private data class ChatMessage(
     val text: String,
     val fromUser: Boolean,
@@ -127,7 +138,7 @@ private fun isJarvisProgressUpdate(reply: String): Boolean {
         finalLine == "Checking the channel's latest public upload…"
 }
 
-class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
+open class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var tts: TextToSpeech? = null
     private var ttsReady = false
@@ -153,6 +164,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private var pendingVisualMode by mutableStateOf(false)
     private var pendingWakeAudioPath by mutableStateOf<String?>(null)
     private var pendingScreenImageUri by mutableStateOf<Uri?>(null)
+    private var assistantOverlayMode by mutableStateOf(false)
     private var startWakeAfterPermission = false
     private var startWakeAfterNotificationPermission = false
     // Recent turns are held in memory only and discarded when the process ends.
@@ -196,8 +208,9 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         super.onStop()
     }
 
-    override fun onCreate(savedInstanceState: Bundle?) {
+    open override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        assistantOverlayMode = intent?.getBooleanExtra(EXTRA_ASSISTANT_OVERLAY, false) == true
         pendingWakeCommand = intent?.getStringExtra(JarvisWakeWordService.EXTRA_WAKE_COMMAND)
         wakeResumePending = !pendingWakeCommand.isNullOrBlank()
         pendingStartMic = intent?.getBooleanExtra(EXTRA_START_MIC, false) == true
@@ -257,7 +270,10 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 onWakeCommandConsumed = { pendingWakeCommand = null },
                 voiceSessionStart = pendingStartVoiceSession,
                 onVoiceSessionConsumed = { pendingStartVoiceSession = false },
-                onVoiceSessionEnd = { resumeWakeListenerAfterVoiceSession() },
+                onVoiceSessionEnd = {
+                    resumeWakeListenerAfterVoiceSession()
+                    if (assistantOverlayMode) finish()
+                },
                 wakeAudioPath = pendingWakeAudioPath,
                 onWakeAudioConsumed = { pendingWakeAudioPath = null },
                 onTranscribeWakeAudio = { path, callback -> transcribeWakeAudio(path, callback) },
@@ -266,12 +282,13 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 initialImageUri = pendingScreenImageUri,
                 onInitialImageConsumed = { pendingScreenImageUri = null },
                 onWakeStart = { startWakeListening() },
-                onWakeStop = { stopWakeListening() }
+                onWakeStop = { stopWakeListening() },
+                assistantOverlay = assistantOverlayMode
             )
         }
     }
 
-    override fun onNewIntent(intent: Intent) {
+    open override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
         pendingWakeCommand = intent.getStringExtra(JarvisWakeWordService.EXTRA_WAKE_COMMAND)
@@ -281,6 +298,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         wakeResumePending = !pendingStartVoiceSession && !pendingWakeCommand.isNullOrBlank()
         pendingStartMic = intent.getBooleanExtra(EXTRA_START_MIC, false)
         pendingScreenImageUri = intent.getStringExtra(JarvisVoiceSession.EXTRA_SCREENSHOT_PATH)?.let { Uri.fromFile(java.io.File(it)) }
+        assistantOverlayMode = intent.getBooleanExtra(EXTRA_ASSISTANT_OVERLAY, assistantOverlayMode)
     }
 
     private fun startWakeListening() {
@@ -863,6 +881,10 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 val prompt = requiredText("prompt", 2048)
                 val bytes = CloudAiClient.generateImage(prompt)
                 GENERATED_IMAGE_PREFIX + Base64.encodeToString(bytes, Base64.NO_WRAP)
+            }
+            "dismiss_image" -> {
+                JarvisVoiceOverlayState.dismissImage()
+                "The displayed image was dismissed."
             }
             "edit_image" -> {
                 val referenceUri = imageUri ?: throw IllegalArgumentException("Attach an image before asking JARVIS to edit it.")
@@ -1466,6 +1488,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     }
 
     companion object {
+        const val EXTRA_ASSISTANT_OVERLAY = "jarvis_assistant_overlay"
         const val EXTRA_START_MIC = "jarvis_start_microphone_on_open"
         const val EXTRA_START_VISUAL_MODE = "jarvis_start_visual_mode"
     }
@@ -1515,7 +1538,8 @@ private fun JarvisScreen(
     onWakeStart: () -> Unit,
     onWakeStop: () -> Unit,
     startMic: Boolean,
-    onStartMicConsumed: () -> Unit
+    onStartMicConsumed: () -> Unit,
+    assistantOverlay: Boolean = false
 ) {
     var input by remember { mutableStateOf("") }
     var selectedImage by remember { mutableStateOf<Uri?>(null) }
@@ -1540,7 +1564,19 @@ private fun JarvisScreen(
     var listening by remember { mutableStateOf(false) }
     var speaking by remember { mutableStateOf(false) }
     var thinking by remember { mutableStateOf(false) }
-    var voiceOnlyMode by remember { mutableStateOf(false) }
+    var voiceOnlyMode by remember { mutableStateOf(assistantOverlay) }
+    var displayedOverlayImage by remember { mutableStateOf<Bitmap?>(null) }
+    val latestGeneratedImage = messages.lastOrNull()?.generatedImage
+    LaunchedEffect(latestGeneratedImage) {
+        if (latestGeneratedImage != null) {
+            displayedOverlayImage = latestGeneratedImage
+            delay(7_000L)
+            if (displayedOverlayImage === latestGeneratedImage) displayedOverlayImage = null
+        }
+    }
+    LaunchedEffect(JarvisVoiceOverlayState.dismissRevision) {
+        if (JarvisVoiceOverlayState.dismissRevision > 0) displayedOverlayImage = null
+    }
     var visualMode by remember { mutableStateOf(false) }
     var voiceSessionActive by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
@@ -1744,6 +1780,18 @@ private fun JarvisScreen(
     }
 
     MaterialTheme(colorScheme = darkColorScheme(primary = accentColor, background = screenBackground, surface = Color(0xFF111B27))) {
+        if (assistantOverlay) {
+            JarvisAssistantOverlay(
+                image = displayedOverlayImage,
+                speaking = speaking,
+                listening = listening,
+                thinking = thinking,
+                sessionActive = voiceSessionActive,
+                onInterrupt = { interruptAndListen() },
+                onListen = { startSessionListening() },
+                onEnd = { stopVoiceSession() }
+            )
+        } else {
         Scaffold(
             topBar = {
                 TopAppBar(
@@ -2277,6 +2325,7 @@ private fun JarvisScreen(
                 text = { Text("Start hands-free listening in Settings. JARVIS keeps a visible microphone notification while listening. Say “Hey JARVIS” followed by a command. Listening can use battery and depends on the speech recognition service installed on your phone. You can stop it from Settings or the notification.") },
                 confirmButton = { TextButton(onClick = { showWakeInfo = false }) { Text("OK") } }
             )
+        }
         }
     }
 }
