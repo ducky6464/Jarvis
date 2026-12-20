@@ -55,6 +55,32 @@ class JarvisAccessibilityService : AccessibilityService() {
     }
 
 
+    private suspend fun captureCurrentScreenBitmap(): Bitmap? = suspendCancellableCoroutine { continuation ->
+        try {
+            takeScreenshot(
+                Display.DEFAULT_DISPLAY,
+                ContextCompat.getMainExecutor(this),
+                object : TakeScreenshotCallback {
+                    override fun onSuccess(screenshot: ScreenshotResult) {
+                        val bitmap = runCatching {
+                            Bitmap.wrapHardwareBuffer(screenshot.hardwareBuffer, screenshot.colorSpace)
+                                ?.copy(Bitmap.Config.ARGB_8888, false)
+                        }.getOrNull()
+                        runCatching { screenshot.hardwareBuffer.close() }
+                        if (continuation.isActive) continuation.resume(bitmap)
+                        else bitmap?.recycle()
+                    }
+
+                    override fun onFailure(errorCode: Int) {
+                        if (continuation.isActive) continuation.resume(null)
+                    }
+                }
+            )
+        } catch (_: Exception) {
+            if (continuation.isActive) continuation.resume(null)
+        }
+    }
+
     private suspend fun captureAndSaveCurrentScreen(): String = suspendCancellableCoroutine { continuation ->
         try {
             takeScreenshot(
@@ -317,6 +343,8 @@ class JarvisAccessibilityService : AccessibilityService() {
         suspend fun captureCurrentScreenAndSave(): String =
             instance?.captureAndSaveCurrentScreen()
                 ?: "Screen control is not enabled. Turn on JARVIS in Android Accessibility settings first."
+        suspend fun captureCurrentScreenBitmap(): Bitmap? =
+            instance?.captureCurrentScreenBitmap()
         fun execute(command: String, value: String = ""): String =
             instance?.runCommand(command, value) ?: "Screen control is not enabled. Turn on JARVIS in Android Accessibility settings first."
 
