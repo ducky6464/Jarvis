@@ -154,7 +154,7 @@ function validateToolMessages(value) {
     if (message.role === "tool") {
       const id = String(message.tool_call_id || "");
       if (!/^[A-Za-z0-9_-]{1,100}$/.test(id)) throw new Error("Invalid tool result ID.");
-      return { role: "tool", tool_call_id: id, content: String(message.content || "").slice(0, 3000) };
+      return { role: "tool", tool_call_id: id, content: String(message.content || "").slice(0, 12000) };
     }
     throw new Error("Unsupported tool history role.");
   });
