@@ -887,3 +887,75 @@ test("tool history rejects unsupported function names and malformed messages", a
   assert.equal(response.status, 400);
   assert.equal((await response.json()).code, "INVALID_TOOL_HISTORY");
 });
+
+
+test("live translation transcribes and translates a voice turn in one app request", async () => {
+  let receivedModel = "";
+  let receivedPayload;
+  let whisperCalled = false;
+  const audio = new Uint8Array(256).fill(7);
+  const response = await worker.fetch(new Request("https://jarvis.example/voice/translate", {
+    method: "POST",
+    headers: {
+      "content-type": "audio/wav",
+      "X-Jarvis-Partner-Language": "Afghan Dari",
+      "CF-Connecting-IP": "live-translation-" + (++requestId)
+    },
+    body: audio
+  }), {
+    AI: {
+      async run(model, input) {
+        whisperCalled = true;
+        assert.equal(model, "@cf/openai/whisper-large-v3-turbo");
+        assert.equal(input.task, "transcribe");
+        return {
+          text: "Hello, how are you?",
+          transcription_info: { language: "english" }
+        };
+      }
+    },
+    XKIRO_API_KEY: "test-secret",
+    XKIRO_FETCH: async (_url, init) => {
+      receivedPayload = JSON.parse(init.body);
+      receivedModel = receivedPayload.model;
+      return new Response(JSON.stringify({
+        choices: [{
+          message: {
+            role: "assistant",
+            content: JSON.stringify({
+              source_language_code: "en",
+              source_language_name: "English",
+              translation: "سلام، چطور هستی؟"
+            })
+          }
+        }]
+      }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+  });
+  assert.equal(response.status, 200);
+  const data = await response.json();
+  assert.equal(whisperCalled, true);
+  assert.equal(receivedModel, "qwen/qwen3.8-omni-flash:free");
+  assert.equal(data.source_text, "Hello, how are you?");
+  assert.equal(data.source_language_code, "en");
+  assert.equal(data.target_language, "Afghan Dari");
+  assert.equal(data.translation, "سلام، چطور هستی؟");
+  assert.match(receivedPayload.messages[1].content, /Selected partner language: Afghan Dari/);
+  assert.match(receivedPayload.messages[1].content, /Exact transcript/);
+});
+
+test("live translation rejects unsupported payloads before calling models", async () => {
+  let called = false;
+  const response = await worker.fetch(new Request("https://jarvis.example/voice/translate", {
+    method: "POST",
+    headers: { "content-type": "text/plain", "CF-Connecting-IP": "live-translation-invalid-" + (++requestId) },
+    body: "not audio"
+  }), {
+    AI: { async run() { called = true; } },
+    XKIRO_API_KEY: "test-secret",
+    XKIRO_FETCH: async () => { called = true; throw new Error("should not run"); }
+  });
+  assert.equal(response.status, 415);
+  assert.equal(called, false);
+});
+
