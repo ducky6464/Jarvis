@@ -225,7 +225,7 @@ export default {
       imageGenerationModel: IMAGE_MODEL,
       imageEditingProvider: "cloudflare-workers-ai",
       imageEditingModel: IMAGE_EDIT_MODEL,
-      version: "0.28.0"
+      version: "0.29.0"
     });
     if (request.method === "POST" && ["/image/generate", "/image/edit"].includes(url.pathname)) {
       const editing = url.pathname === "/image/edit";
