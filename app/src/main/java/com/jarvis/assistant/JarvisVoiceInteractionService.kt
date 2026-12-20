@@ -58,7 +58,10 @@ class JarvisVoiceInteractionService : VoiceInteractionService() {
             JarvisVoiceSession.hideActive()
         }
 
+        fun hasActiveAssistantSession(): Boolean = JarvisVoiceSession.isActive()
+
         suspend fun refreshVisibleScreenContext(): String {
+            if (!hasActiveAssistantSession()) return JarvisScreenContext.snapshot()
             val pending = JarvisScreenContext.prepareAssistRefresh()
             JarvisVoiceSession.requestAssistRefresh()
             kotlinx.coroutines.withTimeoutOrNull(1_500L) { pending.await() }
@@ -166,6 +169,8 @@ class JarvisVoiceSession(context: Context) : VoiceInteractionSession(context) {
         const val EXTRA_SCREENSHOT_PATH = "jarvis_assistant_screenshot_path"
 
         @Volatile private var activeSession: JarvisVoiceSession? = null
+
+        fun isActive(): Boolean = activeSession != null
 
         fun hideActive() {
             val session = activeSession ?: return
