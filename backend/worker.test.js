@@ -632,6 +632,11 @@ test("normal chat exposes the real Android function tools to the model", async (
   assert.ok(names.includes("run_diagnostics"));
   assert.ok(names.includes("manage_memory"));
   assert.ok(names.includes("manage_routines"));
+  assert.ok(names.includes("visual_search"));
+  assert.ok(names.includes("get_local_time"));
+  assert.ok(names.includes("identify_playing_media"));
+  assert.ok(names.includes("set_speech_language"));
+  assert.ok(names.includes("local_utility"));
   assert.equal(received.tool_choice, "auto");
   assert.equal(received.parallel_tool_calls, false);
 });
@@ -667,6 +672,39 @@ test("AI tool calls are returned to Android as structured requests", async () =>
   assert.equal(JSON.parse(data.toolCalls[0].arguments).app_name, "YouTube");
   assert.equal(data.assistantToolMessage.role, "assistant");
   assert.equal(data.reply, "");
+});
+
+test("image-edit requests can return an AI-selected edit_image tool call", async () => {
+  const image = "data:image/jpeg;base64,ZmFrZQ==";
+  const response = await worker.fetch(new Request("https://jarvis.example/command", {
+    method: "POST",
+    headers: { "content-type": "application/json", "CF-Connecting-IP": "vision-edit-tool-" + (++requestId) },
+    body: JSON.stringify({ message: "Please make this photo look like a watercolor painting.", image })
+  }), {
+    XKIRO_API_KEY: "test-secret",
+    XKIRO_FETCH: async (_url, init) => {
+      const payload = JSON.parse(init.body);
+      assert.ok(payload.tools.some(tool => tool.function.name === "edit_image"));
+      assert.equal(payload.tool_choice, "auto");
+      return new Response(JSON.stringify({
+        choices: [{
+          message: {
+            role: "assistant",
+            content: null,
+            tool_calls: [{
+              id: "call_edit_image",
+              type: "function",
+              function: { name: "edit_image", arguments: JSON.stringify({ prompt: "Restyle the attached photograph as a watercolor painting." }) }
+            }]
+          }
+        }]
+      }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+  });
+  assert.equal(response.status, 200);
+  const data = await response.json();
+  assert.equal(data.toolCalls[0].name, "edit_image");
+  assert.equal(JSON.parse(data.toolCalls[0].arguments).prompt, "Restyle the attached photograph as a watercolor painting.");
 });
 
 test("image-generation requests expose the generator as an AI-selected function tool", async () => {
