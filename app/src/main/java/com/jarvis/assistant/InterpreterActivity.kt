@@ -284,11 +284,13 @@ class InterpreterActivity : ComponentActivity() {
             If the language is genuinely unclear, return {"error":"uncertain_language"}.
         """.trimIndent()
         // Combine language detection and translation into one AI request instead of two sequential cloud calls.
-        val combined = CloudAiClient.reply(
+        val combined = CloudAiClient.replyWithTools(
             message = translatePrompt,
             history = emptyList(),
-            ageGroup = "under18"
-        )
+            ageGroup = "under18",
+            toolMessages = JSONArray(),
+            allowTools = false
+        ).reply
         val data = parseInterpreterJson(combined)
         if (data.optString("error").isNotBlank()) {
             throw IllegalStateException("JARVIS could not identify that language clearly. Please say a longer sentence.")
