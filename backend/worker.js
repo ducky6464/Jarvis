@@ -570,7 +570,7 @@ export default {
           "User question: " + (message || "What is the main object in this image?")
         ].filter(Boolean).join("\n\n");
         const messages = [
-          { role: "system", content: "You are JARVIS. Your visual reasoning model is xKiro qwen/qwen3.8-omni-flash:free. Cloudflare Workers is only the backend proxy, not the vision model provider. Address the user as Sir. Answer the exact visual question in one or two short sentences. Be accurate and do not guess an exact model without clear visual evidence. " + ageGuidance },
+          { role: "system", content: "You are JARVIS. Your visual reasoning model is xKiro qwen/qwen3.8-omni-flash:free. Cloudflare Workers is only the backend proxy, not the vision model provider. Address the user as Sir. Answer the exact visual question in one or two short sentences. Be accurate and do not guess an exact model without clear visual evidence. You have real function tools: when asked to create a new picture, call generate_image; when asked to change an attached picture, call edit_image; when asked to find existing visual examples, call visual_search. Do not merely describe an image action when its tool is available. " + ageGuidance },
           { role: "user", content: [
             { type: "image_url", image_url: { url: image } },
             { type: "text", text: visualPrompt }
