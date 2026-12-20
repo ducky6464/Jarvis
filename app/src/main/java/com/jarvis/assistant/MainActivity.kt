@@ -579,6 +579,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 return@launch
             }
             addConversationTurn(text, response)
+            if (pendingAction != null) pendingReply = callback
             callback(response)
         }
     }
