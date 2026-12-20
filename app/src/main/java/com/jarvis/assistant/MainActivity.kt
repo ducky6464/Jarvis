@@ -81,6 +81,11 @@ import java.net.URL
 
 private const val GENERATED_IMAGE_PREFIX = "JARVIS_GENERATED_IMAGE:"
 private const val VOICE_SESSION_STARTED_PREFIX = "JARVIS_VOICE_SESSION_STARTED"
+private const val VOICE_SESSION_ENDED_PREFIX = "JARVIS_VOICE_SESSION_ENDED"
+
+private object JarvisVoiceSessionState {
+    @Volatile var active: Boolean = false
+}
 
 private data class ChatMessage(
     val text: String,
@@ -578,6 +583,11 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 callback(response)
                 return@launch
             }
+            if (response == VOICE_SESSION_ENDED_PREFIX) {
+                addConversationTurn(text, "Voice session ended.")
+                callback(response)
+                return@launch
+            }
             val visualResult = JarvisVisualSearch.decode(response)
             if (visualResult != null) {
                 addConversationTurn(text, visualResult.summary)
@@ -628,6 +638,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     "Tool failed safely: " + (failure.message ?: "invalid arguments")
                 }
                 if (toolResult == VOICE_SESSION_STARTED_PREFIX ||
+                    toolResult == VOICE_SESSION_ENDED_PREFIX ||
                     toolResult.startsWith(GENERATED_IMAGE_PREFIX) ||
                     JarvisVisualSearch.decode(toolResult) != null
                 ) return toolResult
@@ -902,6 +913,10 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             "start_voice_session" -> {
                 pendingStartVoiceSession = true
                 VOICE_SESSION_STARTED_PREFIX
+            }
+            "end_voice_session" -> {
+                if (JarvisVoiceSessionState.active) VOICE_SESSION_ENDED_PREFIX
+                else "There is no active continuous voice session to end."
             }
             "speak_text" -> speakRequestedPhrase(requiredText("text", 500))
             "run_diagnostics" -> JarvisDiagnostics.report(this, ttsReady)
@@ -1579,31 +1594,10 @@ private fun JarvisScreen(
 
     lateinit var startSessionListening: () -> Unit
 
-    fun isVoiceSessionEndPhrase(phrase: String): Boolean {
-        val clean = phrase.lowercase(Locale.ROOT)
-            .replace("’", "'")
-            .replace("'", "")
-            .replace(Regex("[^a-z0-9 ]"), " ")
-            .replace(Regex("\\s+"), " ")
-            .trim()
-        val endSignals = listOf(
-            "im done", "i am done", "thats all", "that is all",
-            "i dont need any more help", "i dont need more help",
-            "thats all i need", "thats all thank you", "no more help",
-            "stop listening", "you can stop listening", "end conversation",
-            "goodbye", "goodbye jarvis", "go to standby", "standby jarvis",
-            "thats all for now", "im all set", "thats it"
-        )
-        // Match a complete command or a phrase at either edge, not an accidental
-        // substring in an unrelated sentence (for example, "goodbye song").
-        return endSignals.any {
-            clean == it || clean.startsWith("$it ") || clean.endsWith(" $it")
-        }
-    }
-
     fun stopVoiceSession() {
         if (!voiceSessionActive) return
         voiceSessionActive = false
+        JarvisVoiceSessionState.active = false
         listening = false
         onCancelListening()
         thinking = false
@@ -1624,6 +1618,11 @@ private fun JarvisScreen(
         val image = selectedImage
         selectedImage = null
         onSend(phrase, image, true) { reply ->
+            if (reply == VOICE_SESSION_ENDED_PREFIX) {
+                messages[responseIndex] = ChatMessage("Returning to wake-word standby.", false)
+                stopVoiceSession()
+                return@onSend
+            }
             val assistant = assistantMessage(reply)
             messages[responseIndex] = assistant
             if (isJarvisProgressUpdate(assistant.text)) {
@@ -1673,10 +1672,6 @@ private fun JarvisScreen(
                                 if (voiceSessionActive) startSessionListening()
                             }
                         }
-                        isVoiceSessionEndPhrase(phrase) -> {
-                            messages.add(ChatMessage(phrase, true))
-                            stopVoiceSession()
-                        }
                         else -> submitVoicePhrase(phrase, continueSession = true)
                     }
                 }
@@ -1688,6 +1683,7 @@ private fun JarvisScreen(
         if (voiceSessionActive) return
         voiceOnlyMode = true
         voiceSessionActive = true
+        JarvisVoiceSessionState.active = true
         listening = false
         thinking = false
         if (!initialCommand.isNullOrBlank()) {
