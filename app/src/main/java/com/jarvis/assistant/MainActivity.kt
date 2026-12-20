@@ -628,7 +628,8 @@ open class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 }
                 if (call.name == "get_screen_context") {
                     val screenshot = runCatching {
-                        JarvisAccessibilityService.captureCurrentScreenBitmap()
+                        JarvisScreenContext.screenshotCopy()
+                            ?: JarvisAccessibilityService.captureCurrentScreenBitmap()
                     }.getOrNull()
                     if (screenshot != null) {
                         nextRoundImageData = runCatching { encodeBitmap(screenshot) }.getOrNull()
