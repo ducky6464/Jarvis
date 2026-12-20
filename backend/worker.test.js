@@ -628,6 +628,7 @@ test("normal chat exposes the real Android function tools to the model", async (
   assert.ok(names.includes("control_screen"));
   assert.ok(names.includes("generate_image"));
   assert.ok(names.includes("edit_image"));
+  assert.ok(names.includes("dismiss_image"));
   assert.ok(names.includes("translate_text"));
   assert.ok(names.includes("run_diagnostics"));
   assert.ok(names.includes("start_voice_session"));
@@ -749,6 +750,33 @@ test("image-generation requests expose the generator as an AI-selected function 
   const data = await response.json();
   assert.equal(data.toolCalls[0].name, "generate_image");
   assert.equal(JSON.parse(data.toolCalls[0].arguments).prompt, "A realistic dog sitting beside a sunlit window.");
+});
+
+test("AI can select the dismiss_image tool for a natural image-dismissal request", async () => {
+  const response = await worker.fetch(request("Please remove the image from the screen."), {
+    XKIRO_API_KEY: "test-secret",
+    XKIRO_FETCH: async (_url, init) => {
+      const payload = JSON.parse(init.body);
+      assert.ok(payload.tools.some(tool => tool.function.name === "dismiss_image"));
+      return new Response(JSON.stringify({
+        choices: [{
+          message: {
+            role: "assistant",
+            content: null,
+            tool_calls: [{
+              id: "call_dismiss_image",
+              type: "function",
+              function: { name: "dismiss_image", arguments: "{}" }
+            }]
+          }
+        }]
+      }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+  });
+  assert.equal(response.status, 200);
+  const data = await response.json();
+  assert.equal(data.toolCalls[0].name, "dismiss_image");
+  assert.equal(data.toolCalls[0].id, "call_dismiss_image");
 });
 
 test("tool history accepts translation and image capabilities as real function calls", async () => {
