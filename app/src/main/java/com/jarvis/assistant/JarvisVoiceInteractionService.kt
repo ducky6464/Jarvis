@@ -1,6 +1,8 @@
 package com.jarvis.assistant
 
 import android.content.Context
+import android.app.assist.AssistStructure
+import android.view.View
 import android.content.Intent
 import android.graphics.Bitmap
 import android.os.Bundle
@@ -55,6 +57,15 @@ class JarvisVoiceInteractionService : VoiceInteractionService() {
         fun hideAssistantSession() {
             JarvisVoiceSession.hideActive()
         }
+
+        suspend fun refreshVisibleScreenContext(): String {
+            val pending = JarvisScreenContext.prepareAssistRefresh()
+            JarvisVoiceSession.requestAssistRefresh()
+            kotlinx.coroutines.withTimeoutOrNull(1_500L) { pending.await() }
+            return JarvisScreenContext.snapshot().ifBlank {
+                "Android did not expose readable text from the current app screen."
+            }
+        }
     }
 }
 
@@ -79,6 +90,7 @@ class JarvisVoiceSession(context: Context) : VoiceInteractionSession(context) {
 
     override fun onShow(args: Bundle?, showFlags: Int) {
         super.onShow(args, showFlags)
+        if (args?.getBoolean(EXTRA_ASSIST_REFRESH, false) == true) return
 
         val launch = Intent(context, JarvisAssistantOverlayActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
@@ -94,6 +106,50 @@ class JarvisVoiceSession(context: Context) : VoiceInteractionSession(context) {
             launch.putExtra(JarvisWakeWordService.EXTRA_START_VOICE_SESSION, true)
         }
         startAssistantActivity(launch)
+    }
+
+    override fun onHandleAssist(state: AssistState) {
+        super.onHandleAssist(state)
+        if (!state.isFocused) return
+        val structure = state.assistStructure
+        if (structure == null) {
+            JarvisScreenContext.updateAssist("unknown", "Android did not provide assist structure for this app screen.")
+            return
+        }
+        val component = structure.activityComponent
+        val packageName = component?.packageName?.take(180) ?: "unknown"
+        if (packageName == context.packageName) return
+
+        val visibleText = mutableListOf<String>()
+        var visited = 0
+        fun collect(node: AssistStructure.ViewNode, depth: Int) {
+            if (depth > 24 || visited >= 180 || node.visibility != View.VISIBLE || node.isAssistBlocked) return
+            visited++
+            val className = node.className.orEmpty().lowercase()
+            val inputType = node.inputType
+            val textInput = inputType != android.text.InputType.TYPE_NULL ||
+                className.contains("edittext") || className.contains("textinput")
+            // Exclude whole input subtrees. This avoids collecting passwords and
+            // other private values even when an app exposes an input node to Assist.
+            if (!textInput) {
+                node.text?.toString()?.trim()?.takeIf { it.isNotBlank() }?.let(visibleText::add)
+                node.contentDescription?.toString()?.trim()?.takeIf { it.isNotBlank() }?.let(visibleText::add)
+                for (index in 0 until node.childCount) {
+                    if (visited >= 180) break
+                    node.getChildAt(index)?.let { collect(it, depth + 1) }
+                }
+            }
+        }
+
+        runCatching {
+            for (index in 0 until structure.windowNodeCount) {
+                val root = structure.getWindowNodeAt(index).rootViewNode ?: continue
+                collect(root, 0)
+            }
+        }.onFailure {
+            android.util.Log.w("JARVIS_ASSISTANT", "Could not read Android assist structure.", it)
+        }
+        JarvisScreenContext.updateAssist(packageName, visibleText.distinct().joinToString(" | ").take(5_000))
     }
 
     override fun onHandleScreenshot(screenshot: Bitmap?) {
@@ -120,5 +176,21 @@ class JarvisVoiceSession(context: Context) : VoiceInteractionSession(context) {
                 }
             }
         }
+
+        fun requestAssistRefresh() {
+            val session = activeSession ?: return
+            Handler(Looper.getMainLooper()).post {
+                if (activeSession === session) {
+                    runCatching {
+                        session.show(Bundle().apply { putBoolean(EXTRA_ASSIST_REFRESH, true) },
+                            SHOW_WITH_ASSIST or SHOW_WITH_SCREENSHOT)
+                    }.onFailure {
+                        android.util.Log.w("JARVIS_ASSISTANT", "Could not refresh app screen context.", it)
+                    }
+                }
+            }
+        }
+
+        private const val EXTRA_ASSIST_REFRESH = "jarvis_assist_refresh_only"
     }
 }
