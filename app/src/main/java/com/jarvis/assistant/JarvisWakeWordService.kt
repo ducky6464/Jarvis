@@ -366,6 +366,7 @@ class JarvisWakeWordService : Service() {
 
     private fun onWakeWordDetected(commandAudioPath: String?) {
         if (!commandInProgress) return
+        updateWakeStatus("Wake phrase detected; processing command")
         android.util.Log.i("JARVIS_WAKE", "On-device keyword spotter detected the wake phrase.")
         stopCapture()
         if (!commandAudioPath.isNullOrBlank()) {
@@ -373,7 +374,10 @@ class JarvisWakeWordService : Service() {
                 val audioFile = File(commandAudioPath)
                 val transcript = runCatching {
                     val bytes = withContext(Dispatchers.IO) { audioFile.readBytes() }
-                    CloudAiClient.transcribeWav(bytes)
+                    val speechTag = getSharedPreferences("jarvis_settings", MODE_PRIVATE)
+                        .getString("speech_language", "en-GB") ?: "en-GB"
+                    val speechCode = speechTag.substringBefore("-").lowercase(java.util.Locale.ROOT)
+                    CloudAiClient.transcribeWav(bytes, speechCode)
                 }.onFailure {
                     android.util.Log.w("JARVIS_WAKE", "Background wake command transcription failed", it)
                     JarvisErrorReporter.report(
@@ -450,6 +454,7 @@ class JarvisWakeWordService : Service() {
             }
             getSystemService(NotificationManager::class.java).cancel(RESULT_NOTIFICATION_ID)
             commandInProgress = false
+            updateWakeStatus("Wake handoff timed out; restarting listener")
             // The user did not open the handoff. Remove its temporary recording and
             // return to standby so one missed notification cannot disable wake listening.
             runCatching { File(cacheDir, "jarvis-wake-command.wav").delete() }
