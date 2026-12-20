@@ -615,14 +615,17 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     ): String {
         val toolMessages = org.json.JSONArray()
         val responseMode = if (fastVoice) "voice" else null
+        var nextRoundImageData: String? = null
         for (step in 0 until 4) {
+            val imageForRound = if (step == 0) imageData else nextRoundImageData
+            nextRoundImageData = null
             val response = CloudAiClient.replyWithTools(
                 message = prompt,
                 history = conversationSnapshot(),
                 ageGroup = ageGroup,
                 toolMessages = toolMessages,
                 allowTools = true,
-                imageData = if (step == 0) imageData else null,
+                imageData = imageForRound,
                 responseMode = responseMode
             )
             if (response.toolCalls.isEmpty()) {
@@ -636,6 +639,15 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     executeAiToolCall(call.name, org.json.JSONObject(call.arguments), imageUri)
                 }.getOrElse { failure ->
                     "Tool failed safely: " + (failure.message ?: "invalid arguments")
+                }
+                if (call.name == "get_screen_context") {
+                    val screenshot = runCatching {
+                        JarvisAccessibilityService.captureCurrentScreenBitmap()
+                    }.getOrNull()
+                    if (screenshot != null) {
+                        nextRoundImageData = runCatching { encodeBitmap(screenshot) }.getOrNull()
+                        screenshot.recycle()
+                    }
                 }
                 if (toolResult == VOICE_SESSION_STARTED_PREFIX ||
                     toolResult == VOICE_SESSION_ENDED_PREFIX ||
