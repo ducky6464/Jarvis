@@ -1584,6 +1584,7 @@ private fun JarvisScreen(
 ) {
     var input by remember { mutableStateOf("") }
     var selectedImage by remember { mutableStateOf<Uri?>(null) }
+    val appContext = LocalContext.current
     val messages = remember { mutableStateListOf(ChatMessage("JARVIS is online. Ask me anything.", false)) }
     val messageListState = rememberLazyListState()
     LaunchedEffect(messages.size) {
@@ -1629,7 +1630,6 @@ private fun JarvisScreen(
     var voiceSessionActive by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     var showWakeInfo by remember { mutableStateOf(false) }
-    val appContext = LocalContext.current
     val agePrefs = remember { appContext.getSharedPreferences("jarvis_settings", android.content.Context.MODE_PRIVATE) }
     var ageGroup by remember { mutableStateOf(agePrefs.getString("age_group", "under18") ?: "under18") }
     var ageMenuExpanded by remember { mutableStateOf(false) }
