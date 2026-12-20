@@ -359,10 +359,25 @@ class JarvisAccessibilityService : AccessibilityService() {
 object JarvisScreenContext {
     @Volatile private var latest = ""
     @Volatile private var latestScreenshot: Bitmap? = null
+    @Volatile private var assistRefreshWaiter: kotlinx.coroutines.CompletableDeferred<Unit>? = null
 
     fun update(packageName: String, visibleText: String) {
         if (packageName.isBlank() && visibleText.isBlank()) return
         latest = "App package: $packageName\nVisible screen text: $visibleText".take(5500)
+    }
+
+    @Synchronized
+    fun prepareAssistRefresh(): kotlinx.coroutines.CompletableDeferred<Unit> {
+        val waiter = kotlinx.coroutines.CompletableDeferred<Unit>()
+        assistRefreshWaiter = waiter
+        return waiter
+    }
+
+    @Synchronized
+    fun updateAssist(packageName: String, visibleText: String) {
+        latest = "App package: $packageName\nVisible screen text: $visibleText".take(5500)
+        assistRefreshWaiter?.complete(Unit)
+        assistRefreshWaiter = null
     }
 
     @Synchronized fun updateScreenshot(bitmap: Bitmap) {
@@ -379,5 +394,7 @@ object JarvisScreenContext {
         latest = ""
         latestScreenshot?.recycle()
         latestScreenshot = null
+        assistRefreshWaiter?.cancel()
+        assistRefreshWaiter = null
     }
 }
