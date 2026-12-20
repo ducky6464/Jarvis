@@ -545,7 +545,15 @@ class JarvisWakeWordService : Service() {
     override fun onDestroy() {
         destroyed = true
         if (getSharedPreferences("jarvis_settings", MODE_PRIVATE).getBoolean("wake_enabled", false)) {
+            val failure = IllegalStateException("Wake listener service stopped unexpectedly.")
             updateWakeStatus("Error: wake listener service stopped unexpectedly")
+            JarvisErrorReporter.report(
+                this,
+                "Wake-word listener shutdown",
+                failure,
+                "Check Android microphone foreground-service restrictions, battery settings, and the latest wake-word diagnostic.",
+                stage = "unexpected_shutdown"
+            )
         }
         handler.removeCallbacksAndMessages(null)
         serviceScope.cancel()
