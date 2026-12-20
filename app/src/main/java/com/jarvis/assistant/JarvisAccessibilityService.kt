@@ -324,17 +324,34 @@ class JarvisAccessibilityService : AccessibilityService() {
     }
 
     private fun scroll(forward: Boolean): String {
-        val root = rootInActiveWindow ?: return "No app screen is available. Open the app first."
+        if (!performScrollOnce(forward)) return "I couldn't scroll the current screen. The app may not expose a scrollable area to Android."
+        // Start one immediate scroll and two short follow-up scrolls. This gives
+        // a natural, quick page movement without making the user repeat the request.
+        handler.postDelayed({ if (!destroyed) performScrollOnce(forward) }, 280L)
+        handler.postDelayed({ if (!destroyed) performScrollOnce(forward) }, 560L)
+        return if (forward) "Scrolling down quickly." else "Scrolling up quickly."
+    }
+
+    private fun performScrollOnce(forward: Boolean): Boolean {
+        val root = rootInActiveWindow ?: return false
         val nodes = mutableListOf<AccessibilityNodeInfo>()
         collectScrollable(root, nodes)
         val action = if (forward) AccessibilityNodeInfo.ACTION_SCROLL_FORWARD else AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
-        val success = nodes.firstOrNull { it.isVisibleToUser }?.performAction(action) ?: false
-        return if (success) if (forward) "Scrolled down." else "Scrolled up." else "I couldn't scroll the current screen."
+        val target = nodes
+            .filter { it.isVisibleToUser && it.isEnabled }
+            .maxByOrNull { node ->
+                val bounds = android.graphics.Rect()
+                node.getBoundsInScreen(bounds)
+                bounds.width().toLong() * bounds.height().toLong()
+            }
+        return target?.performAction(action) ?: false
     }
 
     private fun collectScrollable(node: AccessibilityNodeInfo, output: MutableList<AccessibilityNodeInfo>) {
         if (node.isScrollable) output.add(node)
-        for (i in 0 until node.childCount) node.getChild(i)?.let { collectScrollable(it, output) }
+        for (i in 0 until node.childCount) node.getChild(i)?.let { child ->
+            collectScrollable(child, output)
+        }
     }
 
     companion object {
