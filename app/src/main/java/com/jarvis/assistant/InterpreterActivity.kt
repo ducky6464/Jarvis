@@ -239,8 +239,14 @@ class InterpreterActivity : ComponentActivity() {
             Return exactly one JSON object, with no Markdown:
             {"source_language_code":"fr","source_language_name":"French"}
         """.trimIndent()
-        val raw = CloudAiClient.reply(detectionPrompt, emptyList(), "under18")
-        val data = parseInterpreterJson(raw)
+        val detection = CloudAiClient.replyWithTools(
+            message = detectionPrompt,
+            history = emptyList(),
+            ageGroup = "under18",
+            toolMessages = org.json.JSONArray(),
+            allowTools = false
+        )
+        val data = parseInterpreterJson(detection.reply)
         if (data.optString("error").isNotBlank()) {
             throw IllegalStateException("JARVIS could not identify that language clearly. Please say a longer sentence.")
         }
