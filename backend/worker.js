@@ -231,6 +231,7 @@ export default {
       voiceOutputProvider: "xKiro",
       voiceOutputModel: XKIRO_SPEECH_MODEL,
       workersAiConfigured: Boolean(env.AI && typeof env.AI.run === "function"),
+      diagnosticsStorageConfigured: Boolean(env.DIAGNOSTICS_DB && typeof env.DIAGNOSTICS_DB.prepare === "function"),
       imageGenerationProvider: "cloudflare-workers-ai",
       imageGenerationModel: IMAGE_MODEL,
       imageEditingProvider: "cloudflare-workers-ai",
