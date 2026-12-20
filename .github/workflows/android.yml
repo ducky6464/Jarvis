@@ -13,6 +13,7 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
       - name: Checkout source
         uses: actions/checkout@v4
@@ -115,6 +116,8 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+      - name: Verify AI tool declarations have Android implementations
+        run: python scripts/verify_android_tool_contract.py
       - name: Download JARVIS wake-word model
         run: |
           mkdir -p app/libs app/src/main/assets
@@ -184,7 +187,35 @@ jobs:
 
           echo "Bundled runtime wake-word model:"
           du -sh "$EXPECTED_KWS_DIR"
-      - name: Build debug APK
+      - name: Run Android 15 emulator regression suite
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_2
+          disable-animations: true
+          script: |
+            mkdir -p artifacts
+            set +e
+            gradle --no-daemon -PjarvisEmulatorTest=true :app:connectedDebugAndroidTest
+            TEST_EXIT=$?
+            set -e
+            adb logcat -d -v time > artifacts/android-emulator-logcat.txt
+            adb exec-out screencap -p > artifacts/android-emulator-screen.png || true
+            exit "$TEST_EXIT"
+      - name: Upload Android emulator test evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Jarvis-v${{ env.VERSION_NAME }}-emulator-test-${{ github.run_number }}
+          path: |
+            app/build/reports/androidTests/connected/**
+            app/build/outputs/androidTest-results/connected/**
+            artifacts/**
+          if-no-files-found: warn
+          retention-days: 30
+      - name: Rebuild release APK for supported physical-phone ABIs
         run: gradle --no-daemon :app:assembleDebug
       - name: Verify APK package, signature, alignment, and device compatibility
         run: |
@@ -227,12 +258,12 @@ jobs:
           if [ "$EVENT_NAME" = "pull_request" ]; then
             TAG="jarvis-v${VERSION_NAME}-test-build-${RUN_NUMBER}"
             TITLE="JARVIS v${VERSION_NAME} TEST build ${RUN_NUMBER}"
-            NOTES="TEST-ONLY APK from pull request #${PR_NUMBER}. Built from commit ${PR_HEAD_SHA}. CI build and APK verification passed. This is a prerelease for on-device testing, not a production release. Debug-signed."
+            NOTES="TEST-ONLY APK from pull request #${PR_NUMBER}. Built from commit ${PR_HEAD_SHA}. Worker unit tests, Android tool contract checks, Android 15 emulator instrumentation tests, APK signature, and package checks passed. Emulator tests are not physical-device certification. Debug-signed."
             TARGET_SHA="$PR_HEAD_SHA"
           else
             TAG="jarvis-v${VERSION_NAME}-build-${RUN_NUMBER}"
             TITLE="JARVIS v${VERSION_NAME} build ${RUN_NUMBER}"
-            NOTES="JARVIS ${VERSION_NAME} includes the current Android assistant features and improvements. Debug-signed."
+            NOTES="JARVIS ${VERSION_NAME} passed Worker unit tests, Android tool contract checks, Android 15 emulator instrumentation tests, APK signature, and package checks. Emulator tests are not physical-device certification. Debug-signed."
             TARGET_SHA="$GITHUB_SHA"
           fi
           if gh release view "$TAG" >/dev/null 2>&1; then
