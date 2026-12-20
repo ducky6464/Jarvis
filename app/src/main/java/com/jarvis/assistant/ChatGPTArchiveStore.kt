@@ -32,7 +32,7 @@ internal object ChatGPTArchiveStore {
     data class ImportResult(val conversations: Int, val messages: Int)
 
     @Synchronized
-    fun import(context: Context, uri: Uri): ImportResult {
+    fun importArchive(context: Context, uri: Uri): ImportResult {
         val raw = context.contentResolver.openInputStream(uri)?.use { input ->
             readBounded(input, MAX_IMPORT_BYTES)
         } ?: throw IllegalArgumentException("The selected ChatGPT export could not be opened.")
