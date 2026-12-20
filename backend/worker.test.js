@@ -642,6 +642,7 @@ test("normal chat exposes the real Android function tools to the model", async (
   assert.ok(names.includes("set_reminder"));
   assert.ok(names.includes("compose_sms"));
   assert.ok(names.includes("open_file_picker"));
+  assert.ok(names.includes("run_phrase_shortcut"));
   assert.equal(received.tool_choice, "auto");
   assert.equal(received.parallel_tool_calls, false);
 });
