@@ -1,6 +1,7 @@
 package com.jarvis.assistant
 
 import android.Manifest
+import android.app.role.RoleManager
 import android.content.Context
 import android.content.pm.PackageManager
 import android.net.ConnectivityManager
@@ -90,22 +91,37 @@ object JarvisDiagnostics {
         val wakePrefs = app.getSharedPreferences("jarvis_settings", Context.MODE_PRIVATE)
         val wakeEnabled = wakePrefs.getBoolean("wake_enabled", false)
         val wakeStatus = wakePrefs.getString("wake_status", "No wake-listener status has been recorded.") ?: "No wake-listener status has been recorded."
+        val wakeUpdatedAt = wakePrefs.getLong("wake_status_updated_at", 0L)
+        val wakeHeartbeatFresh = wakeUpdatedAt > 0L && System.currentTimeMillis() - wakeUpdatedAt <= 25_000L
         when {
             !microphone -> add("Hey JARVIS wake listener", "PROBLEM", wakeStatus,
                 "Grant microphone permission, enable Hey JARVIS again, and run diagnostics.")
             wakeStatus.startsWith("Error:", ignoreCase = true) ->
                 add("Hey JARVIS wake listener", "PROBLEM", wakeStatus,
-                    "Turn Hey JARVIS off and on once. If the same error returns, share the diagnostic report so the failed model or audio step can be identified.")
+                    "Turn Hey JARVIS off and on once. If the same error returns, share the latest recorded error report.")
             !wakeEnabled ->
                 add("Hey JARVIS wake listener", "OPTIONAL OFF", wakeStatus,
                     "Open JARVIS voice settings and enable Hey JARVIS. Keep the app's microphone permission enabled.")
-            wakeStatus.equals("Listening for Hey JARVIS", ignoreCase = true) ->
-                add("Hey JARVIS wake listener", "PASS", "The app reports that its offline keyword detector and microphone capture are running.")
+            wakeStatus.equals("Listening for Hey JARVIS", ignoreCase = true) && wakeHeartbeatFresh ->
+                add("Hey JARVIS wake listener", "PASS", "The microphone listener has sent a fresh heartbeat recently.")
+            wakeStatus.equals("Listening for Hey JARVIS", ignoreCase = true) && !wakeHeartbeatFresh ->
+                add("Hey JARVIS wake listener", "PROBLEM", "The saved Listening status is stale. The microphone detector may have stopped.",
+                    "Restart Hey JARVIS and check the newest error report. The listener must refresh its heartbeat while it is truly recording.")
             wakeStatus.contains("Paused for an active voice session", ignoreCase = true) ->
                 add("Hey JARVIS wake listener", "PASS", "Wake listening is temporarily paused during a voice session and should resume afterward.")
             else ->
                 add("Hey JARVIS wake listener", "PROBLEM", wakeStatus,
                     "Open JARVIS, turn Hey JARVIS off and on, then run diagnostics again. Check the most recent recorded error below.")
+        }
+
+        val assistantRoleHeld = runCatching {
+            app.getSystemService(RoleManager::class.java)?.isRoleHeld(RoleManager.ROLE_ASSISTANT) == true
+        }.getOrDefault(false)
+        if (assistantRoleHeld) {
+            add("Android default assistant", "PASS", "JARVIS is selected as the phone's default digital assistant.")
+        } else {
+            add("Android default assistant", "PROBLEM", "JARVIS is not selected as the Android default assistant. The wake listener may hear you but cannot open the assistant session directly.",
+                "Open JARVIS Settings > Android > Set as default assistant, then select JARVIS in Android's system prompt.")
         }
 
         val connectivity = runCatching {
