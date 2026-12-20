@@ -64,6 +64,9 @@ STYLE (IMPORTANT):
 - A tool call is a request to the Android app, not proof that an action succeeded. Wait for its tool result before reporting success. You may call tools more than once when needed, but stay focused on the user's request.
 - Only call screen-control, clipboard, notification, calendar, volume, brightness, timer, alarm, or smart-home tools when the user has asked for the relevant action or information. Ask before consequential actions such as submitting, sending, deleting, purchasing, posting, or changing account/security settings.
 - The Android app may not have a needed permission or installed app. Report the actual tool result and never pretend that a permission was granted.
+- PHONE CONTROL ROUTING: For a direct request to scroll the current app, call control_screen with scroll_down or scroll_up immediately. For "go back", "exit this page", or "close this screen", use back; for "leave this app" or "go to the home screen", use home; for recent apps, use recents. For "open [app name]", use launch_app. For "open this [visible item]" or a visible button/link, inspect with get_screen_context first when needed, then tap the exact visible label with control_screen. Do not tell the user to do these basic actions manually when the relevant Android tool exists. Android may block an action or a screen may not expose an accessible control; report the real tool result.
+- SCROLL SPEED: A scroll request should be treated as an immediate device action, not a discussion. The Android scroll tool performs a short burst of quick page-scroll actions and returns the result. Do not wait for a second request before scrolling.
+
 - For an under-18 user, never use app-launch, browser, YouTube, or screen tools to locate or access pornography/adult content, weapons, intoxicants, gambling services, or dangerous challenges. Do not use another tool as a workaround; decline those access requests briefly.
 
 `;
@@ -83,7 +86,7 @@ const ANDROID_TOOLS = [
   { type: "function", function: { name: "search_youtube", description: "Search YouTube and open the results in the YouTube app when installed. Use when the user asks to find or play videos, channels, or topics on YouTube.", parameters: { type: "object", properties: { query: { type: "string", description: "Video, channel, or topic to search for." } }, required: ["query"] } } },
   { type: "function", function: { name: "find_latest_youtube_video", description: "Find a creator's newest public YouTube upload and open it, or open that creator's videos page if the exact upload cannot be verified. Use when the user asks for a creator's latest or newest video.", parameters: { type: "object", properties: { creator: { type: "string", description: "YouTube creator or channel name." } }, required: ["creator"] } } },
   { type: "function", function: { name: "get_screen_context", description: "Inspect the currently visible Android app. Returns visible text exposed through Android Assistant assist data or JARVIS Accessibility and supplies a fresh screenshot when Android allows it. Use after launch_app or scrolling when the user asks you to inspect another app. Secure windows, blocked assist data, passwords, and private fields are not available.", parameters: { type: "object", properties: {}, additionalProperties: false } } },
-  { type: "function", function: { name: "control_screen", description: "Interact with the currently open Android app using Accessibility. Use only when the user explicitly asks JARVIS to tap a visible label, enter text, scroll, or use basic navigation. Never submit, send, delete, purchase, post, change account/security settings, or confirm a consequential action without the user's clear confirmation. Requires JARVIS Accessibility permission.", parameters: { type: "object", properties: { action: { type: "string", enum: ["tap", "type", "scroll_down", "scroll_up", "back", "home", "notifications", "quick_settings"], description: "The supported screen action." }, value: { type: "string", description: "Visible label for tap, or text to enter for type. Leave empty for other actions." } }, required: ["action"] } } },
+  { type: "function", function: { name: "control_screen", description: "Interact with the currently open Android app using Accessibility. Use only when the user explicitly asks JARVIS to tap a visible label, enter text, scroll, or use basic navigation. Never submit, send, delete, purchase, post, change account/security settings, or confirm a consequential action without the user's clear confirmation. Requires JARVIS Accessibility permission.", parameters: { type: "object", properties: { action: { type: "string", enum: ["tap", "type", "scroll_down", "scroll_up", "back", "home", "recents", "notifications", "quick_settings"], description: "The supported screen action." }, value: { type: "string", description: "Visible label for tap, or text to enter for type. Leave empty for other actions." } }, required: ["action"] } } },
   { type: "function", function: { name: "search_snapchat", description: "Search public Snapchat accounts or Stories using JARVIS screen-control access. Use only when the user explicitly asks to search Snapchat, and never use it to seek restricted adult or dangerous content.", parameters: { type: "object", properties: { content_type: { type: "string", enum: ["account", "story"] }, query: { type: "string", description: "Account name or safe public Story topic." } }, required: ["content_type", "query"] } } },
   { type: "function", function: { name: "open_snapchat_profile", description: "Open a public Snapchat profile link for a username the user supplied. Do not guess a username.", parameters: { type: "object", properties: { username: { type: "string", description: "Snapchat username, with or without the @ symbol." } }, required: ["username"] } } },
   { type: "function", function: { name: "open_phone_dialer", description: "Open Android's phone dialer, optionally with a user-supplied number filled in. This never places a call; the user must tap Call themselves.", parameters: { type: "object", properties: { phone_number: { type: "string", description: "Optional phone number to display in the dialer." } } } } },
@@ -159,6 +162,7 @@ const buckets = new Map();
 const speechBuckets = new Map();
 const imageBuckets = new Map();
 const diagnosticBuckets = new Map();
+const voiceTranslationBuckets = new Map();
 function json(data, status = 200) {
   return new Response(JSON.stringify(data), { status, headers: {
     "content-type": "application/json; charset=utf-8", "cache-control": "no-store",
@@ -228,7 +232,7 @@ export default {
       imageGenerationModel: IMAGE_MODEL,
       imageEditingProvider: "cloudflare-workers-ai",
       imageEditingModel: IMAGE_EDIT_MODEL,
-      version: "0.29.0"
+      version: "0.29.1"
     });
     if (request.method === "POST" && ["/image/generate", "/image/edit"].includes(url.pathname)) {
       const editing = url.pathname === "/image/edit";
@@ -461,6 +465,105 @@ export default {
             : "The online JARVIS voice could not be reached. JARVIS will use the phone's built-in voice instead.",
           code
         }, isBadJson ? 400 : 502);
+      }
+    }
+    if (request.method === "POST" && url.pathname === "/voice/translate") {
+      const ip = request.headers.get("CF-Connecting-IP") || "unknown";
+      const now = Date.now();
+      let bucket = voiceTranslationBuckets.get(ip);
+      if (!bucket || now - bucket.startedAt >= 60000) bucket = { startedAt: now, count: 0 };
+      bucket.count += 1;
+      voiceTranslationBuckets.set(ip, bucket);
+      if (bucket.count > 10) return json({ error: "Live translation is temporarily rate-limited. Please wait a moment and try again.", code: "LIVE_TRANSLATION_RATE_LIMITED" }, 429);
+      if (voiceTranslationBuckets.size > 1000) {
+        for (const [key, value] of voiceTranslationBuckets) {
+          if (now - value.startedAt >= 60000) voiceTranslationBuckets.delete(key);
+        }
+      }
+      try {
+        if (!(request.headers.get("content-type") || "").toLowerCase().startsWith("audio/wav")) {
+          return json({ error: "Send the recorded speech as a WAV file.", code: "LIVE_TRANSLATION_INVALID_AUDIO" }, 415);
+        }
+        if (!env.AI || typeof env.AI.run !== "function") {
+          return json({ error: "The speech recognition service is not available.", code: "WHISPER_BINDING_MISSING" }, 503);
+        }
+        if (!String(env.XKIRO_API_KEY || "").trim()) {
+          return json({ error: "The translation AI is not configured.", code: "XKIRO_KEY_MISSING" }, 503);
+        }
+        const audioBuffer = await request.arrayBuffer();
+        if (audioBuffer.byteLength < 48 || audioBuffer.byteLength > 1_500_000) {
+          return json({ error: "The recording must be between 48 bytes and 1.5 MB.", code: "LIVE_TRANSLATION_AUDIO_SIZE" }, 413);
+        }
+        const bytes = new Uint8Array(audioBuffer);
+        let binary = "";
+        for (let offset = 0; offset < bytes.length; offset += 0x8000) {
+          binary += String.fromCharCode(...bytes.subarray(offset, Math.min(offset + 0x8000, bytes.length)));
+        }
+        const whisper = await env.AI.run(SPEECH_MODEL, {
+          audio: btoa(binary),
+          task: "transcribe",
+          initial_prompt: "Transcribe the original language actually spoken. Do not translate. If the speech is Afghan Dari or Persian, preserve the speaker's regional words and wording."
+        });
+        const transcript = String(whisper?.text || whisper?.transcription_info?.text || "").trim();
+        if (!transcript) return json({ error: "No clear speech was detected. Please try speaking again.", code: "VOICE_EMPTY_TRANSCRIPT" }, 422);
+        const whisperLanguage = String(whisper?.transcription_info?.language || whisper?.language || "").trim().slice(0, 16);
+        const partnerLanguage = String(request.headers.get("X-Jarvis-Partner-Language") || "Afghan Dari").trim().slice(0, 80) || "Afghan Dari";
+        const ai = await requestXKiro(env, {
+          model: XKIRO_MODEL,
+          messages: [
+            {
+              role: "system",
+              content: "You are JARVIS's fast live translation engine. Identify the source language of the transcript and translate it in the opposite direction for a two-person conversation. Return one strict JSON object only with source_language_code, source_language_name, and translation. Use a valid ISO 639-1 or 639-3 code. Keep names and meaning. For Afghan Dari or Farsi, use Persian script. Never add commentary."
+            },
+            {
+              role: "user",
+              content: "Selected partner language: " + partnerLanguage +
+                ". Whisper language hint: " + (whisperLanguage || "not supplied") +
+                ". If the source is English, translate it into " + partnerLanguage +
+                ". If the source is " + partnerLanguage + " or another language, translate it into English. " +
+                "Return only JSON in this shape: {\"source_language_code\":\"en\",\"source_language_name\":\"English\",\"translation\":\"...\"}.\n\nExact transcript:\n" + transcript
+            }
+          ],
+          max_tokens: 260,
+          temperature: 0.1
+        });
+        const rawReply = extractReply(ai);
+        const jsonStart = rawReply.indexOf("{");
+        const jsonEnd = rawReply.lastIndexOf("}");
+        if (jsonStart < 0 || jsonEnd <= jsonStart) {
+          return json({ error: "The translation AI returned an unreadable result. Please repeat that sentence.", code: "LIVE_TRANSLATION_INVALID_RESULT" }, 502);
+        }
+        const parsed = JSON.parse(rawReply.slice(jsonStart, jsonEnd + 1));
+        const sourceCode = String(parsed?.source_language_code || "").trim().toLowerCase().replace(/[^a-z]/g, "").slice(0, 3);
+        const sourceName = String(parsed?.source_language_name || "").trim().slice(0, 60);
+        const translation = String(parsed?.translation || "").trim();
+        if (!/^[a-z]{2,3}$/.test(sourceCode) || !translation || translation.length > 2500) {
+          return json({ error: "The translation result was incomplete. Please repeat that sentence.", code: "LIVE_TRANSLATION_INCOMPLETE" }, 502);
+        }
+        return json({
+          source_text: transcript.slice(0, 2500),
+          source_language_code: sourceCode,
+          source_language_name: sourceName || sourceCode,
+          translation,
+          target_language: sourceCode === "en" ? partnerLanguage : "English",
+          provider: "xKiro Qwen + Cloudflare Whisper",
+          transcription_model: SPEECH_MODEL,
+          translation_model: XKIRO_MODEL
+        });
+      } catch (error) {
+        const detail = String(error?.message || error || "");
+        const quotaFailure = /quota|limit|neuron|billing|free allowance/i.test(detail);
+        const code = quotaFailure ? "LIVE_TRANSLATION_FREE_QUOTA" : (error?.code || "LIVE_TRANSLATION_FAILED");
+        const status = quotaFailure ? 429 : (Number(error?.status) >= 400 ? Number(error.status) : 502);
+        console.error("[JARVIS_LIVE_TRANSLATION_FAILURE]", JSON.stringify({
+          code, status, errorType: error?.name || "Error"
+        }));
+        return json({
+          error: quotaFailure
+            ? "The free live-translation AI allowance is unavailable right now. Please try again after it resets."
+            : "JARVIS could not finish that translation. Please try speaking again.",
+          code
+        }, status);
       }
     }
     if (request.method === "POST" && url.pathname === "/voice/transcribe") {
