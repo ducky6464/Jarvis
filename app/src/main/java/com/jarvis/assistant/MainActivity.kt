@@ -535,6 +535,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 }
                 isMultiAgentRequest ->
                     "JARVIS_MULTI_AGENT: Coordinate five specialist roles: researcher, planner, analyst, implementer, and critical reviewer. Each role contributes concise findings. The reviewer checks unsupported claims, missing steps, and contradictions. Combine the work into one practical answer. Be honest: this is a structured multi-role reasoning workflow in one AI request, not separate background models. User task: $commandText"
+                Regex("""(?i)\b(fact check|fact-check|verify this claim|check if this is true|is this actually true|reality check)\b""").containsMatchIn(normalizedAiRequest) ->
+                    "JARVIS_REALITY_CHECK: Verify the user's claim using the available web-search tool. Search authoritative sources, distinguish evidence from uncertainty, and do not claim verification without returned sources. Claim: $commandText"
                 isResearchRequest ->
                     "JARVIS_RESEARCH: Produce a source-grounded report from supplied search excerpts. Separate facts from uncertainty, include source titles and URLs, compare evidence, and state what remains unconfirmed. Never invent sources or claim broader web coverage than supplied. Research request: $commandText"
                 isSimulationRequest ->
@@ -545,7 +547,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     "JARVIS_APP_BUILDER: Design a starter Android app. Give a project structure, key screens, a simple data model, and a compact Kotlin + Jetpack Compose example. Do not claim it was compiled, installed, or published. User request: $commandText"
                 Regex("""(?i).*(?:playlist|songs like|recommend music|music recommendations).*""").matches(commandText.trim()) ->
                     "Act as JARVIS Music Intelligence. Recommend music that matches the request, explain the choices briefly, and organize a short playlist. Do not claim to identify audio you cannot access. Request: $commandText"
-Regex("""(?i)^(?:teach me|explain to me|help me learn|learning mode)\b.*""").matches(commandText.trim()) ->
+                Regex("""(?i)^(?:teach me|explain to me|help me learn|learning mode)\b.*""").matches(commandText.trim()) ->
                     "Act as JARVIS Learning Mode. Teach the requested topic in small steps using simple explanations, examples, and a short check for understanding. Avoid giving a huge lecture. Request: $commandText"
                 Regex("""(?i)^(?:plan|start|create|build|organize) (?:a )?(?:project|mission)\b.*""").matches(commandText.trim()) ->
                     "Act as JARVIS Mission Control. Turn the goal into a practical numbered plan, identify the first action, track constraints, and do not claim to execute tasks that the app cannot actually perform. Goal: $commandText"
@@ -556,62 +558,28 @@ Regex("""(?i)^(?:teach me|explain to me|help me learn|learning mode)\b.*""").mat
             val ageGroup = getSharedPreferences("jarvis_settings", MODE_PRIVATE).getString("age_group", "under18") ?: "under18"
             val response = runCatching {
                 runToolAgent(aiPrompt, ageGroup, imageData, fastVoice, imageUri)
-            }.fold(
-                onSuccess = { JarvisResponse(it, null) },
-                onFailure = { failure ->
-                    JarvisErrorReporter.report(
-                        applicationContext,
-                        if (imageData != null) "Image analysis" else "Cloud AI request",
-                        failure,
-                        "Check the JARVIS Worker logs, free model allowance, network connection, and the selected model response."
-                    )
-                    JarvisResponse("I couldn't reach JARVIS AI: ${failure.message ?: "unknown error"}. A technical diagnostic report was sent without your chat or image.", null)
-                }
-            )
-            if (response.reply.startsWith(GENERATED_IMAGE_PREFIX)) {
+            }.getOrElse { failure ->
+                JarvisErrorReporter.report(
+                    applicationContext,
+                    if (imageData != null) "Image analysis" else "Cloud AI request",
+                    failure,
+                    "Check the JARVIS Worker logs, free model allowance, network connection, and the selected model response."
+                )
+                "I couldn't reach JARVIS AI: ${failure.message ?: "unknown error"}. A technical diagnostic report was sent without your chat or image."
+            }
+            if (response.startsWith(GENERATED_IMAGE_PREFIX)) {
                 addConversationTurn(text, "Generated an image.")
-                callback(response.reply)
+                callback(response)
                 return@launch
             }
-            addConversationTurn(text, response.reply)
-            val action = response.action
-            val prefix = response.reply
-            if (action == null) {
-                callback(prefix)
-            } else if (action.needsConfirmation) {
-                pendingAction = action
-                pendingReply = callback
-                callback(prefix + "\n\nReview the action below before it runs.")
-            } else if (action.type in setOf("web_ai_search", "browser_agent", "weather", "home_assistant", "pc_command", "daily_briefing")) {
-                callback(prefix + "\nWorking on that…")
-                scope.launch {
-                    val result = runCatching { runConnectedAction(action) }.getOrElse { failure ->
-                        JarvisErrorReporter.report(applicationContext, "Connected action", failure,
-                            "Check the configured service connection and network, then retry the action.")
-                        "I couldn't complete that request: ${failure.message ?: "unknown error"}."
-                    }
-                    val finalReply = prefix + "\n" + result
-                    updateLastAssistantResponse(finalReply)
-                    callback(finalReply)
-                }
-            } else if (action.type == "youtube_latest_video") {
-                callback(prefix + "\nChecking the channel's latest public upload…")
-                scope.launch {
-                    val result = runCatching { fetchAndOpenLatestYouTubeVideo(action.value) }.getOrElse { failure ->
-                        JarvisErrorReporter.report(applicationContext, "YouTube latest video", failure,
-                            "Verify YouTube is reachable and the creator's public channel can be resolved.")
-                        "I couldn't open that YouTube video: ${failure.message ?: "unknown error"}."
-                    }
-                    val finalReply = prefix + "\n" + result
-                    updateLastAssistantResponse(finalReply)
-                    callback(finalReply)
-                }
-            } else {
-                val result = executeAction(action)
-                val finalReply = prefix + "\n" + result
-                updateLastAssistantResponse(finalReply)
-                callback(finalReply)
+            val visualResult = JarvisVisualSearch.decode(response)
+            if (visualResult != null) {
+                addConversationTurn(text, visualResult.summary)
+                callback(response)
+                return@launch
             }
+            addConversationTurn(text, response)
+            callback(response)
         }
     }
 
