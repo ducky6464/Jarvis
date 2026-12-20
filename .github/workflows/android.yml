@@ -216,12 +216,24 @@ jobs:
           if-no-files-found: error
           retention-days: 30
       - name: Publish APK as a GitHub release asset
-        if: github.event_name != 'pull_request'
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_NUMBER: ${{ github.run_number }}
+          EVENT_NAME: ${{ github.event_name }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
-          TAG="jarvis-v${VERSION_NAME}-build-${RUN_NUMBER}"
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            TAG="jarvis-v${VERSION_NAME}-test-build-${RUN_NUMBER}"
+            TITLE="JARVIS v${VERSION_NAME} TEST build ${RUN_NUMBER}"
+            NOTES="TEST-ONLY APK from pull request #${PR_NUMBER}. Built from commit ${PR_HEAD_SHA}. CI build and APK verification passed. This is a prerelease for on-device testing, not a production release. Debug-signed."
+            TARGET_SHA="$PR_HEAD_SHA"
+          else
+            TAG="jarvis-v${VERSION_NAME}-build-${RUN_NUMBER}"
+            TITLE="JARVIS v${VERSION_NAME} build ${RUN_NUMBER}"
+            NOTES="JARVIS ${VERSION_NAME} includes the current Android assistant features and improvements. Debug-signed."
+            TARGET_SHA="$GITHUB_SHA"
+          fi
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" \
               app/build/outputs/apk/debug/Jarvis.apk \
@@ -231,8 +243,8 @@ jobs:
             gh release create "$TAG" \
               app/build/outputs/apk/debug/Jarvis.apk \
               app/build/outputs/apk/debug/Jarvis.apk.sha256 \
-              --target "$GITHUB_SHA" \
-              --title "JARVIS v${VERSION_NAME} build ${RUN_NUMBER}" \
-              --notes "JARVIS ${VERSION_NAME} includes the current Android assistant features and improvements. Debug-signed." \
+              --target "$TARGET_SHA" \
+              --title "$TITLE" \
+              --notes "$NOTES" \
               --prerelease
           fi
