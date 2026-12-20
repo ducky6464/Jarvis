@@ -35,8 +35,8 @@ test("chat requests use the free xKiro Qwen model and preserve recent context", 
   const data = await response.json();
   assert.equal(data.reply, "Hello from JARVIS.");
   assert.equal(data.provider, "xKiro");
-  assert.equal(data.model, "qwen/qwen3.8-omni-flash:free");
-  assert.equal(received.model, "qwen/qwen3.8-omni-flash:free");
+  assert.equal(data.model, "qwen/qwen3.8-max:free");
+  assert.equal(received.model, "qwen/qwen3.8-max:free");
   assert.equal(received.messages.some(turn => turn.content === "Earlier question"), true);
   assert.equal(received.max_tokens, 700);
 });
