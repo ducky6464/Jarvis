@@ -208,6 +208,19 @@ jobs:
             echo "::error::Not enough free disk space for the Android emulator's 6 GB data partition."
             exit 1
           fi
+      - name: Enable KVM hardware acceleration for Android emulator
+        run: |
+          if [ ! -e /dev/kvm ]; then
+            echo "::error::This GitHub runner does not expose /dev/kvm; hardware-accelerated Android testing is unavailable."
+            exit 1
+          fi
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          sudo chmod 0666 /dev/kvm
+          test -r /dev/kvm && test -w /dev/kvm
+          ls -l /dev/kvm
+          "$ANDROID_HOME/emulator/emulator" -accel-check
       - name: Run Android 15 emulator regression suite
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -217,6 +230,7 @@ jobs:
           profile: pixel_2
           disk-size: 6G
           disable-animations: true
+          disable-linux-hw-accel: false
           script: |
             mkdir -p artifacts
             set +e
