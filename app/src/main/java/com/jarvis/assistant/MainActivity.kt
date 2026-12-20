@@ -1687,6 +1687,14 @@ private fun JarvisScreen(
                 stopVoiceSession()
                 return@onSend
             }
+            if (reply == VOICE_SESSION_STARTED_PREFIX) {
+                messages[responseIndex] = ChatMessage("I'm listening.", false)
+                thinking = false
+                speaking = false
+                if (voiceSessionActive) startSessionListening()
+                else startVoiceSession()
+                return@onSend
+            }
             val assistant = assistantMessage(reply)
             messages[responseIndex] = assistant
             if (isJarvisProgressUpdate(assistant.text)) {
