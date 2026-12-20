@@ -923,7 +923,7 @@ test("live translation transcribes and translates a voice turn in one app reques
           message: {
             role: "assistant",
             content: JSON.stringify({
-              source_language_code: "en",
+              source_language_code: "eng",
               source_language_name: "English",
               translation: "سلام، چطور هستی؟"
             })
