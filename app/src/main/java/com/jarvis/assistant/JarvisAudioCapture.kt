@@ -23,7 +23,7 @@ internal object JarvisAudioCapture {
     private const val FRAME_SAMPLES = 1_600 // 100 ms
     private const val MIN_SPEECH_RMS_THRESHOLD = 75.0
     private const val MAX_SPEECH_RMS_THRESHOLD = 520.0
-    private const val END_SILENCE_MS = 450
+    private const val END_SILENCE_MS = 350
     private const val NO_SPEECH_TIMEOUT_MS = 4_000
     private const val MAX_TURN_MS = 20_000
 
