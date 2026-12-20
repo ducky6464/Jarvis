@@ -39,18 +39,29 @@ class JarvisVoiceInteractionService : VoiceInteractionService() {
         fun requestAssistantSession(extras: Bundle): Boolean {
             val service = activeService ?: return false
             val request = Bundle(extras)
-            Handler(Looper.getMainLooper()).post {
-                if (activeService !== service) return@post
-                runCatching {
+            fun show(): Boolean {
+                if (activeService !== service) return false
+                return runCatching {
                     service.showSession(
                         request,
                         VoiceInteractionSession.SHOW_WITH_ASSIST or
                             VoiceInteractionSession.SHOW_WITH_SCREENSHOT
                     )
-                }.onFailure {
-                    android.util.Log.e(TAG, "Android rejected the assistant session request.", it)
+                    true
+                }.getOrElse { failure ->
+                    android.util.Log.e(TAG, "Android rejected the assistant session request.", failure)
+                    JarvisErrorReporter.report(
+                        service.applicationContext,
+                        "Assistant session",
+                        failure,
+                        "Confirm that JARVIS is the Android default assistant and that Android allows assistant sessions.",
+                        stage = "show_session"
+                    )
+                    false
                 }
             }
+            if (Looper.myLooper() == Looper.getMainLooper()) return show()
+            Handler(Looper.getMainLooper()).post { show() }
             return true
         }
 
@@ -108,7 +119,22 @@ class JarvisVoiceSession(context: Context) : VoiceInteractionSession(context) {
         if (!hasWakePayload) {
             launch.putExtra(JarvisWakeWordService.EXTRA_START_VOICE_SESSION, true)
         }
-        startAssistantActivity(launch)
+        runCatching { startAssistantActivity(launch) }
+            .onFailure { failure ->
+                android.util.Log.e("JARVIS_ASSISTANT", "Could not open the assistant overlay activity.", failure)
+                JarvisErrorReporter.report(
+                    context.applicationContext,
+                    "Assistant overlay",
+                    failure,
+                    "Check the Android default-assistant role and whether the system allows the assistant activity to appear.",
+                    stage = "overlay_launch"
+                )
+            }
+    }
+
+    override fun onHide() {
+        super.onHide()
+        if (activeSession === this) activeSession = null
     }
 
     override fun onHandleAssist(state: VoiceInteractionSession.AssistState) {
