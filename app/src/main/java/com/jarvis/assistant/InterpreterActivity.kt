@@ -109,22 +109,6 @@ private fun parseInterpreterJson(raw: String): JSONObject {
     return JSONObject(raw.substring(start, end + 1))
 }
 
-private fun detectCommonTranslationSourceCode(text: String): String? {
-    val hasArabicScript = text.any { it.code in 0x0600..0x06FF }
-    val hasLatinScript = text.any {
-        it.code in 0x0041..0x005A || it.code in 0x0061..0x007A
-    }
-    val hasPersianSpecificLetter = text.any {
-        it.code in setOf(0x067E, 0x0686, 0x0698, 0x06AF, 0x06A9, 0x06CC)
-    }
-    return when {
-        hasPersianSpecificLetter -> "fa"
-        hasArabicScript -> null
-        hasLatinScript -> "en"
-        else -> null
-    }
-}
-
 private fun containsPersianScript(text: String): Boolean =
     text.any { it.code in 0x0600..0x06FF }
 
@@ -199,7 +183,7 @@ class InterpreterActivity : ComponentActivity() {
                         val phrase = CloudAiClient.transcribeWav(wav, languageCode = null)
                         if (phrase.isBlank()) continue
 
-                        status("Translating automatically…")
+                        status("Identifying language and translating…")
                         val result = detectAndTranslate(phrase)
                         onTurn(result.source.name, phrase, result.target.name, result.text)
 
@@ -235,79 +219,37 @@ class InterpreterActivity : ComponentActivity() {
 
     private suspend fun detectAndTranslate(phrase: String): AutoTranslation {
         val currentPartner = partnerLanguage
-        val fastSourceCode = detectCommonTranslationSourceCode(phrase)
-        if (fastSourceCode != null) {
-            val source = if (fastSourceCode == "fa") defaultPartnerLanguage else englishLanguage
-            val target = if (fastSourceCode == "fa") englishLanguage else currentPartner
-            val targetStyle = if (target.whisperCode == "fa") {
-                "Use natural Afghan Dari wording and Persian script, not Latin transliteration."
-            } else {
-                "Use natural, everyday English."
-            }
-            val instruction = """
-                You are JARVIS's fast, accurate translation engine.
-                Translate the transcript from ${source.name} into ${target.name}.
-                Preserve the exact meaning, names, numbers, questions, politeness, and tone.
-                Do not answer the speaker or add explanations, labels, or quotation marks.
-                $targetStyle
-                Return only the translated text.
-                Transcript:
-                $phrase
-            """.trimIndent()
-            val translation = CloudAiClient.reply(
-                instruction, emptyList(), "under18", responseMode = "translation"
-            ).trim()
-            if (translation.isBlank() || translation.length > 2_500) {
-                throw IllegalStateException("The translation was empty or too long. Please try again.")
-            }
-            if (target.whisperCode == "fa" && !containsPersianScript(translation)) {
-                throw IllegalStateException("JARVIS received the translation but not in Persian script. Please retry.")
-            }
-            if (fastSourceCode != "en") {
-                partnerLanguage = interpreterLanguageForCode(fastSourceCode, source.name)
-            }
-            sessionHistory.add(("[" + source.name + "] " + phrase) to ("[" + target.name + "] " + translation))
-            while (sessionHistory.size > 12) sessionHistory.removeAt(0)
-            return AutoTranslation(source, target, translation)
+        val history = sessionHistory.takeLast(5).joinToString("\n") { turn ->
+            "Earlier source [${turn.first}]: ${turn.second}\nEarlier translation: ${turn.third}"
         }
-        val history = sessionHistory.takeLast(5).joinToString("\n") { pair ->
-            "Earlier source: " + pair.first + "\nEarlier translation: " + pair.second
-        }
-        val instructionTemplate = """
-            You are the language detector and two-way interpreter inside JARVIS.
-            The input is a speech transcript. Detect the language from the transcript itself, not from the user's identity or assumptions.
-            Identify the main language actually spoken. Use its ISO 639-1 two-letter code when possible.
-            Current conversation partner language: __PARTNER_NAME__ (__PARTNER_CODE__).
-            Translation direction:
-            - If the source language is English (en), translate into the current conversation partner language.
-            - If the source language is not English, translate into English. Treat that detected non-English language as the partner language for the next English turn.
-            - For Persian or Dari (fa), use natural Afghan Dari wording when fa is the target. Preserve the speaker's regional wording when fa is the source.
-            Preserve meaning, names, numbers, questions, politeness, and tone. Do not answer the speaker, summarize, or add commentary.
-            If the transcript is too short or ambiguous to identify reliably, return {"error":"uncertain_language"}.
-            Recent conversation context:
-            __HISTORY__
-            Transcript:
-            __PHRASE__
-
-            Return exactly one JSON object and nothing else:
-            {"source_language_code":"fa","source_language_name":"Persian or Dari","target_language_code":"en","translation":"translated sentence"}
-            Use the actual detected language and correct target code. Do not wrap the JSON in Markdown.
+        val detectionPrompt = """
+            You are JARVIS's language-identification engine.
+            Detect the actual language spoken in the transcript below. Do not infer it from the user, accent, location, or conversation partner.
+            Return the ISO 639-1 two-letter language code and its English language name.
+            Current translation partner language: ${currentPartner.name} (${currentPartner.whisperCode}).
+            Use the following direction after detection:
+            - English (en) should translate into the current partner language.
+            - Any other detected language should translate into English.
+            If the language is genuinely unclear, return {"error":"uncertain_language"}.
+            Recent transcript context:
+            ${history.ifBlank { "No earlier turns." }}
+            Exact transcript:
+            ${phrase}
+            
+            Return exactly one JSON object, with no Markdown:
+            {"source_language_code":"fr","source_language_name":"French"}
         """.trimIndent()
-        val instruction = instructionTemplate
-            .replace("__PARTNER_NAME__", currentPartner.name)
-            .replace("__PARTNER_CODE__", currentPartner.whisperCode)
-            .replace("__HISTORY__", history.ifBlank { "No earlier turns." })
-            .replace("__PHRASE__", phrase)
-
-        val raw = CloudAiClient.reply(instruction, emptyList(), "under18")
+        val raw = CloudAiClient.reply(detectionPrompt, emptyList(), "under18")
         val data = parseInterpreterJson(raw)
         if (data.optString("error").isNotBlank()) {
             throw IllegalStateException("JARVIS could not identify that language clearly. Please say a longer sentence.")
         }
 
         val sourceCode = normalizeInterpreterLanguageCode(data.optString("source_language_code"))
-        if (!Regex("^[a-z]{2,3}$").matches(sourceCode)) {
-            throw IllegalStateException("JARVIS could not identify the spoken language. Please try a longer sentence.")
+        if (!Regex("^[a-z]{2,3}$").matches(sourceCode) ||
+            !Locale.getISOLanguages().contains(sourceCode)
+        ) {
+            throw IllegalStateException("JARVIS could not identify a supported language. Please try again.")
         }
 
         val sourceName = data.optString("source_language_name").trim()
@@ -317,21 +259,24 @@ class InterpreterActivity : ComponentActivity() {
             interpreterLanguageForCode(sourceCode, sourceName)
         }
         val target = if (sourceCode == "en") currentPartner else englishLanguage
-        val returnedTargetCode = normalizeInterpreterLanguageCode(data.optString("target_language_code"))
-        if (returnedTargetCode != target.whisperCode) {
-            throw IllegalStateException("JARVIS detected the language but could not confirm the translation direction. Please try again.")
-        }
+        val translation = CloudAiClient.translateText(
+            text = phrase,
+            targetLanguage = target.name,
+            sourceLanguage = source.name,
+            ageGroup = "under18"
+        ).trim()
 
-        val translation = data.optString("translation").trim()
         if (translation.isBlank() || translation.length > 2_500) {
             throw IllegalStateException("The translation was empty or too long. Please try again.")
         }
-
-        if (sourceCode != "en") {
-            partnerLanguage = interpreterLanguageForCode(sourceCode, sourceName)
+        if (target.whisperCode == "fa" && !containsPersianScript(translation)) {
+            throw IllegalStateException("JARVIS received the translation but not in Persian script. Please retry.")
         }
-        sessionHistory.add(("[" + source.name + "] " + phrase) to ("[" + target.name + "] " + translation))
-        while (sessionHistory.size > 12) sessionHistory.removeAt(0)
+
+        if (sourceCode != "en") partnerLanguage = source
+        sessionHistory.add(source.name to phrase)
+        sessionHistory.add(target.name to translation)
+        while (sessionHistory.size > 24) sessionHistory.removeAt(0)
         return AutoTranslation(source, target, translation)
     }
 
