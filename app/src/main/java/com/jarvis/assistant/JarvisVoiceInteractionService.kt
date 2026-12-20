@@ -51,6 +51,16 @@ class JarvisVoiceInteractionService : VoiceInteractionService() {
             }
             return true
         }
+
+        fun hideAssistantSession() {
+            val service = activeService ?: return
+            Handler(Looper.getMainLooper()).post {
+                if (activeService === service) {
+                    runCatching { service.hideSession() }
+                        .onFailure { android.util.Log.w(TAG, "Could not hide the assistant session cleanly.", it) }
+                }
+            }
+        }
     }
 }
 
