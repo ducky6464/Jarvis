@@ -107,7 +107,6 @@ private fun assistantMessage(reply: String): ChatMessage {
 private data class JarvisAction(val type: String, val value: String, val needsConfirmation: Boolean)
 private data class JarvisResponse(val reply: String, val action: JarvisAction?)
 
-private class RemoteImageEditRequired : Exception()
 
 private fun conciseVoiceReply(reply: String): String {
     val cleaned = reply.replace(Regex("""\s+"""), " ").trim()
@@ -489,28 +488,6 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
 
         val commandText = text
         scope.launch {
-            val visualQuery = if (imageUri == null) JarvisVisualSearch.queryFromRequest(commandText) else null
-            if (visualQuery != null) {
-                val visual = runCatching { JarvisVisualSearch.search(visualQuery) }.getOrElse { failure ->
-                    JarvisVisualPayload(
-                        visualQuery,
-                        "Visual search failed: ${failure.message ?: "the search services could not be reached."}",
-                        emptyList(),
-                        emptyList()
-                    )
-                }
-                val resultContext = (visual.images + visual.articles).take(10)
-                    .mapIndexed { index, item ->
-                        "${index + 1}. ${item.title}: ${item.description.take(130)}"
-                    }.joinToString("\n")
-                addConversationTurn(
-                    text,
-                    visual.summary + if (resultContext.isBlank()) "" else "\nSearch results for follow-up questions:\n$resultContext"
-                )
-                callback(JarvisVisualSearch.encode(visual))
-                return@launch
-            }
-
             val commandResponse = localResponse(commandText, JarvisScreenContext.snapshot())
             val normalizedCommand = commandText.trim().lowercase(Locale.ROOT).trimEnd('?', '.', '!', ' ')
             val asksAboutScreen = normalizedCommand in setOf(
@@ -692,7 +669,7 @@ Regex("""(?i)^(?:teach me|explain to me|help me learn|learning mode)\b.*""").mat
                 }.getOrElse { failure ->
                     "Tool failed safely: " + (failure.message ?: "invalid arguments")
                 }
-                if (toolResult.startsWith(GENERATED_IMAGE_PREFIX)) return toolResult
+                if (toolResult.startsWith(GENERATED_IMAGE_PREFIX) || JarvisVisualSearch.decode(toolResult) != null) return toolResult
                 toolMessages.put(
                     org.json.JSONObject()
                         .put("role", "tool")
@@ -831,6 +808,12 @@ Regex("""(?i)^(?:teach me|explain to me|help me learn|learning mode)\b.*""").mat
                 requiredText("entity_id", 80)
             )
 
+            "visual_search" -> {
+                val query = requiredText("query", 200)
+                if (isRestrictedTeenToolTarget(query)) return "I can't search for restricted content."
+                val visual = JarvisVisualSearch.search(query)
+                JarvisVisualSearch.encode(visual)
+            }
             "generate_image" -> {
                 val prompt = requiredText("prompt", 2048)
                 val bytes = CloudAiClient.generateImage(prompt)
@@ -943,77 +926,6 @@ Regex("""(?i)^(?:teach me|explain to me|help me learn|learning mode)\b.*""").mat
         "pc_command" -> connections.pcCommand(action.value)
         "daily_briefing" -> connections.dailyBriefing(JarvisNotificationStore.latest(5))
         else -> "That connected action is not supported."
-    }
-
-    private fun editImageLocally(uri: Uri, prompt: String): Bitmap {
-        // Keep local editing within a predictable memory budget on lower-RAM phones.
-        val source = decodeScaledImage(uri, maxSide = 1536)
-        val command = prompt.lowercase(Locale.ROOT)
-        try {
-            if (Regex("""\b(?:grayscale|greyscale|black and white|black-and-white)\b""").containsMatchIn(command)) {
-                val output = Bitmap.createBitmap(source.width, source.height, Bitmap.Config.ARGB_8888)
-                val matrix = ColorMatrix().apply { setSaturation(0f) }
-                Canvas(output).drawBitmap(source, 0f, 0f, Paint(Paint.ANTI_ALIAS_FLAG).apply { colorFilter = ColorMatrixColorFilter(matrix) })
-                return output
-            }
-            if (Regex("""\bsepia\b""").containsMatchIn(command)) {
-                val output = Bitmap.createBitmap(source.width, source.height, Bitmap.Config.ARGB_8888)
-                val matrix = ColorMatrix(floatArrayOf(
-                    .393f, .769f, .189f, 0f, 0f,
-                    .349f, .686f, .168f, 0f, 0f,
-                    .272f, .534f, .131f, 0f, 0f,
-                    0f, 0f, 0f, 1f, 0f
-                ))
-                Canvas(output).drawBitmap(source, 0f, 0f, Paint(Paint.ANTI_ALIAS_FLAG).apply { colorFilter = ColorMatrixColorFilter(matrix) })
-                return output
-            }
-            if (Regex("""\b(?:brighten|brighter|increase brightness)\b""").containsMatchIn(command) ||
-                Regex("""\b(?:darken|darker|decrease brightness)\b""").containsMatchIn(command)) {
-                val amount = if (Regex("""\b(?:darken|darker|decrease brightness)\b""").containsMatchIn(command)) -35f else 35f
-                val output = Bitmap.createBitmap(source.width, source.height, Bitmap.Config.ARGB_8888)
-                val matrix = ColorMatrix(floatArrayOf(
-                    1f, 0f, 0f, 0f, amount,
-                    0f, 1f, 0f, 0f, amount,
-                    0f, 0f, 1f, 0f, amount,
-                    0f, 0f, 0f, 1f, 0f
-                ))
-                Canvas(output).drawBitmap(source, 0f, 0f, Paint(Paint.ANTI_ALIAS_FLAG).apply { colorFilter = ColorMatrixColorFilter(matrix) })
-                return output
-            }
-            if (Regex("""\b(?:increase|boost|raise) contrast\b""").containsMatchIn(command) ||
-                Regex("""\b(?:reduce|lower) contrast\b""").containsMatchIn(command)) {
-                val factor = if (Regex("""\b(?:reduce|lower) contrast\b""").containsMatchIn(command)) .75f else 1.35f
-                val shift = 128f * (1f - factor)
-                val output = Bitmap.createBitmap(source.width, source.height, Bitmap.Config.ARGB_8888)
-                val matrix = ColorMatrix(floatArrayOf(
-                    factor, 0f, 0f, 0f, shift,
-                    0f, factor, 0f, 0f, shift,
-                    0f, 0f, factor, 0f, shift,
-                    0f, 0f, 0f, 1f, 0f
-                ))
-                Canvas(output).drawBitmap(source, 0f, 0f, Paint(Paint.ANTI_ALIAS_FLAG).apply { colorFilter = ColorMatrixColorFilter(matrix) })
-                return output
-            }
-            if (Regex("""\b(?:rotate|turn) (?:it )?(?:left|counterclockwise)\b""").containsMatchIn(command) ||
-                Regex("""\b(?:rotate|turn) (?:it )?(?:right|clockwise)\b""").containsMatchIn(command)) {
-                val degrees = if (Regex("""\b(?:left|counterclockwise)\b""").containsMatchIn(command)) -90f else 90f
-                val matrix = android.graphics.Matrix().apply { postRotate(degrees) }
-                return Bitmap.createBitmap(source, 0, 0, source.width, source.height, matrix, true)
-            }
-            if (Regex("""\b(?:flip|mirror) (?:it )?(?:horizontally|horizontal)\b""").containsMatchIn(command)) {
-                val matrix = android.graphics.Matrix().apply { preScale(-1f, 1f) }
-                return Bitmap.createBitmap(source, 0, 0, source.width, source.height, matrix, true)
-            }
-            if (Regex("""\b(?:crop|center crop)\b""").containsMatchIn(command)) {
-                val side = minOf(source.width, source.height)
-                val left = (source.width - side) / 2
-                val top = (source.height - side) / 2
-                return Bitmap.createBitmap(source, left, top, side, side).copy(Bitmap.Config.ARGB_8888, false)
-            }
-            throw RemoteImageEditRequired()
-        } finally {
-            source.recycle()
-        }
     }
 
     private fun encodeBitmap(source: Bitmap): String {
