@@ -578,7 +578,7 @@ export default {
         const appBuilderMode = message.startsWith("JARVIS_APP_BUILDER:");
         const advancedMode = /^(JARVIS_MULTI_AGENT:|JARVIS_RESEARCH:|JARVIS_SIMULATION:|JARVIS_CODE_DEBUGGER:|JARVIS_REALITY_CHECK:|JARVIS_DEVELOPER:)/.test(message);
         const complexTask = advancedMode || appBuilderMode;
-        model = complexTask ? XKIRO_REASONING_MODEL : XKIRO_MODEL;
+        model = (toolsEnabled || toolMessages.length > 0 || complexTask) ? XKIRO_REASONING_MODEL : XKIRO_MODEL;
         const translationMaxTokens = Math.min(1400, Math.max(160, Math.ceil(message.length * 0.5)));
         const maxTokens = responseMode === "translation" ? translationMaxTokens
           : responseMode === "voice" ? 96
