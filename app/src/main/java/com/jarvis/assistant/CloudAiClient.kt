@@ -41,7 +41,7 @@ internal object CloudAiClient {
             languageCode?.takeIf { it.isNotBlank() }?.let { setRequestProperty("X-Jarvis-Language", it.take(8)) }
             if (!dialect.isNullOrBlank()) setRequestProperty("X-Jarvis-Dialect", dialect.take(32))
             setRequestProperty("Accept", "application/json")
-            setRequestProperty("User-Agent", "JARVIS-Android/0.27.2")
+            setRequestProperty("User-Agent", "JARVIS-Android/0.28.0")
         }
         try {
             connection.outputStream.use { it.write(audioWav) }
@@ -70,7 +70,7 @@ internal object CloudAiClient {
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json; charset=utf-8")
                 setRequestProperty("Accept", "audio/mpeg, application/json")
-                setRequestProperty("User-Agent", "JARVIS-Android/0.27.2")
+                setRequestProperty("User-Agent", "JARVIS-Android/0.28.0")
             }
             try {
                 // Leave provider-side speed unset so xKiro can send audio chunks as it generates them.
@@ -114,7 +114,7 @@ internal object CloudAiClient {
             doOutput = true
             setRequestProperty("Content-Type", "application/json; charset=utf-8")
             setRequestProperty("Accept", "application/json")
-            setRequestProperty("User-Agent", "JARVIS-Android/0.27.2")
+            setRequestProperty("User-Agent", "JARVIS-Android/0.28.0")
         }
         try {
             val turns = JSONArray()
@@ -145,6 +145,43 @@ internal object CloudAiClient {
     }
 
 
+    suspend fun translateText(
+        text: String,
+        targetLanguage: String,
+        sourceLanguage: String? = null,
+        ageGroup: String = "under18"
+    ): String {
+        val sourceText = text.trim()
+        val target = targetLanguage.trim()
+        require(sourceText.isNotBlank() && sourceText.length <= 2_500) {
+            "Translation text must contain 1 to 2,500 characters."
+        }
+        require(target.isNotBlank() && target.length <= 100) {
+            "Choose a target language before translating."
+        }
+        val source = sourceLanguage?.trim()?.takeIf { it.isNotBlank() }?.take(100)
+        val instruction = buildString {
+            append("Translate the exact source text below into ")
+            append(target)
+            append(". ")
+            if (source != null) {
+                append("The source language is ")
+                append(source)
+                append(". ")
+            } else {
+                append("Detect the source language automatically. ")
+            }
+            append("Preserve the original meaning, names, numbers, tone, and formatting. ")
+            append("For Farsi or Afghan Dari, use Persian/Arabic script, not Latin transliteration. ")
+            append("Return only the translation. Do not answer the source text or add explanations.\n\n")
+            append("SOURCE TEXT:\n")
+            append(sourceText)
+        }
+        return reply(instruction, emptyList(), ageGroup, responseMode = "translation")
+            .trim()
+            .also { require(it.isNotBlank()) { "The translation service returned an empty result." } }
+    }
+
     suspend fun replyWithTools(
         message: String,
         history: List<Pair<String, String>>,
@@ -161,7 +198,7 @@ internal object CloudAiClient {
             doOutput = true
             setRequestProperty("Content-Type", "application/json; charset=utf-8")
             setRequestProperty("Accept", "application/json")
-            setRequestProperty("User-Agent", "JARVIS-Android/0.27.2")
+            setRequestProperty("User-Agent", "JARVIS-Android/0.28.0")
         }
         try {
             val turns = JSONArray()
@@ -229,7 +266,7 @@ internal object CloudAiClient {
             doOutput = true
             setRequestProperty("Content-Type", "application/json; charset=utf-8")
             setRequestProperty("Accept", "image/jpeg, application/json")
-            setRequestProperty("User-Agent", "JARVIS-Android/0.27.2")
+            setRequestProperty("User-Agent", "JARVIS-Android/0.28.0")
         }
         try {
             val payload = JSONObject().put("prompt", prompt.trim())
