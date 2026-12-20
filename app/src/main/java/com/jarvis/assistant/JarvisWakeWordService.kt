@@ -391,14 +391,16 @@ class JarvisWakeWordService : Service() {
                 if (!transcript.isNullOrBlank()) {
                     android.util.Log.i("JARVIS_WAKE", "Wake request transcribed; handing it to the main AI tool router.")
                     audioFile.delete()
-                    val launch = Intent(this@JarvisWakeWordService, MainActivity::class.java)
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                        .putExtra(EXTRA_WAKE_COMMAND, transcript)
-                    if (JarvisAppVisibility.isVisible()) {
-                        val opened = runCatching { startActivity(launch); true }.getOrDefault(false)
-                        if (!opened) showWakeHandoffNotification(null, transcript)
-                    } else {
+                    val assistantArgs = android.os.Bundle().apply {
+                        putBoolean(MainActivity.EXTRA_ASSISTANT_OVERLAY, true)
+                        putString(EXTRA_WAKE_COMMAND, transcript)
+                    }
+                    if (!JarvisVoiceInteractionService.requestAssistantSession(assistantArgs)) {
+                        // The Android assistant role has not been granted yet. Keep
+                        // the existing notification handoff as a compatibility fallback.
                         showWakeHandoffNotification(null, transcript)
+                    } else {
+                        updateWakeStatus("Assistant voice session active")
                     }
                 } else {
                     handoffWakeAudioToApp(commandAudioPath)
@@ -410,18 +412,18 @@ class JarvisWakeWordService : Service() {
     }
 
     private fun handoffWakeAudioToApp(commandAudioPath: String?) {
-        val launch = Intent(this, MainActivity::class.java)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-        if (commandAudioPath.isNullOrBlank()) {
-            launch.putExtra(EXTRA_START_VOICE_SESSION, true)
-        } else {
-            launch.putExtra(EXTRA_WAKE_AUDIO_PATH, commandAudioPath)
+        val assistantArgs = android.os.Bundle().apply {
+            putBoolean(MainActivity.EXTRA_ASSISTANT_OVERLAY, true)
+            if (commandAudioPath.isNullOrBlank()) {
+                putBoolean(EXTRA_START_VOICE_SESSION, true)
+            } else {
+                putString(EXTRA_WAKE_AUDIO_PATH, commandAudioPath)
+            }
         }
-        if (JarvisAppVisibility.isVisible()) {
-            val opened = runCatching { startActivity(launch); true }.getOrDefault(false)
-            if (!opened) showWakeHandoffNotification(commandAudioPath)
-        } else {
+        if (!JarvisVoiceInteractionService.requestAssistantSession(assistantArgs)) {
             showWakeHandoffNotification(commandAudioPath)
+        } else {
+            updateWakeStatus("Assistant voice session active")
         }
     }
 
