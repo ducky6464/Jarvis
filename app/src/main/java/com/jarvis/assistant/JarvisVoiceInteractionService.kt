@@ -53,13 +53,7 @@ class JarvisVoiceInteractionService : VoiceInteractionService() {
         }
 
         fun hideAssistantSession() {
-            val service = activeService ?: return
-            Handler(Looper.getMainLooper()).post {
-                if (activeService === service) {
-                    runCatching { service.hideSession() }
-                        .onFailure { android.util.Log.w(TAG, "Could not hide the assistant session cleanly.", it) }
-                }
-            }
+            JarvisVoiceSession.hideActive()
         }
     }
 }
@@ -74,6 +68,8 @@ class JarvisVoiceSessionService : VoiceInteractionSessionService() {
  * underneath visible instead of bringing the normal JARVIS chat screen forward.
  */
 class JarvisVoiceSession(context: Context) : VoiceInteractionSession(context) {
+    init { activeSession = this }
+
     override fun onPrepareShow(args: Bundle?, showFlags: Int) {
         super.onPrepareShow(args, showFlags)
         // This must happen before onShow so Android does not create a second
@@ -112,5 +108,17 @@ class JarvisVoiceSession(context: Context) : VoiceInteractionSession(context) {
 
     companion object {
         const val EXTRA_SCREENSHOT_PATH = "jarvis_assistant_screenshot_path"
+
+        @Volatile private var activeSession: JarvisVoiceSession? = null
+
+        fun hideActive() {
+            val session = activeSession ?: return
+            Handler(Looper.getMainLooper()).post {
+                if (activeSession === session) {
+                    runCatching { session.hide() }
+                        .onFailure { android.util.Log.w("JARVIS_ASSISTANT", "Could not hide the assistant session cleanly.", it) }
+                }
+            }
+        }
     }
 }
