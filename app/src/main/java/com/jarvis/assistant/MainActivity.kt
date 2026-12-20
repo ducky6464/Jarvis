@@ -238,7 +238,7 @@ open class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 onFileSelected = { uri, callback -> summarizeDocument(uri, callback) },
                 onImportChatGPT = { uri, callback ->
                     scope.launch {
-                        val result = runCatching { withContext(Dispatchers.IO) { ChatGPTArchiveStore.import(applicationContext, uri) } }
+                        val result = runCatching { withContext(Dispatchers.IO) { ChatGPTArchiveStore.importArchive(applicationContext, uri) } }
                         callback(result.fold(
                             { "Imported ${it.conversations} ChatGPT conversations and ${it.messages} messages. They are encrypted and stored locally on this phone." },
                             { "ChatGPT history import failed: ${it.message ?: "unknown error"}" }
