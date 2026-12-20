@@ -536,6 +536,9 @@ class JarvisWakeWordService : Service() {
 
     override fun onDestroy() {
         destroyed = true
+        if (getSharedPreferences("jarvis_settings", MODE_PRIVATE).getBoolean("wake_enabled", false)) {
+            updateWakeStatus("Error: wake listener service stopped unexpectedly")
+        }
         handler.removeCallbacksAndMessages(null)
         serviceScope.cancel()
         getSystemService(NotificationManager::class.java).cancel(RESULT_NOTIFICATION_ID)
