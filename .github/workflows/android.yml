@@ -194,6 +194,7 @@ jobs:
           target: google_apis
           arch: x86_64
           profile: pixel_2
+          disk-size: 4096M
           disable-animations: true
           script: |
             mkdir -p artifacts
