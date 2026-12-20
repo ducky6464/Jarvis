@@ -86,7 +86,20 @@ const ANDROID_TOOLS = [
   { type: "function", function: { name: "set_volume", description: "Set Android media volume to a percentage. Use when the user explicitly asks to change the phone's media volume.", parameters: { type: "object", properties: { percent: { type: "integer", minimum: 0, maximum: 100 } }, required: ["percent"] } } },
   { type: "function", function: { name: "set_brightness", description: "Set Android screen brightness to a percentage. Use when the user explicitly asks to change screen brightness. Android may ask the user to grant write-settings permission first.", parameters: { type: "object", properties: { percent: { type: "integer", minimum: 1, maximum: 100 } }, required: ["percent"] } } },
   { type: "function", function: { name: "read_clipboard", description: "Read the current clipboard text. Call only when the user explicitly asks JARVIS to read or inspect their clipboard. Never read it merely as background context.", parameters: { type: "object", properties: {}, additionalProperties: false } } },
-  { type: "function", function: { name: "home_assistant", description: "Control an allowed Home Assistant light, switch, or scene when a Home Assistant connection is configured. Use only when the user explicitly requests the smart-home action. Supported services are light/turn_on, light/turn_off, switch/turn_on, switch/turn_off, and scene/turn_on.", parameters: { type: "object", properties: { service: { type: "string", enum: ["light/turn_on", "light/turn_off", "switch/turn_on", "switch/turn_off", "scene/turn_on"] }, entity_id: { type: "string", description: "Home Assistant entity ID, such as light.living_room." } }, required: ["service", "entity_id"] } } }
+  { type: "function", function: { name: "home_assistant", description: "Control an allowed Home Assistant light, switch, or scene when a Home Assistant connection is configured. Use only when the user explicitly requests the smart-home action. Supported services are light/turn_on, light/turn_off, switch/turn_on, switch/turn_off, and scene/turn_on.", parameters: { type: "object", properties: { service: { type: "string", enum: ["light/turn_on", "light/turn_off", "switch/turn_on", "switch/turn_off", "scene/turn_on"] }, entity_id: { type: "string", description: "Home Assistant entity ID, such as light.living_room." } }, required: ["service", "entity_id"] } } },
+  { type: "function", function: { name: "generate_image", description: "Generate a brand-new image for the user. Use this whenever the user asks to create, draw, make, generate, or produce an image, photo, picture, illustration, or artwork. Understand the full natural-language request and convert it into a clear visual prompt. Do not require a particular phrase. Do not claim an image exists unless the tool succeeds.", parameters: { type: "object", properties: { prompt: { type: "string", description: "Detailed visual prompt for the new image. Maximum 2,048 characters." } }, required: ["prompt"] } } },
+  { type: "function", function: { name: "edit_image", description: "Edit or transform an image that the user attached to this message. Use this when the user asks to change, restyle, replace, add, or remove something in the attached image. The Android app supplies the attached image automatically. Do not call when no image is attached.", parameters: { type: "object", properties: { prompt: { type: "string", description: "Specific requested changes to make to the attached image. Maximum 2,048 characters." } }, required: ["prompt"] } } },
+  { type: "function", function: { name: "translate_text", description: "Translate exact user-provided text into a requested language. Use for translation requests in any natural wording, including single words, sentences, and longer passages. Do not answer or explain the source text. If the target language is missing or unclear, ask the user instead of guessing.", parameters: { type: "object", properties: { text: { type: "string", description: "Exact text to translate." }, target_language: { type: "string", description: "Target language, including regional form when requested, such as Afghan Dari or Iranian Farsi." }, source_language: { type: "string", description: "Optional source language. Leave empty to detect it automatically." } }, required: ["text", "target_language"] } } },
+  { type: "function", function: { name: "set_speech_language", description: "Change the language JARVIS uses for speech recognition and its local spoken reply voice. Use when the user asks to change the speech language. This does not change the AI's chat language.", parameters: { type: "object", properties: { language: { type: "string", description: "Language or locale, such as British English, English UK, Farsi, or Afghan Dari." } }, required: ["language"] } } },
+  { type: "function", function: { name: "speak_text", description: "Speak a specific short phrase aloud through the phone's current JARVIS voice. Use when the user asks JARVIS to say or read text aloud.", parameters: { type: "object", properties: { text: { type: "string", description: "Exact text to speak, up to 500 characters." } }, required: ["text"] } } },
+  { type: "function", function: { name: "run_diagnostics", description: "Run JARVIS's built-in app and service diagnostics and return the actual reported status. Use when the user asks to check, test, or diagnose JARVIS itself.", parameters: { type: "object", properties: {}, additionalProperties: false } } } ,
+  { type: "function", function: { name: "local_utility", description: "Run a supported on-device utility, including arithmetic, unit conversion, and personal task-list operations. Use only for those utility tasks. Pass the original request so the local utility can validate it. Do not use for phone controls or web searches.", parameters: { type: "object", properties: { request: { type: "string", description: "The exact calculation, conversion, or task-list request." } }, required: ["request"] } } },
+  { type: "function", function: { name: "manage_memory", description: "Manage JARVIS's private on-device saved facts, safe skills, and phrase shortcuts. Use when the user asks to remember or forget information, show memories, or manage a saved skill or shortcut. Preserve the user's requested text exactly and do not invent saved facts.", parameters: { type: "object", properties: { request: { type: "string", description: "The user's exact memory, skill, or shortcut management request." } }, required: ["request"] } } },
+  { type: "function", function: { name: "manage_routines", description: "Create, list, run, or delete a saved JARVIS routine, or orchestrate a short safe sequence of actions. Use for routine and multi-step workflow requests. The app validates each step and stops before sensitive actions.", parameters: { type: "object", properties: { request: { type: "string", description: "The user's exact routine or multi-step request." } }, required: ["request"] } } },
+  { type: "function", function: { name: "run_saved_skill", description: "Run an existing safe JARVIS skill by its saved name. Use only when the user asks to run a skill they previously saved.", parameters: { type: "object", properties: { name: { type: "string", description: "Exact saved skill name." } }, required: ["name"] } } },
+  { type: "function", function: { name: "clear_conversation_context", description: "Clear JARVIS's temporary in-memory conversation context on this device. Use only when the user asks to clear or forget the current conversation context.", parameters: { type: "object", properties: {}, additionalProperties: false } } },
+  { type: "function", function: { name: "list_capabilities", description: "Return the actual list of capabilities installed in this JARVIS app. Use when the user asks what JARVIS can do or asks to list its features.", parameters: { type: "object", properties: {}, additionalProperties: false } } },
+  { type: "function", function: { name: "suggest_next_action", description: "Give a lightweight suggestion based on JARVIS's local activity predictor. Use only when the user asks what they should do next or asks for a next-action suggestion.", parameters: { type: "object", properties: {}, additionalProperties: false } } }
 ];
 const ANDROID_TOOL_NAMES = new Set(ANDROID_TOOLS.map(tool => tool.function.name));
 
@@ -189,7 +202,7 @@ export default {
       imageGenerationModel: IMAGE_MODEL,
       imageEditingProvider: "cloudflare-workers-ai",
       imageEditingModel: IMAGE_EDIT_MODEL,
-      version: "0.27.2"
+      version: "0.28.0"
     });
     if (request.method === "POST" && ["/image/generate", "/image/edit"].includes(url.pathname)) {
       const editing = url.pathname === "/image/edit";
@@ -515,7 +528,7 @@ export default {
         : "Add a message or an image. Messages can be up to 3,000 characters." }, 400);
       const ageGroup = body?.ageGroup === "adult" ? "adult" : "under18";
       const responseMode = String(body?.responseMode || "").trim().toLowerCase();
-      const toolsEnabled = body?.allowTools !== false && responseMode !== "translation" && !image;
+      const toolsEnabled = body?.allowTools !== false && responseMode !== "translation";
       let toolMessages;
       try {
         toolMessages = validateToolMessages(body?.toolMessages);
@@ -555,12 +568,21 @@ export default {
             { type: "text", text: visualPrompt }
           ] }
         ];
-        result = await requestXKiro(env, {
+        const visionPayload = {
           model: XKIRO_MODEL,
           messages,
-          max_tokens: 180,
+          max_tokens: toolsEnabled ? 700 : 180,
           temperature: 0.1
-        });
+        };
+        if (toolsEnabled) {
+          // The vision model receives the same real function tools, so it can
+          // choose edit_image after inspecting the supplied reference image.
+          visionPayload.tools = ANDROID_TOOLS;
+          visionPayload.tool_choice = "auto";
+          visionPayload.parallel_tool_calls = false;
+          visionPayload.reasoning_effort = "none";
+        }
+        result = await requestXKiro(env, visionPayload);
       } else {
         const modeGuidance = responseMode === "translation"
           ? "\nTRANSLATION MODE: Translate the user's exact source text into the requested target language. Return only the translation in its normal writing system. Never answer the source phrase, explain it, or substitute an English paraphrase."
