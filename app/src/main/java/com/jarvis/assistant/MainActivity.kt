@@ -80,18 +80,18 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 private const val GENERATED_IMAGE_PREFIX = "JARVIS_GENERATED_IMAGE:"
+private const val VOICE_SESSION_STARTED_PREFIX = "JARVIS_VOICE_SESSION_STARTED"
+private const val VOICE_SESSION_ENDED_PREFIX = "JARVIS_VOICE_SESSION_ENDED"
+
+private object JarvisVoiceSessionState {
+    @Volatile var active: Boolean = false
+}
 
 private data class ChatMessage(
     val text: String,
     val fromUser: Boolean,
     val visualPayload: JarvisVisualPayload? = null,
     val generatedImage: Bitmap? = null
-)
-
-private data class ChatTranslationRequest(
-    val phrase: String,
-    val languageTag: String,
-    val languageName: String
 )
 
 private fun containsPersianCharacters(value: String): Boolean =
@@ -113,7 +113,6 @@ private fun assistantMessage(reply: String): ChatMessage {
 private data class JarvisAction(val type: String, val value: String, val needsConfirmation: Boolean)
 private data class JarvisResponse(val reply: String, val action: JarvisAction?)
 
-private class RemoteImageEditRequired : Exception()
 
 private fun conciseVoiceReply(reply: String): String {
     val cleaned = reply.replace(Regex("""\s+"""), " ").trim()
@@ -490,302 +489,14 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private lateinit var predictor: JarvisPredictor
     private lateinit var utilities: JarvisUtilities
 
-    private fun findTranslationRequest(text: String): ChatTranslationRequest? {
-        val match = Regex("""(?i)^(?:(?:what(?:['’]s)?(?:\s+is)?|how\s+do\s+you\s+say|translate)\s+)?(.+?)\s+(?:in|to|into)\s+([a-z][a-z -]*)[?.!]*$""")
-            .matchEntire(text.trim()) ?: return null
-        var phrase = match.groupValues[1].trim()
-        val languageText = match.groupValues[2].trim()
-        if (phrase.isBlank() || languageText.isBlank()) return null
-        phrase = phrase.replace(Regex("""(?i)^ur\b"""), "your")
-        val tag = languageTagFor(languageText)
-        val languageCode = Locale.forLanguageTag(tag).language.lowercase(Locale.ROOT)
-        if (!Locale.getISOLanguages().contains(languageCode)) return null
-        val name = when (tag.lowercase(Locale.ROOT)) {
-            "fa-ir" -> "Iranian Farsi"
-            "fa-af" -> "Afghan Dari"
-            else -> languageText
-        }
-        return ChatTranslationRequest(phrase, tag, name)
-    }
-
-    private fun imageEditPrompt(text: String): String? {
-        val patterns = listOf(
-            Regex("""(?i)^(?:please\s+)?(?:edit|modify|change|redesign|transform)\s+(?:this|the)\s+(?:image|picture|photo)\s*(?::|to|by)?\s*(.+)$"""),
-            Regex("""(?i)^(?:please\s+)?(?:turn|make)\s+(?:this|the)\s+(?:image|picture|photo)\s+(?:into|look like|in)\s+(.+)$"""),
-            Regex("""(?i)^replace the background(?: with)?\s+(.+)$""")
-        )
-        return patterns.firstNotNullOfOrNull { pattern ->
-            pattern.matchEntire(text.trim())?.groupValues?.get(1)?.trim()?.takeIf { it.isNotBlank() }
-        }?.take(2048)
-    }
-
-    private fun imageGenerationPrompt(text: String): String? {
-        val patterns = listOf(
-            Regex("""(?i)^(?:please\s+)?(?:generate|create|make)\s+(?:me\s+)?(?:an?\s+)?(?:image|picture|photo|illustration|artwork|drawing)\s+(?:of|showing|with)\s+(.+?)[?.!]*$"""),
-            Regex("""(?i)^(?:please\s+)?(?:generate|create|make)\s+(?:me\s+)?(?:an?\s+)?(?:image|picture|photo|illustration|artwork|drawing)\s*[:\-]\s*(.+?)[?.!]*$"""),
-            Regex("""(?i)^(?:please\s+)?draw\s+(?:me\s+)?(.+?)[?.!]*$""")
-        )
-        return patterns.firstNotNullOfOrNull { pattern ->
-            pattern.matchEntire(text.trim())?.groupValues?.get(1)?.trim()?.takeIf { it.isNotBlank() }
-        }?.take(2048)
-    }
-
     private fun handleMessage(text: String, imageUri: Uri?, callback: (String) -> Unit, fastVoice: Boolean = false) {
-        if (imageUri == null) {
-            val translation = findTranslationRequest(text)
-            if (translation != null) {
-                scope.launch {
-                    try {
-                        callback("Translating into " + translation.languageName + "…")
-                        val instruction = """
-                            This is a translation request, not a question to answer.
-                            Translate the exact English phrase below into {LANGUAGE} ({TAG}).
-                            Use the normal writing system for that language. For Farsi or Dari, write Persian/Arabic script, not Latin transliteration.
-                            Return only the translated phrase. Do not explain it, answer it, quote the English, or add a language label.
-                            Exact phrase: {PHRASE}
-                        """.trimIndent()
-                            .replace("{LANGUAGE}", translation.languageName)
-                            .replace("{TAG}", translation.languageTag)
-                            .replace("{PHRASE}", translation.phrase)
-                        val ageGroup = getSharedPreferences("jarvis_settings", MODE_PRIVATE)
-                            .getString("age_group", "under18") ?: "under18"
-                        val result = CloudAiClient.reply(
-                            instruction, emptyList(), ageGroup, responseMode = "translation"
-                        ).trim()
-                        if (translation.languageTag.startsWith("fa", ignoreCase = true) &&
-                            !containsPersianCharacters(result)
-                        ) {
-                            throw IllegalStateException("The translation service did not return Farsi text. Please retry.")
-                        }
-                        addConversationTurn(text, result)
-                        callback(result)
-                    } catch (failure: Exception) {
-                        callback("Translation failed: " + (failure.message ?: "unknown error"))
-                    }
-                }
-                return
-            }
-
-            val imagePrompt = imageGenerationPrompt(text)
-            if (!imagePrompt.isNullOrBlank()) {
-                scope.launch {
-                    callback("Generating your image…")
-                    try {
-                        val bytes = CloudAiClient.generateImage(imagePrompt)
-                        val encoded = Base64.encodeToString(bytes, Base64.NO_WRAP)
-                        addConversationTurn(text, "Generated image: " + imagePrompt.take(160))
-                        callback(GENERATED_IMAGE_PREFIX + encoded)
-                    } catch (failure: Exception) {
-                        JarvisErrorReporter.report(
-                            applicationContext,
-                            "Image generation",
-                            failure,
-                            "Check the Worker FLUX model binding and free daily Workers AI allowance.",
-                            stage = "image_generation"
-                        )
-                        callback("Image generation failed: " + (failure.message ?: "unknown error"))
-                    }
-                }
-                return
-            }
-        }
-
-        // Spoken-output commands are handled locally instead of being sent to cloud AI.
-        val spokenRequest = text.trim()
-            .replace(Regex("""[,;:]+"""), " ")
-            .replace(Regex("""\s+"""), " ")
-        val sayMatch = Regex("""(?i)^(?:please\s+)?(?:(?:can|could|will)\s+you\s+)?(?:say|speak)\s+(.+?)[?.!]*$""").matchEntire(spokenRequest)
-        val badWordRequest = Regex("""(?i)^(?:please\s+)?(?:(?:can|could|will)\s+you\s+)?(?:say|tell me|give me)\s+(?:a\s+)?(?:bad|swear|curse)\s+word[?.!]*$""").matches(spokenRequest)
-        if (badWordRequest) {
-            val result = speakRequestedPhrase("Damn.")
-            callback(result)
-            addConversationTurn(text, "Damn.")
-            return
-        }
-        if (sayMatch != null) {
-            val requested = sayMatch.groupValues[1].trim().trimEnd('.', '?', '!')
-                .replace(Regex("""(?i)^the\s+word\s+"""), "")
-            val phrase = when (requested.lowercase(Locale.ROOT)) {
-                "fack", "fak", "the f word", "f word" -> "fuck"
-                else -> requested
-            }
-            if (phrase.isNotBlank() && phrase.length <= 300) {
-                val result = speakRequestedPhrase(phrase)
-                callback(result)
-                addConversationTurn(text, phrase)
-                return
-            }
-        }
-        val languageMatch = Regex("(?i)^set (?:my )?(?:speech )?language to (.+)$").matchEntire(text.trim())
-        if (languageMatch != null) {
-            val requested = languageMatch.groupValues[1].trim()
-            val tag = languageTagFor(requested)
-            val locale = Locale.forLanguageTag(tag)
-            getSharedPreferences("jarvis_settings", MODE_PRIVATE).edit().putString("speech_language", tag).apply()
-            val voiceAvailable = (tts?.isLanguageAvailable(locale) ?: TextToSpeech.LANG_NOT_SUPPORTED) >= TextToSpeech.LANG_AVAILABLE
-            callback(if (voiceAvailable) "Speech input and spoken replies set to $tag, when supported by your Android speech provider." else "Speech input language set to $tag. Android does not currently have a matching TTS voice, so replies may remain text-only until you install one.")
-            return
-        }
-        val normalizedLocalRequest = text.trim().lowercase(Locale.ROOT)
-        val diagnosticRequest = normalizedLocalRequest in setOf(
-            "run diagnostics", "run diagnostic", "self diagnostic", "self diagnostics",
-            "check jarvis system", "diagnose jarvis", "diagnose yourself",
-            "check yourself", "check your systems", "check your system",
-            "test your systems", "test your system", "run a system check",
-            "run a self check", "check if you are working", "check if everything is working",
-            "check your abilities", "check your capabilities", "what is wrong with jarvis",
-            "is jarvis working", "are you working properly"
-        ) || Regex("""(?i)^(?:please\\s+)?(?:run|do|perform)\\s+(?:a\\s+)?(?:full\\s+)?(?:self[- ]?)?(?:diagnostic|diagnostics|system check|system test)[?.!]*$""").matches(text.trim())
-        if (diagnosticRequest) {
-            callback(JarvisDiagnostics.report(this, ttsReady))
-            return
-        }
-        val deviceStatusRequest = normalizedLocalRequest in setOf(
-            "device status", "system status", "phone status", "check device health",
-            "check phone resources", "how much ram is available", "how much storage is free",
-            "check my battery", "check battery and storage", "check my phone",
-            "analyze my phone", "check phone health", "how is my phone doing"
-        )
-        if (deviceStatusRequest) {
-            callback(JarvisSystemIntelligence.snapshot(this))
-            return
-        }
-
-        val utilityReply = utilities.process(text)
-        if (utilityReply != null) {
-            addConversationTurn(text, utilityReply)
-            callback(utilityReply)
-            return
-        }
-        if (normalizedLocalRequest in setOf("what should i do now", "predict my next action")) {
-            callback(predictor.suggestion())
-            return
-        }
-        if (normalizedLocalRequest in setOf(
-                "what can you do", "what are your abilities", "what are your capabilities",
-                "list your abilities", "list your capabilities", "show me your features",
-                "show me 100 capabilities", "show your 100 capabilities", "list 100 capabilities"
-            )) {
-            callback(
-                JarvisCapabilityCatalog.directoryText() +
-                "\n\nANDROID FEATURES ALREADY IN THE APP\n" +
-                "Voice wake word and multi-turn voice sessions; online xKiro voice with Android TTS backup; live camera/image understanding; visual web-reference search; web search links; app launching; supported phone settings; alarms, timers and reminders; private on-device memory; routines; task lists; calculator and unit conversion; notifications and calendar briefing; accessibility-based screen guidance; and optional Home Assistant or PC companion connections. Some features need Android permissions or connection setup."
-            )
-            return
-        }
         predictor.record(text.trim().lowercase(Locale.ROOT))
-        if (text.trim().lowercase(Locale.ROOT) in setOf("clear conversation context", "forget this conversation context", "clear chat context")) {
-            synchronized(recentConversation) { recentConversation.clear() }
-            
-            val reply = "Cleared JARVIS's short-term conversation context. Saved facts and skill notes were not changed."
-            callback(reply)
-            return
-        }
-        val skillSteps = brain.resolveSkill(text)
-        if (skillSteps != null) {
-            if (skillSteps.isEmpty()) callback("I couldn't find that skill, or it no longer passes the safe-command checks.")
-            else scope.launch { callback("Running your saved skill.\n" + executeSafeSteps(skillSteps)) }
-            return
-        }
-        val automationResult = automation.process(text)
-        if (automationResult.handled) {
-            if (automationResult.steps.isEmpty()) callback(automationResult.reply)
-            else scope.launch {
-                callback(automationResult.reply + "\n" + executeSafeSteps(automationResult.steps))
-            }
-            return
-        }
-        val memoryResult = brain.process(text)
-        if (memoryResult.handled) {
-            addConversationTurn(text, memoryResult.reply)
-            callback(memoryResult.reply)
-            return
-        }
-        val commandText = brain.resolveLearnedPhrase(text) ?: text
-        scope.launch {
-            val visualQuery = if (imageUri == null) JarvisVisualSearch.queryFromRequest(commandText) else null
-            if (visualQuery != null) {
-                val visual = runCatching { JarvisVisualSearch.search(visualQuery) }.getOrElse { failure ->
-                    JarvisVisualPayload(
-                        visualQuery,
-                        "Visual search failed: ${failure.message ?: "the search services could not be reached."}",
-                        emptyList(),
-                        emptyList()
-                    )
-                }
-                val resultContext = (visual.images + visual.articles).take(10)
-                    .mapIndexed { index, item ->
-                        "${index + 1}. ${item.title}: ${item.description.take(130)}"
-                    }.joinToString("\n")
-                addConversationTurn(
-                    text,
-                    visual.summary + if (resultContext.isBlank()) "" else "\nSearch results for follow-up questions:\n$resultContext"
-                )
-                callback(JarvisVisualSearch.encode(visual))
-                return@launch
-            }
 
-            val commandResponse = localResponse(commandText, JarvisScreenContext.snapshot())
-            val normalizedCommand = commandText.trim().lowercase(Locale.ROOT).trimEnd('?', '.', '!', ' ')
-            val asksAboutScreen = normalizedCommand in setOf(
-                "what's on my screen", "what is on my screen", "what am i looking at",
-                "what app is open", "which app is open", "describe my screen",
-                "read my screen", "look at my screen", "analyze my screen",
-                "what does my screen show", "what is this app showing",
-                "help me navigate this app", "guide me through this app",
-                "what should i tap next", "where should i tap", "how do i use this app"
-            ) || normalizedCommand.contains("what's on the screen") ||
-                normalizedCommand.contains("what is on the screen") ||
-                normalizedCommand.contains("describe this screen") ||
-                normalizedCommand.contains("what am i seeing on") ||
-                normalizedCommand.contains("help me navigate") ||
-                normalizedCommand.contains("what should i tap")
-            val screenContext = if (asksAboutScreen) JarvisScreenContext.snapshot() else ""
-            val capturedScreen = if (asksAboutScreen && imageUri == null) {
-                JarvisAccessibilityService.captureScreenshot()
-            } else null
+        val commandText = text
+        scope.launch {
             val imageData = imageUri?.let { runCatching { encodeImage(it) }.getOrNull() }
-                ?: capturedScreen?.let { bitmap ->
-                    runCatching { encodeBitmap(bitmap) }.getOrNull().also { bitmap.recycle() }
-                }
             if (imageUri != null && imageData == null) {
                 callback("I couldn't read that image. Try choosing another picture.")
-                return@launch
-            }
-            val editPrompt = imageEditPrompt(commandText)
-            if (imageUri != null && !editPrompt.isNullOrBlank()) {
-                callback("Editing your image…")
-                try {
-                    val encoded = try {
-                        val edited = withContext(Dispatchers.IO) { editImageLocally(imageUri, editPrompt) }
-                        try {
-                            Base64.encodeToString(
-                                Base64.decode(encodeBitmap(edited).substringAfter(","), Base64.DEFAULT),
-                                Base64.NO_WRAP
-                            )
-                        } finally {
-                            edited.recycle()
-                        }
-                    } catch (_: RemoteImageEditRequired) {
-                        // FLUX.2 klein accepts reference images smaller than 512x512.
-                        // Keep simple filters local and send only unsupported creative edits
-                        // to the existing free Cloudflare Workers AI image-edit route.
-                        val referenceImage = encodeImage(imageUri, maxSide = 511)
-                        val editedBytes = CloudAiClient.editImage(editPrompt, referenceImage)
-                        Base64.encodeToString(editedBytes, Base64.NO_WRAP)
-                    }
-                    addConversationTurn(text, "Edited image: " + editPrompt.take(160))
-                    callback(GENERATED_IMAGE_PREFIX + encoded)
-                } catch (failure: Exception) {
-                    JarvisErrorReporter.report(
-                        applicationContext,
-                        "Image editing",
-                        failure,
-                        "Check the selected image format, available memory, and local image-edit operation.",
-                        stage = "image_editing"
-                    )
-                    callback("Image editing failed: " + (failure.message ?: "unknown error"))
-                }
                 return@launch
             }
             val normalizedAiRequest = commandText.trim()
@@ -797,18 +508,10 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             val capabilityPrompt = JarvisCapabilityCatalog.promptFor(commandText)
             val aiPrompt = when {
                 capabilityPrompt != null -> capabilityPrompt
-                asksAboutScreen -> {
-                    val visualNote = if (imageData == null) "\nA visual screenshot was not available. Do not guess about icons, images, layout, or other visual details."
-                        else "\nA screenshot of the current phone display is attached. Describe only what is visibly shown."
-                    val navigatorInstruction = if (normalizedCommand.contains("navigate") || normalizedCommand.contains("guide me") ||
-                        normalizedCommand.contains("tap") || normalizedCommand.contains("how do i use")) {
-                        "\nAct as JARVIS Visual App Navigator. Explain the next 1-3 steps using visible labels only. If a button is unclear, say so. Do not claim to tap anything. The user can ask JARVIS to tap a visible label separately."
-                    } else ""
-                    if (screenContext.isBlank()) "$commandText$visualNote$navigatorInstruction"
-                    else "$commandText\n\nCurrent app and visible text from Android Accessibility:\n$screenContext$visualNote$navigatorInstruction"
-                }
                 isMultiAgentRequest ->
                     "JARVIS_MULTI_AGENT: Coordinate five specialist roles: researcher, planner, analyst, implementer, and critical reviewer. Each role contributes concise findings. The reviewer checks unsupported claims, missing steps, and contradictions. Combine the work into one practical answer. Be honest: this is a structured multi-role reasoning workflow in one AI request, not separate background models. User task: $commandText"
+                Regex("""(?i)\b(fact check|fact-check|verify this claim|check if this is true|is this actually true|reality check)\b""").containsMatchIn(normalizedAiRequest) ->
+                    "JARVIS_REALITY_CHECK: Verify the user's claim using the available web-search tool. Search authoritative sources, distinguish evidence from uncertainty, and do not claim verification without returned sources. Claim: $commandText"
                 isResearchRequest ->
                     "JARVIS_RESEARCH: Produce a source-grounded report from supplied search excerpts. Separate facts from uncertainty, include source titles and URLs, compare evidence, and state what remains unconfirmed. Never invent sources or claim broader web coverage than supplied. Research request: $commandText"
                 isSimulationRequest ->
@@ -819,91 +522,48 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     "JARVIS_APP_BUILDER: Design a starter Android app. Give a project structure, key screens, a simple data model, and a compact Kotlin + Jetpack Compose example. Do not claim it was compiled, installed, or published. User request: $commandText"
                 Regex("""(?i).*(?:playlist|songs like|recommend music|music recommendations).*""").matches(commandText.trim()) ->
                     "Act as JARVIS Music Intelligence. Recommend music that matches the request, explain the choices briefly, and organize a short playlist. Do not claim to identify audio you cannot access. Request: $commandText"
-                Regex("""(?i)^(?:translate|what is .+ in)\b.*""").matches(commandText.trim()) ->
-                    "Act as JARVIS translator. Translate the user request accurately. Preserve names and meaning. If no target language is given, ask which language. Request: $commandText"
                 Regex("""(?i)^(?:teach me|explain to me|help me learn|learning mode)\b.*""").matches(commandText.trim()) ->
                     "Act as JARVIS Learning Mode. Teach the requested topic in small steps using simple explanations, examples, and a short check for understanding. Avoid giving a huge lecture. Request: $commandText"
                 Regex("""(?i)^(?:plan|start|create|build|organize) (?:a )?(?:project|mission)\b.*""").matches(commandText.trim()) ->
                     "Act as JARVIS Mission Control. Turn the goal into a practical numbered plan, identify the first action, track constraints, and do not claim to execute tasks that the app cannot actually perform. Goal: $commandText"
-                commandText.contains("this app", ignoreCase = true) || commandText.contains("current app", ignoreCase = true) || commandText.contains("what am I doing", ignoreCase = true) ->
-                    "$commandText\n\nCurrent Android app context (may be incomplete):\n${JarvisScreenContext.snapshot()}\nUse only the supplied context and say when it is unavailable."
                 else -> "Reply in the same language as the user's message whenever possible. Understand multilingual text and answer naturally. Request: $commandText"
             }
-            val deterministicCommand =
-                normalizedCommand in setOf("time", "date", "help") ||
-                normalizedCommand.contains("what time") ||
-                normalizedCommand.contains("what date") ||
-                normalizedCommand.contains("today's date") ||
-                normalizedCommand in setOf("what song is playing", "identify the song playing", "what music is playing") ||
-                Regex("""^(?:please\s+)?(?:can you\s+)?(?:say|speak|read aloud)\s+.+$""", RegexOption.IGNORE_CASE).matches(commandText.trim())
-
-            val response = if (deterministicCommand && imageData == null) {
-                commandResponse
-            } else {
-                val ageGroup = getSharedPreferences("jarvis_settings", MODE_PRIVATE).getString("age_group", "under18") ?: "under18"
-                val generated = runCatching {
-                    if (isRealityCheckRequest) connections.researchAndSummarize(commandText) { evidencePrompt ->
-                        CloudAiClient.reply("JARVIS_REALITY_CHECK: Fact-check the user's claim against the supplied source excerpts. Identify the exact claim, report what the sources support or contradict, note source limitations and whether evidence is sufficient. Never treat one encyclopedia excerpt as definitive proof. If evidence is weak or missing, say 'I can't verify this from the available sources.' Include the supplied source URLs.\n\n$evidencePrompt", conversationSnapshot(), ageGroup)
-                    } else if (isResearchRequest) connections.researchAndSummarize(commandText) { researchPrompt ->
-                        CloudAiClient.reply("JARVIS_RESEARCH: $researchPrompt", conversationSnapshot(), ageGroup)
-                    } else runToolAgent(
-                        aiPrompt,
-                        ageGroup,
-                        imageData,
-                        fastVoice
-                    )
-                }
-                if (generated.isSuccess) JarvisResponse(generated.getOrThrow(), null)
-                else {
-                    val failure = generated.exceptionOrNull() ?: IllegalStateException("Unknown AI request failure")
-                    JarvisErrorReporter.report(
-                        applicationContext,
-                        if (imageData != null) "Image analysis" else "Cloud AI request",
-                        failure,
-                        "Check the JARVIS Worker logs, confirm the Workers AI daily allowance is available, and verify the selected model is returning text."
-                    )
-                    JarvisResponse("I couldn't reach JARVIS AI: ${failure.message ?: "unknown error"}. A technical diagnostic report was sent without your chat or image.", null)
-                }
+            val ageGroup = getSharedPreferences("jarvis_settings", MODE_PRIVATE).getString("age_group", "under18") ?: "under18"
+            val response = runCatching {
+                runToolAgent(aiPrompt, ageGroup, imageData, fastVoice, imageUri)
+            }.getOrElse { failure ->
+                JarvisErrorReporter.report(
+                    applicationContext,
+                    if (imageData != null) "Image analysis" else "Cloud AI request",
+                    failure,
+                    "Check the JARVIS Worker logs, free model allowance, network connection, and the selected model response."
+                )
+                "I couldn't reach JARVIS AI: ${failure.message ?: "unknown error"}. A technical diagnostic report was sent without your chat or image."
             }
-            addConversationTurn(text, response.reply)
-            val action = response.action
-            val prefix = response.reply
-            if (action == null) {
-                callback(prefix)
-            } else if (action.needsConfirmation) {
-                pendingAction = action
-                pendingReply = callback
-                callback(prefix + "\n\nReview the action below before it runs.")
-            } else if (action.type in setOf("web_ai_search", "browser_agent", "weather", "home_assistant", "pc_command", "daily_briefing")) {
-                callback(prefix + "\nWorking on that…")
-                scope.launch {
-                    val result = runCatching { runConnectedAction(action) }.getOrElse { failure ->
-                        JarvisErrorReporter.report(applicationContext, "Connected action", failure,
-                            "Check the configured service connection and network, then retry the action.")
-                        "I couldn't complete that request: ${failure.message ?: "unknown error"}."
-                    }
-                    val finalReply = prefix + "\n" + result
-                    updateLastAssistantResponse(finalReply)
-                    callback(finalReply)
-                }
-            } else if (action.type == "youtube_latest_video") {
-                callback(prefix + "\nChecking the channel's latest public upload…")
-                scope.launch {
-                    val result = runCatching { fetchAndOpenLatestYouTubeVideo(action.value) }.getOrElse { failure ->
-                        JarvisErrorReporter.report(applicationContext, "YouTube latest video", failure,
-                            "Verify YouTube is reachable and the creator's public channel can be resolved.")
-                        "I couldn't open that YouTube video: ${failure.message ?: "unknown error"}."
-                    }
-                    val finalReply = prefix + "\n" + result
-                    updateLastAssistantResponse(finalReply)
-                    callback(finalReply)
-                }
-            } else {
-                val result = executeAction(action)
-                val finalReply = prefix + "\n" + result
-                updateLastAssistantResponse(finalReply)
-                callback(finalReply)
+            if (response.startsWith(GENERATED_IMAGE_PREFIX)) {
+                addConversationTurn(text, "Generated an image.")
+                callback(response)
+                return@launch
             }
+            if (response == VOICE_SESSION_STARTED_PREFIX) {
+                addConversationTurn(text, "Voice chat is starting.")
+                callback(response)
+                return@launch
+            }
+            if (response == VOICE_SESSION_ENDED_PREFIX) {
+                addConversationTurn(text, "Voice session ended.")
+                callback(response)
+                return@launch
+            }
+            val visualResult = JarvisVisualSearch.decode(response)
+            if (visualResult != null) {
+                addConversationTurn(text, visualResult.summary)
+                callback(response)
+                return@launch
+            }
+            addConversationTurn(text, response)
+            if (pendingAction != null) pendingReply = callback
+            callback(response)
         }
     }
 
@@ -917,18 +577,22 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         prompt: String,
         ageGroup: String,
         imageData: String?,
-        fastVoice: Boolean
+        fastVoice: Boolean,
+        imageUri: Uri?
     ): String {
         val toolMessages = org.json.JSONArray()
         val responseMode = if (fastVoice) "voice" else null
+        var nextRoundImageData: String? = null
         for (step in 0 until 4) {
+            val imageForRound = if (step == 0) imageData else nextRoundImageData
+            nextRoundImageData = null
             val response = CloudAiClient.replyWithTools(
                 message = prompt,
                 history = conversationSnapshot(),
                 ageGroup = ageGroup,
                 toolMessages = toolMessages,
                 allowTools = true,
-                imageData = if (step == 0) imageData else null,
+                imageData = imageForRound,
                 responseMode = responseMode
             )
             if (response.toolCalls.isEmpty()) {
@@ -939,10 +603,24 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             toolMessages.put(assistantMessage)
             for (call in response.toolCalls) {
                 val toolResult = runCatching {
-                    executeAiToolCall(call.name, org.json.JSONObject(call.arguments))
+                    executeAiToolCall(call.name, org.json.JSONObject(call.arguments), imageUri)
                 }.getOrElse { failure ->
                     "Tool failed safely: " + (failure.message ?: "invalid arguments")
                 }
+                if (call.name == "get_screen_context") {
+                    val screenshot = runCatching {
+                        JarvisAccessibilityService.captureCurrentScreenBitmap()
+                    }.getOrNull()
+                    if (screenshot != null) {
+                        nextRoundImageData = runCatching { encodeBitmap(screenshot) }.getOrNull()
+                        screenshot.recycle()
+                    }
+                }
+                if (toolResult == VOICE_SESSION_STARTED_PREFIX ||
+                    toolResult == VOICE_SESSION_ENDED_PREFIX ||
+                    toolResult.startsWith(GENERATED_IMAGE_PREFIX) ||
+                    JarvisVisualSearch.decode(toolResult) != null
+                ) return toolResult
                 toolMessages.put(
                     org.json.JSONObject()
                         .put("role", "tool")
@@ -979,7 +657,11 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         return restrictedPatterns.any { it.containsMatchIn(target) }
     }
 
-    private suspend fun executeAiToolCall(name: String, args: org.json.JSONObject): String {
+    private suspend fun executeAiToolCall(
+        name: String,
+        args: org.json.JSONObject,
+        imageUri: Uri?
+    ): String {
         fun requiredText(key: String, maxLength: Int = 180): String {
             val value = args.optString(key).trim()
             require(value.isNotBlank() && value.length <= maxLength) { "The $key value is missing or too long." }
@@ -1030,12 +712,106 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 val value = args.optString("value").take(500)
                 if (isRestrictedTeenToolTarget(value)) return "I can't use screen tools to access restricted content."
                 if (action == "tap" && Regex("""(?i)\b(send|submit|post|delete|remove|purchase|buy|pay|transfer|confirm|approve|publish|place order)\b""").containsMatchIn(value)) {
-                    return "That button could send, delete, purchase, publish, or approve something. Please confirm the exact action before I tap it."
+                    pendingAction = JarvisAction("screen_control", "tap|$value", true)
+                    return "This screen action needs your approval. Review the pending action and tap Confirm to continue, or Cancel to stop."
                 }
                 val allowed = setOf("tap", "type", "scroll_down", "scroll_up", "back", "home", "notifications", "quick_settings")
                 require(action in allowed) { "That screen action is not supported." }
                 if (action in setOf("tap", "type")) require(value.isNotBlank()) { "The screen action needs a visible label or text." }
                 JarvisAccessibilityService.execute(action, value)
+            }
+            "search_snapchat" -> {
+                val query = requiredText("query", 120)
+                if (isRestrictedTeenToolTarget(query)) return "I can't search for restricted content."
+                val contentType = args.optString("content_type").trim().lowercase(Locale.ROOT)
+                val actionType = when (contentType) {
+                    "account" -> "snapchat_account_search"
+                    "story" -> "snapchat_story_search"
+                    else -> throw IllegalArgumentException("Choose account or story search.")
+                }
+                executeAction(JarvisAction(actionType, query, false))
+            }
+            "open_snapchat_profile" -> {
+                val username = requiredText("username", 40).removePrefix("@")
+                require(Regex("""^[a-zA-Z0-9._-]{3,40}$""").matches(username)) { "That Snapchat username is not valid." }
+                executeAction(JarvisAction("snapchat_profile", username, false))
+            }
+            "open_phone_dialer" -> {
+                val phoneNumber = args.optString("phone_number").trim().take(40)
+                require(phoneNumber.isBlank() || Regex("""^\+?[0-9 ()-]{3,40}$""").matches(phoneNumber)) {
+                    "That phone number is not valid."
+                }
+                val dialUri = if (phoneNumber.isBlank()) Uri.parse("tel:")
+                    else Uri.fromParts("tel", phoneNumber, null)
+                startActivity(Intent(Intent.ACTION_DIAL, dialUri))
+                if (phoneNumber.isBlank()) "Opened the phone dialer. No call was placed."
+                else "Opened the phone dialer with the number filled in. No call was placed."
+            }
+            "open_android_settings" -> executeAction(JarvisAction("open_settings", "", false))
+            "control_connected_pc" -> {
+                val operation = requiredText("operation", 20).lowercase(Locale.ROOT)
+                require(operation in setOf("show_status", "open_url", "lock", "mute", "unmute", "volume_up", "volume_down")) {
+                    "That connected-PC operation is not supported."
+                }
+                if (operation == "open_url") {
+                    val url = requiredText("url", 2000)
+                    if (isRestrictedTeenToolTarget(url)) return "I can't use the connected PC to access restricted content."
+                    val uri = Uri.parse(url)
+                    require(uri.scheme.equals("https", true) && !uri.host.isNullOrBlank()) {
+                        "The PC companion only accepts valid HTTPS links."
+                    }
+                    connections.pcCommand("open_url:$url")
+                } else {
+                    connections.pcCommand(operation)
+                }
+            }
+            "open_emergency_dialer" -> executeAction(JarvisAction("emergency_dialer", "", false))
+            "open_saved_emergency_contact" -> {
+                val number = connections.emergencyNumber()
+                    ?: return "No emergency contact number is saved in JARVIS settings."
+                executeAction(JarvisAction("emergency_contact", number, false))
+            }
+            "maps_directions" -> {
+                val destination = requiredText("destination", 200)
+                if (isRestrictedTeenToolTarget(destination)) return "I can't open directions to restricted content."
+                executeAction(JarvisAction("maps_search", destination, false))
+            }
+            "phone_finder" -> {
+                val operation = args.optString("operation").trim().lowercase(Locale.ROOT)
+                require(operation in setOf("start", "stop")) { "Choose start or stop for the phone finder." }
+                executeAction(JarvisAction("phone_finder", operation, false))
+            }
+            "set_reminder" -> {
+                val localDateTime = requiredText("local_date_time", 32)
+                val message = requiredText("message", 180)
+                val parsed = java.time.LocalDateTime.parse(
+                    localDateTime,
+                    java.time.format.DateTimeFormatter.ISO_LOCAL_DATE_TIME
+                )
+                val whenMillis = parsed.atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+                executeAction(JarvisAction("set_reminder", "$whenMillis|$message", false))
+            }
+            "compose_sms" -> {
+                val phoneNumber = requiredText("phone_number", 40)
+                val message = requiredText("message", 1000)
+                require(Regex("""^\+?[0-9 ()-]{3,40}$""").matches(phoneNumber)) {
+                    "That phone number is not valid."
+                }
+                executeAction(JarvisAction("send_sms", "$phoneNumber|$message", false))
+            }
+            "open_file_picker" -> executeAction(JarvisAction("open_files", "", false))
+            "get_local_time" -> {
+                val now = Date()
+                val date = SimpleDateFormat("EEEE, MMMM d, yyyy", Locale.getDefault()).format(now)
+                val time = SimpleDateFormat("h:mm a", Locale.getDefault()).format(now)
+                "Current local date: $date. Current local time: $time. Time zone: ${java.util.TimeZone.getDefault().id}."
+            }
+            "identify_playing_media" -> {
+                refreshNotifications()
+                val media = notificationLines.firstOrNull { line ->
+                    listOf("spotify", "youtube music", "pandora", "soundcloud", "amazon music", "media").any { line.contains(it, true) }
+                }
+                media ?: "I couldn't identify currently playing music from the notifications available to JARVIS. I cannot directly listen to the phone's audio."
             }
             "get_device_status" -> JarvisSystemIntelligence.snapshot(this)
             "get_weather" -> connections.weather(requiredText("city", 100))
@@ -1076,25 +852,107 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 requiredText("service", 40),
                 requiredText("entity_id", 80)
             )
+
+            "visual_search" -> {
+                val query = requiredText("query", 200)
+                if (isRestrictedTeenToolTarget(query)) return "I can't search for restricted content."
+                val visual = JarvisVisualSearch.search(query)
+                JarvisVisualSearch.encode(visual)
+            }
+            "generate_image" -> {
+                val prompt = requiredText("prompt", 2048)
+                val bytes = CloudAiClient.generateImage(prompt)
+                GENERATED_IMAGE_PREFIX + Base64.encodeToString(bytes, Base64.NO_WRAP)
+            }
+            "edit_image" -> {
+                val referenceUri = imageUri ?: throw IllegalArgumentException("Attach an image before asking JARVIS to edit it.")
+                val prompt = requiredText("prompt", 2048)
+                val referenceImage = encodeImage(referenceUri, maxSide = 511)
+                val bytes = CloudAiClient.editImage(prompt, referenceImage)
+                GENERATED_IMAGE_PREFIX + Base64.encodeToString(bytes, Base64.NO_WRAP)
+            }
+            "translate_text" -> {
+                val sourceText = requiredText("text", 2500)
+                val targetLanguage = requiredText("target_language", 100)
+                val sourceLanguage = args.optString("source_language").trim().take(100).takeIf { it.isNotBlank() }
+                val ageGroup = getSharedPreferences("jarvis_settings", MODE_PRIVATE)
+                    .getString("age_group", "under18") ?: "under18"
+                CloudAiClient.translateText(sourceText, targetLanguage, sourceLanguage, ageGroup)
+            }
+            "set_speech_language" -> {
+                val requested = requiredText("language", 80)
+                val tag = languageTagFor(requested)
+                val locale = Locale.forLanguageTag(tag)
+                getSharedPreferences("jarvis_settings", MODE_PRIVATE)
+                    .edit().putString("speech_language", tag).apply()
+                val voiceAvailable = (tts?.isLanguageAvailable(locale) ?: TextToSpeech.LANG_NOT_SUPPORTED) >= TextToSpeech.LANG_AVAILABLE
+                if (voiceAvailable) "Speech recognition and spoken replies are now set to $tag."
+                else "Speech recognition is set to $tag. This phone does not currently have a matching local speech voice."
+            }
+            "start_voice_session" -> {
+                pendingStartVoiceSession = true
+                VOICE_SESSION_STARTED_PREFIX
+            }
+            "end_voice_session" -> {
+                if (JarvisVoiceSessionState.active) VOICE_SESSION_ENDED_PREFIX
+                else "There is no active continuous voice session to end."
+            }
+            "speak_text" -> speakRequestedPhrase(requiredText("text", 500))
+            "run_diagnostics" -> JarvisDiagnostics.report(this, ttsReady)
+            "local_utility" -> utilities.process(requiredText("request", 300))
+                ?: "That request is not supported by JARVIS's local calculator, converter, or task list."
+            "manage_memory" -> {
+                val result = brain.process(requiredText("request", 500))
+                if (result.handled) result.reply else "That memory or skill operation is not supported."
+            }
+            "manage_routines" -> {
+                val result = automation.process(requiredText("request", 500))
+                if (!result.handled) "That routine operation is not supported."
+                else if (result.steps.isEmpty()) result.reply
+                else result.reply + "\n" + executeSafeSteps(result.steps)
+            }
+            "run_phrase_shortcut" -> {
+                val requestedPhrase = requiredText("request", 180)
+                val command = brain.resolveLearnedPhrase(requestedPhrase)
+                    ?: return "I couldn't find an exact saved phrase shortcut for that request."
+                require(!command.equals(requestedPhrase, ignoreCase = true)) {
+                    "That saved shortcut would call itself, so JARVIS stopped it."
+                }
+                val ageGroup = getSharedPreferences("jarvis_settings", MODE_PRIVATE)
+                    .getString("age_group", "under18") ?: "under18"
+                runToolAgent(command, ageGroup, null, false, null)
+            }
+            "run_saved_skill" -> {
+                val name = requiredText("name", 80)
+                val steps = brain.resolveSkill("run skill $name")
+                    ?: throw IllegalArgumentException("I couldn't find a saved skill named $name.")
+                if (steps.isEmpty()) "That skill is missing or no longer passes JARVIS's safe-step checks."
+                else executeSafeSteps(steps)
+            }
+            "clear_conversation_context" -> {
+                synchronized(recentConversation) { recentConversation.clear() }
+                "Cleared JARVIS's short-term conversation context."
+            }
+            "list_capabilities" ->
+                JarvisCapabilityCatalog.directoryText() +
+                    "\n\nANDROID FEATURES ALREADY IN THE APP\n" +
+                    "Voice wake word and multi-turn voice sessions; online xKiro voice with Android TTS backup; live camera/image understanding; visual web-reference search; web search links; app launching; supported phone settings; alarms, timers and reminders; private on-device memory; routines; task lists; calculator and unit conversion; notifications and calendar briefing; accessibility-based screen guidance; and optional Home Assistant or PC companion connections. Some features need Android permissions or connection setup."
+            "suggest_next_action" -> predictor.suggestion()
             else -> "That AI tool is not installed in this JARVIS build."
         }
     }
 
     private suspend fun executeSafeSteps(steps: List<String>): String {
+        if (steps.isEmpty() || steps.size > 5) return "JARVIS stopped because the saved workflow did not contain a valid number of steps."
+        val ageGroup = getSharedPreferences("jarvis_settings", MODE_PRIVATE)
+            .getString("age_group", "under18") ?: "under18"
         val results = mutableListOf<String>()
         for ((index, step) in steps.withIndex()) {
-            val result = localResponse(step, JarvisScreenContext.snapshot())
-            val action = result.action
-            val reply = when {
-                action == null -> result.reply
-                action.needsConfirmation || action.type in setOf("screen_control", "set_alarm", "set_timer", "set_reminder", "set_brightness", "send_sms", "power_menu", "emergency_dialer", "emergency_contact", "home_assistant", "pc_command", "phone_finder") ->
-                    "Stopped before a sensitive or connected action: $step"
-                action.type in setOf("web_ai_search", "weather") -> runConnectedAction(action)
-                else -> executeAction(action)
-            }
-            results.add((index + 1).toString() + ". " + reply)
-            val blockedAction = action?.type?.let { it in setOf("screen_control", "set_alarm", "set_timer", "set_reminder", "set_brightness", "send_sms", "power_menu", "emergency_dialer", "emergency_contact", "home_assistant", "pc_command", "phone_finder") } == true
-            if (action?.needsConfirmation == true || blockedAction) break
+            val result = runToolAgent(step, ageGroup, null, false, null)
+            results.add((index + 1).toString() + ". " + result)
+            if (result.startsWith(GENERATED_IMAGE_PREFIX) ||
+                result.contains("could not complete", ignoreCase = true) ||
+                result.contains("stopped safely", ignoreCase = true)) break
         }
         return results.joinToString("\n")
     }
@@ -1132,77 +990,6 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         "pc_command" -> connections.pcCommand(action.value)
         "daily_briefing" -> connections.dailyBriefing(JarvisNotificationStore.latest(5))
         else -> "That connected action is not supported."
-    }
-
-    private fun editImageLocally(uri: Uri, prompt: String): Bitmap {
-        // Keep local editing within a predictable memory budget on lower-RAM phones.
-        val source = decodeScaledImage(uri, maxSide = 1536)
-        val command = prompt.lowercase(Locale.ROOT)
-        try {
-            if (Regex("""\b(?:grayscale|greyscale|black and white|black-and-white)\b""").containsMatchIn(command)) {
-                val output = Bitmap.createBitmap(source.width, source.height, Bitmap.Config.ARGB_8888)
-                val matrix = ColorMatrix().apply { setSaturation(0f) }
-                Canvas(output).drawBitmap(source, 0f, 0f, Paint(Paint.ANTI_ALIAS_FLAG).apply { colorFilter = ColorMatrixColorFilter(matrix) })
-                return output
-            }
-            if (Regex("""\bsepia\b""").containsMatchIn(command)) {
-                val output = Bitmap.createBitmap(source.width, source.height, Bitmap.Config.ARGB_8888)
-                val matrix = ColorMatrix(floatArrayOf(
-                    .393f, .769f, .189f, 0f, 0f,
-                    .349f, .686f, .168f, 0f, 0f,
-                    .272f, .534f, .131f, 0f, 0f,
-                    0f, 0f, 0f, 1f, 0f
-                ))
-                Canvas(output).drawBitmap(source, 0f, 0f, Paint(Paint.ANTI_ALIAS_FLAG).apply { colorFilter = ColorMatrixColorFilter(matrix) })
-                return output
-            }
-            if (Regex("""\b(?:brighten|brighter|increase brightness)\b""").containsMatchIn(command) ||
-                Regex("""\b(?:darken|darker|decrease brightness)\b""").containsMatchIn(command)) {
-                val amount = if (Regex("""\b(?:darken|darker|decrease brightness)\b""").containsMatchIn(command)) -35f else 35f
-                val output = Bitmap.createBitmap(source.width, source.height, Bitmap.Config.ARGB_8888)
-                val matrix = ColorMatrix(floatArrayOf(
-                    1f, 0f, 0f, 0f, amount,
-                    0f, 1f, 0f, 0f, amount,
-                    0f, 0f, 1f, 0f, amount,
-                    0f, 0f, 0f, 1f, 0f
-                ))
-                Canvas(output).drawBitmap(source, 0f, 0f, Paint(Paint.ANTI_ALIAS_FLAG).apply { colorFilter = ColorMatrixColorFilter(matrix) })
-                return output
-            }
-            if (Regex("""\b(?:increase|boost|raise) contrast\b""").containsMatchIn(command) ||
-                Regex("""\b(?:reduce|lower) contrast\b""").containsMatchIn(command)) {
-                val factor = if (Regex("""\b(?:reduce|lower) contrast\b""").containsMatchIn(command)) .75f else 1.35f
-                val shift = 128f * (1f - factor)
-                val output = Bitmap.createBitmap(source.width, source.height, Bitmap.Config.ARGB_8888)
-                val matrix = ColorMatrix(floatArrayOf(
-                    factor, 0f, 0f, 0f, shift,
-                    0f, factor, 0f, 0f, shift,
-                    0f, 0f, factor, 0f, shift,
-                    0f, 0f, 0f, 1f, 0f
-                ))
-                Canvas(output).drawBitmap(source, 0f, 0f, Paint(Paint.ANTI_ALIAS_FLAG).apply { colorFilter = ColorMatrixColorFilter(matrix) })
-                return output
-            }
-            if (Regex("""\b(?:rotate|turn) (?:it )?(?:left|counterclockwise)\b""").containsMatchIn(command) ||
-                Regex("""\b(?:rotate|turn) (?:it )?(?:right|clockwise)\b""").containsMatchIn(command)) {
-                val degrees = if (Regex("""\b(?:left|counterclockwise)\b""").containsMatchIn(command)) -90f else 90f
-                val matrix = android.graphics.Matrix().apply { postRotate(degrees) }
-                return Bitmap.createBitmap(source, 0, 0, source.width, source.height, matrix, true)
-            }
-            if (Regex("""\b(?:flip|mirror) (?:it )?(?:horizontally|horizontal)\b""").containsMatchIn(command)) {
-                val matrix = android.graphics.Matrix().apply { preScale(-1f, 1f) }
-                return Bitmap.createBitmap(source, 0, 0, source.width, source.height, matrix, true)
-            }
-            if (Regex("""\b(?:crop|center crop)\b""").containsMatchIn(command)) {
-                val side = minOf(source.width, source.height)
-                val left = (source.width - side) / 2
-                val top = (source.height - side) / 2
-                return Bitmap.createBitmap(source, left, top, side, side).copy(Bitmap.Config.ARGB_8888, false)
-            }
-            throw RemoteImageEditRequired()
-        } finally {
-            source.recycle()
-        }
     }
 
     private fun encodeBitmap(source: Bitmap): String {
@@ -1287,270 +1074,6 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
 
     private fun conversationSnapshot(): List<Pair<String, String>> =
         synchronized(recentConversation) { recentConversation.toList() }
-
-    private fun extractLatestYouTubeCreator(rawCommand: String): String? {
-        val command = rawCommand.trim()
-        val patterns = listOf(
-            Regex("""^(?:please\s+)?(?:(?:can|could|would)\s+you\s+)?(?:open|play|find|search(?:\s+for)?|show(?:\s+me)?|watch)\s+(?:the\s+)?(.+?)(?:['’]s)?\s+(?:most recent|recent|latest|lastest|newest|last)\s+video(?:\s+on\s+youtube)?[?.!]*$""", RegexOption.IGNORE_CASE),
-            Regex("""^(?:please\s+)?(?:(?:(?:can|could|would)\s+you\s+)?(?:open|play|find|search(?:\s+for)?|show(?:\s+me)?|watch)\s+)?(?:what(?:'s|\s+is)\s+)?(?:the\s+)?(?:most recent|recent|latest|lastest|newest|last)\s+video\s+(?:from|by|of)\s+(.+?)(?:\s+on\s+youtube)?[?.!]*$""", RegexOption.IGNORE_CASE),
-            Regex("""^(?:please\s+)?(?:what(?:'s|\s+is)\s+)?(.+?)(?:['’]s)\s+(?:most recent|recent|latest|lastest|newest)\s+video(?:\s+on\s+youtube)?[?.!]*$""", RegexOption.IGNORE_CASE)
-        )
-        for (pattern in patterns) {
-            val match = pattern.matchEntire(command) ?: continue
-            val creator = match.groupValues.drop(1).firstOrNull { it.isNotBlank() }
-                ?.trim()?.removePrefix("@")?.trimEnd('.', '?', '!', ',')?.trim()
-            if (!creator.isNullOrBlank() && creator.length <= 100) return creator
-        }
-        return null
-    }
-
-    private fun localResponse(text: String, activeScreenContext: String = ""): JarvisResponse {
-        val normalized = text.lowercase(Locale.ROOT)
-        val latestVideoCreator = extractLatestYouTubeCreator(text)
-        val youtubeContext = activeScreenContext.contains("com.google.android.youtube", ignoreCase = true)
-        val googleSearchMatch = Regex(
-            """^(?:please\s+)?(?:search(?:\s+google)?|google|look\s+up)(?:\s+for)?\s+(.+?)(?:\s+and\s+(?:tell\s+me|show\s+me|explain|summari[sz]e)\s+(?:what\s+you\s+find|what\s+it\s+says|the\s+results|it))?[?.!]*$""",
-            RegexOption.IGNORE_CASE
-        ).matchEntire(text.trim())
-        val randomAppRequest = normalized.matches(Regex("""(?:please\s+)?(?:open|launch|start)\s+(?:a\s+)?random\s+app[?.!]*"""))
-        return when {
-            randomAppRequest -> JarvisResponse("Opening a randomly selected installed app.", JarvisAction("open_random_app", "", false))
-            normalized.startsWith("browse the web for ") || normalized.startsWith("research websites for ") -> {
-                val query = text.substringAfter(" for ").trim()
-                JarvisResponse("Opening web search results and preparing an initial source-based summary for $query.", JarvisAction("browser_agent", query, false))
-            }
-            googleSearchMatch != null -> {
-                val query = googleSearchMatch.groupValues[1].trim()
-                JarvisResponse("Searching the web for $query and preparing a summary.", JarvisAction("web_ai_search", query, false))
-            }
-            latestVideoCreator != null -> {
-                JarvisResponse("Opening YouTube by default and finding the newest public upload from $latestVideoCreator.", JarvisAction("youtube_latest_video", latestVideoCreator, false))
-            }
-            normalized.startsWith("weather in ") -> JarvisResponse("Checking the weather for ${text.substringAfter("weather in ").trim()}.", JarvisAction("weather", text.substringAfter("weather in ").trim(), false))
-            normalized.startsWith("turn on ") || normalized.startsWith("turn off ") -> {
-                val turnOn = normalized.startsWith("turn on ")
-                val target = text.substringAfter(if (turnOn) "turn on " else "turn off ").trim()
-                val domainHint = if (target.lowercase(Locale.ROOT).endsWith(" switch")) "switch" else "light"
-                val friendlyTarget = target.lowercase(Locale.ROOT).removePrefix("the ").removeSuffix(" lights").removeSuffix(" light").removeSuffix(" switches").removeSuffix(" switch").trim()
-                val entity = if (target.contains(".")) target else domainHint + "." + friendlyTarget.replace(Regex("""[^a-z0-9_]+"""), "_").trim('_')
-                val domain = entity.substringBefore(".")
-                val service = if (turnOn) "$domain/turn_on" else "$domain/turn_off"
-                JarvisResponse("Sending the ${if (turnOn) "turn on" else "turn off"} request to Home Assistant for $entity.", JarvisAction("home_assistant", "$service|$entity", false))
-            }
-            normalized in setOf("check pc status", "is my pc connected", "check my computer status", "test pc connection") -> JarvisResponse("Checking your connected PC.", JarvisAction("pc_command", "show_status", false))
-            Regex("""^(?:open|visit) (https://[^\\s]+) on my (?:pc|computer)$""", RegexOption.IGNORE_CASE).matches(text.trim()) -> {
-                val url = Regex("""^(?:open|visit) (https://[^\\s]+) on my (?:pc|computer)$""", RegexOption.IGNORE_CASE).matchEntire(text.trim())?.groupValues?.get(1).orEmpty()
-                JarvisResponse("Sending that HTTPS website to your connected computer.", JarvisAction("pc_command", "open_url:$url", false))
-            }
-            normalized in setOf("lock my pc", "lock my computer") -> JarvisResponse("Sending a lock request to your connected PC.", JarvisAction("pc_command", "lock", false))
-            normalized in setOf("mute my pc", "mute my computer") -> JarvisResponse("Sending a mute request to your connected PC.", JarvisAction("pc_command", "mute", false))
-            normalized in setOf("unmute my pc", "unmute my computer") -> JarvisResponse("Sending an unmute request to your connected PC.", JarvisAction("pc_command", "unmute", false))
-            normalized in setOf("turn up my pc volume", "pc volume up") -> JarvisResponse("Turning up your connected PC volume.", JarvisAction("pc_command", "volume_up", false))
-            normalized in setOf("turn down my pc volume", "pc volume down") -> JarvisResponse("Turning down your connected PC volume.", JarvisAction("pc_command", "volume_down", false))
-            normalized in setOf("make my phone ring", "find my phone", "phone finder") -> JarvisResponse("Starting the phone finder sound.", JarvisAction("phone_finder", "start", false))
-            normalized in setOf("stop phone finder", "stop my phone ringing") -> JarvisResponse("Stopping the phone finder sound.", JarvisAction("phone_finder", "stop", false))
-            normalized in setOf("emergency help", "open emergency dialer", "call emergency services") -> JarvisResponse("Opening the emergency dialer. Review the number and place the call yourself.", JarvisAction("emergency_dialer", "911", false))
-            normalized in setOf("show connections", "connection status", "what is connected") -> JarvisResponse(connections.connectionStatus(), null)
-            normalized in setOf("call my emergency contact", "call emergency contact", "phone my emergency contact") -> {
-                val number = connections.emergencyNumber()
-                if (number.isNullOrBlank()) JarvisResponse("No emergency contact is saved. Add a trusted contact number in JARVIS settings first.", null)
-                else JarvisResponse("Opening the dialer for your saved contact. You must press Call yourself.", JarvisAction("emergency_contact", number, false))
-            }
-            normalized.startsWith("search for ") && !normalized.endsWith(" in snapchat stories") -> {
-                val query = text.substringAfter("search for ").trim()
-                JarvisResponse("Searching for $query and preparing a summary.", JarvisAction("web_ai_search", query, false))
-            }
-            normalized in setOf("read clipboard", "read my clipboard", "what did i copy", "read what i copied") ->
-                JarvisResponse("I will read the text currently on your clipboard.", JarvisAction("read_clipboard", "", false))
-            normalized in setOf("what song is playing", "identify the song playing", "what music is playing") -> {
-                val media = JarvisNotificationStore.latest(30).firstOrNull { line ->
-                    listOf("spotify", "youtube music", "pandora", "soundcloud", "amazon music").any { line.contains(it, true) }
-                }
-                JarvisResponse(media?.let { "Latest music notification: $it" } ?: "I cannot directly listen to audio playing on the phone. If your music app posts a notification and Notification Access is enabled, I may be able to read its title.", null)
-            }
-            normalized.startsWith("search music for ") || normalized.startsWith("find songs like ") -> {
-                val query = if (normalized.startsWith("search music for ")) text.substringAfter("search music for ").trim() else text.substringAfter("find songs like ").trim()
-                JarvisResponse("Opening a music search for $query.", JarvisAction("youtube_search", "$query music", false))
-            }
-            normalized in setOf("read my notifications", "read notifications", "what notifications do i have", "read my latest notifications") ->
-                JarvisResponse("Here are your latest notifications JARVIS has received:\n" + JarvisNotificationStore.latest(8).joinToString("\n").ifBlank { "No notifications are available. Enable Notification access in Settings." }, null)
-            normalized in setOf("daily briefing", "give me my daily briefing", "morning briefing", "good morning briefing") ->
-                JarvisResponse("Preparing your calendar and notification briefing.", JarvisAction("daily_briefing", "", false))
-            (normalized.startsWith("navigate to ") || normalized.startsWith("directions to ") || normalized.startsWith("take me to ")) -> {
-                val destination = text.substringAfter(" to ", "").trim()
-                JarvisResponse("Opening map directions for $destination.", JarvisAction("maps_search", destination, false))
-            }
-            normalized.matches(Regex("""^(what'?s|what is|tell me)\s+(your|ur)\s+name\??$""")) ||
-                normalized in setOf("who are you", "introduce yourself", "what is your name") ->
-                JarvisResponse("I'm JARVIS, your Android assistant.", null)
-            normalized.contains("what time") || normalized == "time" ->
-                JarvisResponse("It's ${SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date())}.", null)
-            Regex("""^(?:please\s+)?(?:can you\s+)?(?:say|speak|read aloud)\s+(?:a\s+)?(?:bad|swear|curse)\s+word[?.!]*$""", RegexOption.IGNORE_CASE).matches(text.trim()) ->
-                JarvisResponse(speakRequestedPhrase("Damn."), null)
-            Regex("""^(?:please\s+)?(?:can you\s+)?(?:say|speak|read aloud)\s+(.+)$""", RegexOption.IGNORE_CASE).matches(text.trim()) -> {
-                val phrase = Regex("""^(?:please\s+)?(?:can you\s+)?(?:say|speak|read aloud)\s+(.+)$""", RegexOption.IGNORE_CASE)
-                    .matchEntire(text.trim())?.groupValues?.get(1)?.trim().orEmpty()
-                val spokenPhrase = if (phrase.equals("fack", ignoreCase = true)) "fuck" else phrase
-                JarvisResponse(speakRequestedPhrase(spokenPhrase), null)
-            }
-            normalized.matches(Regex("""(please\s+)?(open|launch|go to)\s+(the\s+)?settings?""")) || normalized == "settings" ->
-                JarvisResponse("Opening Android Settings.", JarvisAction("open_settings", "", false))
-            Regex("""^(?:please\s+)?(?:open|launch|go to)\s+(?:the\s+)?youtube\s+(?:and\s+)?(?:search(?:\s+for)?|find)\s+(.+)$""", RegexOption.IGNORE_CASE).matches(text.trim()) -> {
-                val query = Regex("""^(?:please\s+)?(?:open|launch|go to)\s+(?:the\s+)?youtube\s+(?:and\s+)?(?:search(?:\s+for)?|find)\s+(.+)$""", RegexOption.IGNORE_CASE)
-                    .find(text.trim())?.groupValues?.get(1)?.trim().orEmpty()
-                JarvisResponse("Searching YouTube for $query.", JarvisAction("youtube_search", query, false))
-            }
-            Regex("""^(?:please\s+)?(?:open|play|watch|find)(?:\s+me)?\s+(?:the\s+)?(.+?)(?:\s+video)?\s+(?:on|in)\s+youtube$""", RegexOption.IGNORE_CASE).matches(text.trim()) -> {
-                val match = Regex("""^(?:please\s+)?(?:open|play|watch|find)(?:\s+me)?\s+(?:the\s+)?(.+?)(?:\s+video)?\s+(?:on|in)\s+youtube$""", RegexOption.IGNORE_CASE).matchEntire(text.trim())
-                val query = match?.groupValues?.get(1)?.trim().orEmpty()
-                if (query.isBlank() || query.equals("a", true) || query.equals("a video", true)) {
-                    JarvisResponse("Which video should I find on YouTube?", null)
-                } else JarvisResponse("Finding $query on YouTube.", JarvisAction("youtube_search", query, false))
-            }
-            normalized.startsWith("youtube search for ") || normalized.startsWith("search youtube for ") || normalized.startsWith("play ") -> {
-                val query = when {
-                    normalized.startsWith("youtube search for ") -> text.substringAfter("youtube search for ").trim()
-                    normalized.startsWith("search youtube for ") -> text.substringAfter("search youtube for ").trim()
-                    else -> text.substringAfter("play ").trim()
-                }
-                if (query.isBlank()) JarvisResponse("Tell me what to find on YouTube.", null)
-                else JarvisResponse("Searching YouTube for $query.", JarvisAction("youtube_search", query, false))
-            }
-            normalized.contains("open youtube") ->
-                JarvisResponse("Opening YouTube.", JarvisAction("open_youtube", "", false))
-            Regex("""^(?:please\s+)?(?:search\s+snapchat\s+stories\s+for|find\s+in\s+snapchat\s+stories|search\s+for)\s+(.+?)(?:\s+in\s+snapchat\s+stories)?$""", RegexOption.IGNORE_CASE).matches(text.trim()) -> {
-                val match = Regex("""^(?:please\s+)?(?:search\s+snapchat\s+stories\s+for|find\s+in\s+snapchat\s+stories|search\s+for)\s+(.+?)(?:\s+in\s+snapchat\s+stories)?$""", RegexOption.IGNORE_CASE).matchEntire(text.trim())
-                val query = match?.groupValues?.get(1)?.trim().orEmpty()
-                JarvisResponse("Searching Snapchat Stories for $query.", JarvisAction("snapchat_story_search", query, false))
-            }
-            Regex("""^(?:please\s+)?(?:find|search\s+for|look\s+up)\s+(.+?)\s+(?:on\s+)?snapchat$""", RegexOption.IGNORE_CASE).matches(text.trim()) ||
-                Regex("""^(?:please\s+)?(?:open|find)\s+(?:my\s+)?snapchat\s+(?:friend|account|user)\s+(.+)$""", RegexOption.IGNORE_CASE).matches(text.trim()) -> {
-                val match = Regex("""^(?:please\s+)?(?:find|search\s+for|look\s+up)\s+(.+?)\s+(?:on\s+)?snapchat$|^(?:please\s+)?(?:open|find)\s+(?:my\s+)?snapchat\s+(?:friend|account|user)\s+(.+)$""", RegexOption.IGNORE_CASE).matchEntire(text.trim())
-                val query = (match?.groupValues?.get(1)?.takeIf { it.isNotBlank() } ?: match?.groupValues?.get(2).orEmpty()).trim()
-                JarvisResponse("Searching Snapchat for $query.", JarvisAction("snapchat_account_search", query, false))
-            }
-            Regex("""^(?:open|show) (?:(?:the )?snapchat profile (?:of )?@?([a-zA-Z0-9._-]{3,40})|@?([a-zA-Z0-9._-]{3,40})'s snapchat profile|(?:the )?profile @?([a-zA-Z0-9._-]{3,40}) on snapchat)$""", RegexOption.IGNORE_CASE).matches(text.trim()) -> {
-                val match = Regex("""^(?:open|show) (?:(?:the )?snapchat profile (?:of )?@?([a-zA-Z0-9._-]{3,40})|@?([a-zA-Z0-9._-]{3,40})'s snapchat profile|(?:the )?profile @?([a-zA-Z0-9._-]{3,40}) on snapchat)$""", RegexOption.IGNORE_CASE).matchEntire(text.trim())!!
-                val username = (1..3).map { match.groupValues[it] }.first { it.isNotBlank() }
-                JarvisResponse("Opening the Snapchat profile for @$username.", JarvisAction("snapchat_profile", username, false))
-            }
-            normalized in setOf("go back", "back", "press back") ->
-                JarvisResponse("Going back.", JarvisAction("screen_control", "back", false))
-            normalized in setOf("go home", "go to home screen", "home screen") ->
-                JarvisResponse("Going to the home screen.", JarvisAction("screen_control", "home", false))
-            normalized in setOf("open recent apps", "show recent apps", "recent apps") ->
-                JarvisResponse("Opening recent apps.", JarvisAction("screen_control", "recents", false))
-            normalized in setOf("open notifications", "show notifications", "notification shade") ->
-                JarvisResponse("Opening notifications.", JarvisAction("screen_control", "notifications", false))
-            normalized in setOf("open quick settings", "show quick settings") ->
-                JarvisResponse("Opening quick settings.", JarvisAction("screen_control", "quick_settings", false))
-            normalized in setOf(
-                "take a screenshot", "take screenshot", "screenshot",
-                "capture the screen", "capture screen", "capture this screen",
-                "clip this", "clip the screen", "clip this screen", "save this screen"
-            ) ->
-                JarvisResponse("Capturing the current screen and saving it to Pictures/JARVIS.", JarvisAction("screen_control", "screenshot", false))
-            normalized in setOf("scroll down", "scroll the screen down") ->
-                JarvisResponse("Scrolling down.", JarvisAction("screen_control", "scroll_down", false))
-            normalized in setOf("scroll up", "scroll the screen up") ->
-                JarvisResponse("Scrolling up.", JarvisAction("screen_control", "scroll_up", false))
-            normalized.startsWith("tap ") || normalized.startsWith("click ") || normalized.startsWith("press ") -> {
-                val target = text.substringAfter(" ").trim()
-                JarvisResponse("I'll try to tap '$target' on the current screen.", JarvisAction("screen_control", "tap|${target}", false))
-            }
-            normalized.startsWith("type ") || normalized.startsWith("enter text ") -> {
-                val value = if (normalized.startsWith("type ")) text.substringAfter("type ").trim() else text.substringAfter("enter text ").trim()
-                JarvisResponse("I'll enter that text in the focused field.", JarvisAction("screen_control", "type|${value}", false))
-            }
-            normalized in setOf("lock phone", "lock my phone", "lock the phone") ->
-                JarvisResponse("I can lock the phone after you confirm.", JarvisAction("screen_control", "lock", true))
-            normalized in setOf("show power menu", "open power menu", "shutdown phone", "shut down my phone", "turn off my phone") ->
-                JarvisResponse("Android won't let an ordinary app power off the phone directly. I can open the system power menu for you after confirmation.", JarvisAction("screen_control", "power_menu", true))
-            normalized.startsWith("open ") || normalized.startsWith("launch ") || normalized.startsWith("start ") -> {
-                val appName = text.substringAfter(" ").trim()
-                if (appName.isBlank()) JarvisResponse("Tell me which app to open.", null)
-                else JarvisResponse("Looking for $appName.", JarvisAction("open_app", appName, false))
-            }
-            normalized.startsWith("remind me in ") -> {
-                val match = Regex("""remind me in (\d{1,4})\s*(seconds?|secs?|minutes?|mins?|hours?|hrs?)\s+to\s+(.+)""", RegexOption.IGNORE_CASE).find(text)
-                if (match == null) JarvisResponse("Try: remind me in 10 minutes to check my homework.", null)
-                else {
-                    val amount = match.groupValues[1].toLongOrNull() ?: 0L
-                    val unit = match.groupValues[2].lowercase(Locale.ROOT)
-                    val seconds = amount * when {
-                        unit.startsWith("hour") || unit.startsWith("hr") -> 3600L
-                        unit.startsWith("min") -> 60L
-                        else -> 1L
-                    }
-                    if (seconds !in 1..31536000) JarvisResponse("Reminder must be within the next year.", null)
-                    else {
-                        val whenMillis = System.currentTimeMillis() + seconds * 1000L
-                        JarvisResponse("I can set that reminder. Please confirm below.", JarvisAction("set_reminder", whenMillis.toString() + "|" + match.groupValues[3].take(180), true))
-                    }
-                }
-            }
-            normalized.contains("what date") || normalized == "date" || normalized.contains("today's date") ->
-                JarvisResponse("Today is ${SimpleDateFormat("EEEE, MMMM d, yyyy", Locale.getDefault()).format(Date())}.", null)
-            normalized in setOf("hi", "hello", "hey", "hey jarvis", "good morning", "good afternoon", "good evening") ->
-                JarvisResponse("Hello. I'm JARVIS. Online AI chat is ready, and I can also help with supported phone commands.", null)
-            normalized == "help" || normalized.contains("what can you do") ->
-                JarvisResponse("I can chat, open apps, run safe multi-step commands, report device status with 'device status', and guide you through an app with 'help me navigate this app'. With Accessibility enabled, I can read supported screen text, tap visible labels, enter text, scroll, and use navigation controls. I can also set alarms, timers and reminders, adjust volume and brightness, search, and open files. Screen guidance depends on what Android exposes; secure screens may hide content. Android does not allow ordinary apps to force a full shutdown.", null)
-            (youtubeContext || normalized.startsWith("search ")) && Regex("""^(?:please\s+)?(?:search|find)(?:\s+for)?\s+(.+)$""", RegexOption.IGNORE_CASE).matches(text.trim()) -> {
-                val query = Regex("""^(?:please\s+)?(?:search|find)(?:\s+for)?\s+(.+)$""", RegexOption.IGNORE_CASE).matchEntire(text.trim())?.groupValues?.get(1)?.trim().orEmpty()
-                if (query.isBlank()) JarvisResponse("Tell me what to search for.", null)
-                else JarvisResponse("Searching YouTube for $query.", JarvisAction("youtube_search", query, false))
-            }
-            normalized.contains("set alarm") -> {
-                val match = Regex("""(?:at|for)\s+(\d{1,2}):(\d{2})\s*(am|pm)?""").find(normalized)
-                if (match == null) {
-                    JarvisResponse("Tell me the exact alarm time, including AM or PM, for example: set an alarm for 7:30 AM.", null)
-                } else {
-                    var hour = match.groupValues[1].toIntOrNull() ?: -1
-                    val minute = match.groupValues[2].toIntOrNull() ?: -1
-                    val period = match.groupValues[3]
-                    if (minute !in 0..59 || (period.isEmpty() && hour in 1..12) ||
-                        (period.isNotEmpty() && hour !in 1..12) || (period.isEmpty() && hour !in 0..23)) {
-                        JarvisResponse("That time is ambiguous or invalid. Include AM or PM, or use 24-hour time.", null)
-                    } else {
-                        if (period == "pm" && hour != 12) hour += 12
-                        if (period == "am" && hour == 12) hour = 0
-                        val value = String.format(Locale.ROOT, "%02d:%02d|JARVIS alarm", hour, minute)
-                        JarvisResponse("I can prepare that alarm. Review and confirm below.", JarvisAction("set_alarm", value, true))
-                    }
-                }
-            }
-            normalized.startsWith("open files") || normalized.startsWith("show my files") ->
-                JarvisResponse("Opening the Android file picker.", JarvisAction("open_files", "", false))
-            normalized.startsWith("set volume ") -> {
-                val percent = Regex("""(\d{1,3})""").find(normalized)?.groupValues?.get(1)?.toIntOrNull()
-                if (percent == null || percent !in 0..100) JarvisResponse("Tell me a volume percentage from 0 to 100.", null)
-                else JarvisResponse("Setting media volume to $percent percent.", JarvisAction("set_volume", percent.toString(), false))
-            }
-            normalized.contains("set timer") || normalized.contains("start timer") -> {
-                val match = Regex("""([0-9]{1,4})\s*(seconds?|secs?|minutes?|mins?|hours?|hrs?)""").find(normalized)
-                if (match == null) JarvisResponse("Tell me a timer duration, such as 5 minutes.", null)
-                else {
-                    val amount = match.groupValues[1].toIntOrNull() ?: 0
-                    val unit = match.groupValues[2]
-                    val seconds = amount * when {
-                        unit.startsWith("hour") || unit.startsWith("hr") -> 3600
-                        unit.startsWith("min") -> 60
-                        else -> 1
-                    }
-                    if (seconds !in 1..86400) JarvisResponse("Timer must be between 1 second and 24 hours.", null)
-                    else JarvisResponse("I can prepare a $amount $unit timer. Confirm below.", JarvisAction("set_timer", seconds.toString(), true))
-                }
-            }
-            normalized.startsWith("set brightness ") -> {
-                val percent = Regex("""(\d{1,3})""").find(normalized)?.groupValues?.get(1)?.toIntOrNull()
-                if (percent == null || percent !in 1..100) JarvisResponse("Tell me a brightness percentage from 1 to 100.", null)
-                else JarvisResponse("I can change brightness after you approve the action.", JarvisAction("set_brightness", percent.toString(), true))
-            }
-            normalized.startsWith("send a message") || normalized.startsWith("send a text") ->
-                JarvisResponse("Message sending is available through the AI backend. JARVIS will open your messaging app for review and will never send automatically.", null)
-            else -> JarvisResponse("I can run supported phone commands locally. Download the GGUF model in Settings for natural AI chat.", null)
-        }
-    }
 
     private fun executeAction(action: JarvisAction): String {
         return try {
@@ -2050,31 +1573,10 @@ private fun JarvisScreen(
 
     lateinit var startSessionListening: () -> Unit
 
-    fun isVoiceSessionEndPhrase(phrase: String): Boolean {
-        val clean = phrase.lowercase(Locale.ROOT)
-            .replace("’", "'")
-            .replace("'", "")
-            .replace(Regex("[^a-z0-9 ]"), " ")
-            .replace(Regex("\\s+"), " ")
-            .trim()
-        val endSignals = listOf(
-            "im done", "i am done", "thats all", "that is all",
-            "i dont need any more help", "i dont need more help",
-            "thats all i need", "thats all thank you", "no more help",
-            "stop listening", "you can stop listening", "end conversation",
-            "goodbye", "goodbye jarvis", "go to standby", "standby jarvis",
-            "thats all for now", "im all set", "thats it"
-        )
-        // Match a complete command or a phrase at either edge, not an accidental
-        // substring in an unrelated sentence (for example, "goodbye song").
-        return endSignals.any {
-            clean == it || clean.startsWith("$it ") || clean.endsWith(" $it")
-        }
-    }
-
     fun stopVoiceSession() {
         if (!voiceSessionActive) return
         voiceSessionActive = false
+        JarvisVoiceSessionState.active = false
         listening = false
         onCancelListening()
         thinking = false
@@ -2095,6 +1597,11 @@ private fun JarvisScreen(
         val image = selectedImage
         selectedImage = null
         onSend(phrase, image, true) { reply ->
+            if (reply == VOICE_SESSION_ENDED_PREFIX) {
+                messages[responseIndex] = ChatMessage("Returning to wake-word standby.", false)
+                stopVoiceSession()
+                return@onSend
+            }
             val assistant = assistantMessage(reply)
             messages[responseIndex] = assistant
             if (isJarvisProgressUpdate(assistant.text)) {
@@ -2144,10 +1651,6 @@ private fun JarvisScreen(
                                 if (voiceSessionActive) startSessionListening()
                             }
                         }
-                        isVoiceSessionEndPhrase(phrase) -> {
-                            messages.add(ChatMessage(phrase, true))
-                            stopVoiceSession()
-                        }
                         else -> submitVoicePhrase(phrase, continueSession = true)
                     }
                 }
@@ -2159,6 +1662,7 @@ private fun JarvisScreen(
         if (voiceSessionActive) return
         voiceOnlyMode = true
         voiceSessionActive = true
+        JarvisVoiceSessionState.active = true
         listening = false
         thinking = false
         if (!initialCommand.isNullOrBlank()) {
@@ -2226,9 +1730,13 @@ private fun JarvisScreen(
                 val responseIndex = messages.size
                 messages.add(ChatMessage("Thinking…", false))
                 onSend(command, null, true) { reply ->
-                    val assistant = assistantMessage(reply)
-                    messages[responseIndex] = assistant
-                    if (!isJarvisProgressUpdate(assistant.text)) onSpeak(assistant.text)
+                    if (reply == VOICE_SESSION_STARTED_PREFIX) {
+                        messages[responseIndex] = ChatMessage("Voice chat is listening.", false)
+                    } else {
+                        val assistant = assistantMessage(reply)
+                        messages[responseIndex] = assistant
+                        if (!isJarvisProgressUpdate(assistant.text)) onSpeak(assistant.text)
+                    }
                 }
             }
             onWakeCommandConsumed()
