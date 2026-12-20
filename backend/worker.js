@@ -534,7 +534,14 @@ export default {
           return json({ error: "The translation AI returned an unreadable result. Please repeat that sentence.", code: "LIVE_TRANSLATION_INVALID_RESULT" }, 502);
         }
         const parsed = JSON.parse(rawReply.slice(jsonStart, jsonEnd + 1));
-        const sourceCode = String(parsed?.source_language_code || "").trim().toLowerCase().replace(/[^a-z]/g, "").slice(0, 3);
+        const rawSourceCode = String(parsed?.source_language_code || "").trim().toLowerCase().replace(/[^a-z]/g, "").slice(0, 3);
+        const languageAliases = {
+          eng: "en", fas: "fa", per: "fa", prs: "fa", pes: "fa",
+          spa: "es", ara: "ar", urd: "ur", hin: "hi", pus: "ps",
+          fra: "fr", deu: "de", ger: "de", rus: "ru",
+          zho: "zh", chi: "zh", jpn: "ja", por: "pt"
+        };
+        const sourceCode = languageAliases[rawSourceCode] || rawSourceCode;
         const sourceName = String(parsed?.source_language_name || "").trim().slice(0, 60);
         const translation = String(parsed?.translation || "").trim();
         if (!/^[a-z]{2,3}$/.test(sourceCode) || !translation || translation.length > 2500) {
