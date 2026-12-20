@@ -829,7 +829,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     "$commandText\n\nCurrent Android app context (may be incomplete):\n${JarvisScreenContext.snapshot()}\nUse only the supplied context and say when it is unavailable."
                 else -> "Reply in the same language as the user's message whenever possible. Understand multilingual text and answer naturally. Request: $commandText"
             }
-            val deterministicCommand = commandResponse.action != null ||
+            val deterministicCommand =
                 normalizedCommand in setOf("time", "date", "help") ||
                 normalizedCommand.contains("what time") ||
                 normalizedCommand.contains("what date") ||
@@ -846,12 +846,11 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         CloudAiClient.reply("JARVIS_REALITY_CHECK: Fact-check the user's claim against the supplied source excerpts. Identify the exact claim, report what the sources support or contradict, note source limitations and whether evidence is sufficient. Never treat one encyclopedia excerpt as definitive proof. If evidence is weak or missing, say 'I can't verify this from the available sources.' Include the supplied source URLs.\n\n$evidencePrompt", conversationSnapshot(), ageGroup)
                     } else if (isResearchRequest) connections.researchAndSummarize(commandText) { researchPrompt ->
                         CloudAiClient.reply("JARVIS_RESEARCH: $researchPrompt", conversationSnapshot(), ageGroup)
-                    } else CloudAiClient.reply(
+                    } else runToolAgent(
                         aiPrompt,
-                        conversationSnapshot(),
                         ageGroup,
                         imageData,
-                        responseMode = if (fastVoice) "voice" else null
+                        fastVoice
                     )
                 }
                 if (generated.isSuccess) JarvisResponse(generated.getOrThrow(), null)
@@ -908,6 +907,144 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         }
     }
 
+
+
+    /**
+     * Runs a bounded model-driven tool loop. The model chooses tools; Android
+     * validates permissions and executes only the locally implemented actions.
+     */
+    private suspend fun runToolAgent(
+        prompt: String,
+        ageGroup: String,
+        imageData: String?,
+        fastVoice: Boolean
+    ): String {
+        val toolMessages = org.json.JSONArray()
+        val responseMode = if (fastVoice) "voice" else null
+        for (step in 0 until 4) {
+            val response = CloudAiClient.replyWithTools(
+                message = prompt,
+                history = conversationSnapshot(),
+                ageGroup = ageGroup,
+                toolMessages = toolMessages,
+                allowTools = true,
+                imageData = if (step == 0) imageData else null,
+                responseMode = responseMode
+            )
+            if (response.toolCalls.isEmpty()) {
+                return response.reply.ifBlank { "JARVIS did not receive a final answer from the AI service." }
+            }
+            val assistantMessage = response.assistantToolMessage
+                ?: return "JARVIS received an incomplete tool request and stopped safely."
+            toolMessages.put(assistantMessage)
+            for (call in response.toolCalls) {
+                val toolResult = runCatching {
+                    executeAiToolCall(call.name, org.json.JSONObject(call.arguments))
+                }.getOrElse { failure ->
+                    "Tool failed safely: " + (failure.message ?: "invalid arguments")
+                }
+                toolMessages.put(
+                    org.json.JSONObject()
+                        .put("role", "tool")
+                        .put("tool_call_id", call.id)
+                        .put("content", toolResult.take(3000))
+                )
+            }
+        }
+        // Give the model one final turn to explain completed steps without
+        // allowing an unbounded chain of repeated tool calls.
+        val finalResponse = CloudAiClient.replyWithTools(
+            message = prompt,
+            history = conversationSnapshot(),
+            ageGroup = ageGroup,
+            toolMessages = toolMessages,
+            allowTools = false,
+            responseMode = responseMode
+        )
+        return finalResponse.reply.ifBlank {
+            "I completed the available tool steps, but the AI did not provide a final summary."
+        }
+    }
+
+    private suspend fun executeAiToolCall(name: String, args: org.json.JSONObject): String {
+        fun requiredText(key: String, maxLength: Int = 180): String {
+            val value = args.optString(key).trim()
+            require(value.isNotBlank() && value.length <= maxLength) { "The $key value is missing or too long." }
+            return value
+        }
+        return when (name) {
+            "launch_app" -> executeAction(JarvisAction("open_app", requiredText("app_name", 80), false))
+            "open_website" -> {
+                val address = requiredText("url", 2048)
+                val uri = Uri.parse(address)
+                require(uri.scheme.equals("https", true) || uri.scheme.equals("http", true)) {
+                    "Only HTTP and HTTPS websites can be opened."
+                }
+                require(!uri.host.isNullOrBlank()) { "That website address is invalid." }
+                startActivity(Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE))
+                "Opened " + uri.host + " in the browser."
+            }
+            "search_web" -> runConnectedAction(JarvisAction("browser_agent", requiredText("query"), false))
+            "search_youtube" -> executeAction(JarvisAction("youtube_search", requiredText("query"), false))
+            "find_latest_youtube_video" -> fetchAndOpenLatestYouTubeVideo(requiredText("creator", 100))
+            "get_screen_context" -> {
+                if (!JarvisAccessibilityService.isEnabled()) {
+                    startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                    "Screen access is off. Enable JARVIS in Android Accessibility settings, then ask again."
+                } else {
+                    JarvisScreenContext.snapshot().ifBlank { "No readable text is available from the current app screen." }
+                }
+            }
+            "control_screen" -> {
+                val action = requiredText("action", 30).lowercase(Locale.ROOT)
+                val value = args.optString("value").take(500)
+                val allowed = setOf("tap", "type", "scroll_down", "scroll_up", "back", "home", "notifications", "quick_settings")
+                require(action in allowed) { "That screen action is not supported." }
+                if (action in setOf("tap", "type")) require(value.isNotBlank()) { "The screen action needs a visible label or text." }
+                JarvisAccessibilityService.execute(action, value)
+            }
+            "get_device_status" -> JarvisSystemIntelligence.snapshot(this)
+            "get_weather" -> connections.weather(requiredText("city", 100))
+            "get_notifications" -> {
+                refreshNotifications()
+                notificationLines.take(8).joinToString("\n").ifBlank {
+                    "No recent notifications are available. Check that JARVIS has Notification Access."
+                }
+            }
+            "daily_briefing" -> {
+                refreshNotifications()
+                connections.dailyBriefing(notificationLines)
+            }
+            "set_timer" -> {
+                val seconds = args.optInt("seconds", -1)
+                require(seconds in 1..86400) { "Timer duration must be between 1 second and 24 hours." }
+                executeAction(JarvisAction("set_timer", seconds.toString(), false))
+            }
+            "set_alarm" -> {
+                val hour = args.optInt("hour", -1)
+                val minute = args.optInt("minute", -1)
+                require(hour in 0..23 && minute in 0..59) { "The alarm time is invalid." }
+                val label = args.optString("label").take(80).ifBlank { "JARVIS alarm" }
+                executeAction(JarvisAction("set_alarm", String.format(Locale.ROOT, "%02d:%02d|%s", hour, minute, label), false))
+            }
+            "set_volume" -> {
+                val percent = args.optInt("percent", -1)
+                require(percent in 0..100) { "Volume must be between 0 and 100 percent." }
+                executeAction(JarvisAction("set_volume", percent.toString(), false))
+            }
+            "set_brightness" -> {
+                val percent = args.optInt("percent", -1)
+                require(percent in 1..100) { "Brightness must be between 1 and 100 percent." }
+                executeAction(JarvisAction("set_brightness", percent.toString(), false))
+            }
+            "read_clipboard" -> automation.readClipboardOnRequest()
+            "home_assistant" -> connections.homeAssistant(
+                requiredText("service", 40),
+                requiredText("entity_id", 80)
+            )
+            else -> "That AI tool is not installed in this JARVIS build."
+        }
+    }
 
     private suspend fun executeSafeSteps(steps: List<String>): String {
         val results = mutableListOf<String>()
@@ -2506,7 +2643,7 @@ private fun JarvisScreen(
                         Surface(color = Color(0xFF18212D), shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
                             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Text("YouTube", color = Color.White, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
-                                Text("Available through JARVIS commands: open YouTube and search YouTube.", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
+                                Text("The JARVIS AI can choose app launch, YouTube search, web search, and supported screen-control tools when needed. Screen control requires Accessibility permission.", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
                             }
                         }
                         Surface(color = Color(0xFF18212D), shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
