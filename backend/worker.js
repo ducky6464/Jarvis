@@ -513,7 +513,7 @@ export default {
       const ageGroup = body?.ageGroup === "adult" ? "adult" : "under18";
       const responseMode = String(body?.responseMode || "").trim().toLowerCase();
       const toolsEnabled = body?.allowTools !== false && responseMode !== "translation" && !image;
-      const toolMessages = toolsEnabled ? validateToolMessages(body?.toolMessages) : [];
+      const toolMessages = validateToolMessages(body?.toolMessages);
       const history = Array.isArray(body?.history)
         ? responseMode === "translation" ? [] : body.history.slice(responseMode === "voice" ? -2 : -6)
         : [];
@@ -587,7 +587,7 @@ export default {
         if (complexTask) {
           // xKiro documents high as a portable reasoning-effort intent and
           // adapts it to the levels supported by the selected model.
-          payload.reasoning_effort = "high";
+          payload.reasoning_effort = toolsEnabled ? "none" : "high";
         } else {
           payload.temperature = temperature;
         }
