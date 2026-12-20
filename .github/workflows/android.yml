@@ -55,7 +55,7 @@ jobs:
             throw new Error(`JARVIS health check failed (${response.status}): ${JSON.stringify(data)}`);
           }
           const deployed = process.env.JARVIS_WORKER_DEPLOYED === "true";
-          if ((deployed && (data.version !== "0.28.0" || data.workersAiConfigured !== true || data.voiceOutputProvider !== "xKiro" || data.voiceOutputModel !== "xkiro-voice")) ||
+          if ((deployed && (data.version !== "0.29.0" || data.workersAiConfigured !== true || data.voiceOutputProvider !== "xKiro" || data.voiceOutputModel !== "xkiro-voice")) ||
               data.provider !== "xKiro" ||
               data.model !== "qwen/qwen3.8-omni-flash:free" ||
               data.visionModel !== "qwen/qwen3.8-omni-flash:free" ||
