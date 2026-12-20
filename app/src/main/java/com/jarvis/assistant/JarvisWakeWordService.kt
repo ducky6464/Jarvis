@@ -222,6 +222,7 @@ class JarvisWakeWordService : Service() {
         recordingThread = thread(name = "jarvis-keyword-listener") {
             var wakeDetected = false
             var wakeAudioPath: String? = null
+            var lastHeartbeatAt = System.currentTimeMillis()
             val workerThread = Thread.currentThread()
             val buffer = ShortArray(FRAME_SAMPLES)
             val recentFrames = ArrayDeque<ShortArray>()
@@ -235,6 +236,13 @@ class JarvisWakeWordService : Service() {
                         break
                     }
                     if (count == 0) continue
+                    val now = System.currentTimeMillis()
+                    if (now - lastHeartbeatAt >= 10_000L) {
+                        getSharedPreferences("jarvis_settings", MODE_PRIVATE).edit()
+                            .putLong("wake_status_updated_at", now)
+                            .apply()
+                        lastHeartbeatAt = now
+                    }
                     val frame = buffer.copyOf(count)
                     recentFrames.addLast(frame)
                     while (recentFrames.size > 18) recentFrames.removeFirst()
@@ -261,11 +269,12 @@ class JarvisWakeWordService : Service() {
                 android.util.Log.w("JARVIS_WAKE", "Wake-word audio loop stopped", error)
                 if (!destroyed) {
                     commandInProgress = false
+                    updateWakeStatus("Error: microphone listener stopped (${error.javaClass.simpleName})")
                     JarvisErrorReporter.report(
                         this@JarvisWakeWordService,
                         "Wake-word listener",
                         error,
-                        "Check microphone access and Android audio capture, then restart Hey JARVIS.",
+                        "Check microphone access and Android audio capture. JARVIS will attempt to restart the listener automatically.",
                         stage = "audio_loop"
                     )
                 }
@@ -374,10 +383,7 @@ class JarvisWakeWordService : Service() {
                 val audioFile = File(commandAudioPath)
                 val transcript = runCatching {
                     val bytes = withContext(Dispatchers.IO) { audioFile.readBytes() }
-                    val speechTag = getSharedPreferences("jarvis_settings", MODE_PRIVATE)
-                        .getString("speech_language", "en-GB") ?: "en-GB"
-                    val speechCode = speechTag.substringBefore("-").lowercase(java.util.Locale.ROOT)
-                    CloudAiClient.transcribeWav(bytes, speechCode)
+                    CloudAiClient.transcribeWav(bytes, languageCode = null)
                 }.onFailure {
                     android.util.Log.w("JARVIS_WAKE", "Background wake command transcription failed", it)
                     JarvisErrorReporter.report(
