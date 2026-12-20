@@ -1567,7 +1567,7 @@ private fun JarvisScreen(
     var thinking by remember { mutableStateOf(false) }
     var voiceOnlyMode by remember { mutableStateOf(assistantOverlay) }
     var displayedOverlayImage by remember { mutableStateOf<Bitmap?>(null) }
-    val latestGeneratedImage = messages.lastOrNull()?.generatedImage
+    val latestGeneratedImage = messages.lastOrNull { it.generatedImage != null }?.generatedImage
     LaunchedEffect(latestGeneratedImage) {
         if (latestGeneratedImage != null) {
             displayedOverlayImage = latestGeneratedImage
