@@ -607,3 +607,136 @@ test("developer mode receives the expanded code-generation response budget", asy
   assert.equal(response.status, 200);
   assert.equal(received.max_tokens, 1800);
 });
+
+
+test("normal chat exposes the real Android function tools to the model", async () => {
+  let received;
+  const response = await worker.fetch(request("Open YouTube and search for Minecraft PvP."), xkiroEnv("Tool decision.", (url, init) => {
+    received = JSON.parse(init.body);
+  }));
+  assert.equal(response.status, 200);
+  assert.equal(Array.isArray(received.tools), true);
+  const names = received.tools.map(tool => tool.function.name);
+  assert.ok(names.includes("launch_app"));
+  assert.ok(names.includes("search_youtube"));
+  assert.ok(names.includes("control_screen"));
+  assert.equal(received.tool_choice, "auto");
+  assert.equal(received.parallel_tool_calls, false);
+});
+
+test("AI tool calls are returned to Android as structured requests", async () => {
+  const response = await worker.fetch(request("Open YouTube."), {
+    XKIRO_API_KEY: "test-secret",
+    XKIRO_FETCH: async (_url, init) => {
+      const payload = JSON.parse(init.body);
+      assert.equal(payload.tools.some(tool => tool.function.name === "launch_app"), true);
+      return new Response(JSON.stringify({
+        choices: [{
+          message: {
+            role: "assistant",
+            content: null,
+            tool_calls: [{
+              id: "call_open_youtube",
+              type: "function",
+              function: { name: "launch_app", arguments: JSON.stringify({ app_name: "YouTube" }) }
+            }]
+          },
+          finish_reason: "tool_calls"
+        }],
+        usage: { prompt_tokens: 40, completion_tokens: 12 }
+      }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+  });
+  assert.equal(response.status, 200);
+  const data = await response.json();
+  assert.equal(data.toolCalls.length, 1);
+  assert.equal(data.toolCalls[0].name, "launch_app");
+  assert.equal(data.toolCalls[0].id, "call_open_youtube");
+  assert.equal(JSON.parse(data.toolCalls[0].arguments).app_name, "YouTube");
+  assert.equal(data.assistantToolMessage.role, "assistant");
+  assert.equal(data.reply, "");
+});
+
+test("tool results are returned to the model in the next round", async () => {
+  let received;
+  const toolMessages = [
+    {
+      role: "assistant",
+      content: null,
+      tool_calls: [{
+        id: "call_open_youtube",
+        type: "function",
+        function: { name: "launch_app", arguments: JSON.stringify({ app_name: "YouTube" }) }
+      }]
+    },
+    { role: "tool", tool_call_id: "call_open_youtube", content: "Opened YouTube." }
+  ];
+  const response = await worker.fetch(new Request("https://jarvis.example/command", {
+    method: "POST",
+    headers: { "content-type": "application/json", "CF-Connecting-IP": "tool-round-" + (++requestId) },
+    body: JSON.stringify({ message: "Open YouTube.", toolMessages })
+  }), xkiroEnv("YouTube is open.", (_url, init) => { received = JSON.parse(init.body); }));
+  assert.equal(response.status, 200);
+  assert.equal(received.messages.at(-2).role, "assistant");
+  assert.equal(received.messages.at(-2).tool_calls[0].id, "call_open_youtube");
+  assert.equal(received.messages.at(-1).role, "tool");
+  assert.equal(received.messages.at(-1).content, "Opened YouTube.");
+  assert.equal(received.tools.length > 0, true);
+});
+
+test("final tool-agent turn keeps tool results but disables further tool calls", async () => {
+  let received;
+  const toolMessages = [
+    {
+      role: "assistant",
+      content: null,
+      tool_calls: [{
+        id: "call_weather",
+        type: "function",
+        function: { name: "get_weather", arguments: JSON.stringify({ city: "Phoenix" }) }
+      }]
+    },
+    { role: "tool", tool_call_id: "call_weather", content: "Phoenix: sunny, 72 F." }
+  ];
+  const response = await worker.fetch(new Request("https://jarvis.example/command", {
+    method: "POST",
+    headers: { "content-type": "application/json", "CF-Connecting-IP": "tool-final-" + (++requestId) },
+    body: JSON.stringify({ message: "What's the weather?", toolMessages, allowTools: false })
+  }), xkiroEnv("Phoenix is sunny and 72 F.", (_url, init) => { received = JSON.parse(init.body); }));
+  assert.equal(response.status, 200);
+  assert.equal(received.tools, undefined);
+  assert.equal(received.messages.at(-1).role, "tool");
+  assert.match(received.messages.at(-1).content, /72 F/);
+});
+
+test("translation requests do not expose Android action tools", async () => {
+  let received;
+  const response = await worker.fetch(new Request("https://jarvis.example/command", {
+    method: "POST",
+    headers: { "content-type": "application/json", "CF-Connecting-IP": "no-tools-translation-" + (++requestId) },
+    body: JSON.stringify({ message: "Translate hello to Farsi.", responseMode: "translation" })
+  }), xkiroEnv("سلام", (_url, init) => { received = JSON.parse(init.body); }));
+  assert.equal(response.status, 200);
+  assert.equal(received.tools, undefined);
+});
+
+test("tool history rejects unsupported function names and malformed messages", async () => {
+  const response = await worker.fetch(new Request("https://jarvis.example/command", {
+    method: "POST",
+    headers: { "content-type": "application/json", "CF-Connecting-IP": "bad-tool-history-" + (++requestId) },
+    body: JSON.stringify({
+      message: "continue",
+      toolMessages: [{
+        role: "assistant",
+        content: null,
+        tool_calls: [{
+          id: "call_bad",
+          type: "function",
+          function: { name: "execute_shell", arguments: "{}" }
+        }]
+      }]
+    })
+  }), xkiroEnv("This must not run."));
+  assert.equal(response.status, 502);
+  assert.match((await response.json()).error, /xKiro|request/i);
+});
