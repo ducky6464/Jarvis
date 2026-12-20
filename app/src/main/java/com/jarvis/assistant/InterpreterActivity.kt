@@ -287,8 +287,7 @@ class InterpreterActivity : ComponentActivity() {
         val combined = CloudAiClient.reply(
             message = translatePrompt,
             history = emptyList(),
-            ageGroup = "under18",
-            responseMode = "translation"
+            ageGroup = "under18"
         )
         val data = parseInterpreterJson(combined)
         if (data.optString("error").isNotBlank()) {
