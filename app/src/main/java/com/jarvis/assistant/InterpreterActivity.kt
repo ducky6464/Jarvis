@@ -413,48 +413,102 @@ class InterpreterActivity : ComponentActivity() {
 private fun JarvisTranslatorCore(active: Boolean, processing: Boolean, status: String) {
     val transition = rememberInfiniteTransition(label = "jarvis-translator-core")
     val rotation by transition.animateFloat(
-        initialValue = 0f, targetValue = 360f,
-        animationSpec = infiniteRepeatable(tween(12_000, easing = LinearEasing)), label = "rotation"
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(tween(8_000, easing = LinearEasing)),
+        label = "rotation"
+    )
+    val counterRotation by transition.animateFloat(
+        initialValue = 360f,
+        targetValue = 0f,
+        animationSpec = infiniteRepeatable(tween(13_000, easing = LinearEasing)),
+        label = "counter-rotation"
     )
     val pulse by transition.animateFloat(
-        initialValue = 0.82f, targetValue = 1.12f,
-        animationSpec = infiniteRepeatable(tween(if (processing) 650 else 1_600, easing = LinearEasing), RepeatMode.Reverse),
+        initialValue = 0.80f,
+        targetValue = 1.12f,
+        animationSpec = infiniteRepeatable(
+            tween(if (processing) 520 else 1_450, easing = LinearEasing),
+            RepeatMode.Reverse
+        ),
         label = "pulse"
     )
     val glow = if (active) InterpreterCyan else Color(0xFF3A6861)
     Column(
         Modifier.fillMaxWidth()
-            .background(Color(0xFF091C18), RoundedCornerShape(24.dp))
-            .padding(vertical = 18.dp, horizontal = 14.dp),
+            .background(
+                androidx.compose.ui.graphics.Brush.radialGradient(
+                    colors = listOf(Color(0xFF15352D), Color(0xFF091C18), Color(0xFF071512))
+                ),
+                RoundedCornerShape(26.dp)
+            )
+            .border(1.dp, Color(0x553DD9A4), RoundedCornerShape(26.dp))
+            .padding(vertical = 17.dp, horizontal = 14.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        verticalArrangement = Arrangement.spacedBy(7.dp)
     ) {
-        Canvas(Modifier.size(154.dp)) {
+        Canvas(Modifier.size(184.dp)) {
             val center = Offset(size.width / 2f, size.height / 2f)
-            val base = size.minDimension * 0.31f
-            drawCircle(glow.copy(alpha = if (active) 0.09f else 0.035f), radius = base * 1.65f * pulse, center = center)
-            drawCircle(glow.copy(alpha = 0.5f), radius = base * 1.28f, center = center, style = Stroke(width = 1.4.dp.toPx()))
-            drawCircle(glow.copy(alpha = 0.28f), radius = base * 1.05f, center = center, style = Stroke(width = 1.dp.toPx()))
-            for (index in 0 until 24) {
-                val angle = Math.toRadians((index * 15.0 + rotation).toDouble())
-                val radius = base * if (index % 3 == 0) 1.48f else 1.38f
+            val base = size.minDimension * 0.29f
+            drawCircle(glow.copy(alpha = if (active) 0.10f else 0.035f), radius = base * 1.82f * pulse, center = center)
+            drawCircle(glow.copy(alpha = 0.12f), radius = base * 1.58f, center = center)
+            drawCircle(glow.copy(alpha = 0.38f), radius = base * 1.44f, center = center, style = Stroke(width = 1.2.dp.toPx()))
+            drawCircle(glow.copy(alpha = 0.23f), radius = base * 1.16f, center = center, style = Stroke(width = 1.dp.toPx()))
+
+            for (index in 0 until 36) {
+                val angle = Math.toRadians((index * 10.0 + rotation).toDouble())
+                val inner = base * if (index % 3 == 0) 1.28f else 1.35f
+                val outer = base * if (index % 3 == 0) 1.54f else 1.45f
+                val start = Offset(
+                    center.x + kotlin.math.cos(angle).toFloat() * inner,
+                    center.y + kotlin.math.sin(angle).toFloat() * inner
+                )
+                val finish = Offset(
+                    center.x + kotlin.math.cos(angle).toFloat() * outer,
+                    center.y + kotlin.math.sin(angle).toFloat() * outer
+                )
+                drawLine(glow.copy(alpha = if (index % 3 == 0) 0.46f else 0.16f), start, finish, strokeWidth = 1.dp.toPx())
+                val radius = base * if (index % 4 == 0) 1.62f else 1.52f
+                val dot = Offset(
+                    center.x + kotlin.math.cos(angle).toFloat() * radius,
+                    center.y + kotlin.math.sin(angle).toFloat() * radius
+                )
+                drawCircle(glow.copy(alpha = if (index % 4 == 0) 0.95f else 0.34f), (if (index % 4 == 0) 2.1f else 1.1f).dp.toPx(), dot)
+            }
+
+            for (index in 0 until 3) {
+                val radius = base * (0.88f + index * 0.22f)
+                drawArc(
+                    color = glow.copy(alpha = 0.72f - index * 0.12f),
+                    startAngle = rotation * (if (index % 2 == 0) 1f else -0.72f) + index * 73f,
+                    sweepAngle = 92f + index * 18f,
+                    useCenter = false,
+                    topLeft = Offset(center.x - radius, center.y - radius),
+                    size = androidx.compose.ui.geometry.Size(radius * 2f, radius * 2f),
+                    style = Stroke(width = (2.2f - index * 0.45f).dp.toPx())
+                )
+            }
+
+            for (index in 0 until 12) {
+                val angle = Math.toRadians((index * 30.0 + counterRotation).toDouble())
+                val radius = base * 0.73f
                 val point = Offset(
                     center.x + kotlin.math.cos(angle).toFloat() * radius,
                     center.y + kotlin.math.sin(angle).toFloat() * radius
                 )
-                val dot = if (index % 3 == 0) 2.4f else 1.2f
-                drawCircle(glow.copy(alpha = if (active) 0.85f else 0.35f), dot.dp.toPx(), point)
+                drawCircle(glow.copy(alpha = 0.52f), 1.3.dp.toPx(), point)
             }
-            drawCircle(glow.copy(alpha = 0.18f), radius = base * pulse, center = center)
-            drawCircle(glow.copy(alpha = 0.9f), radius = base * 0.72f, center = center, style = Stroke(width = 2.dp.toPx()))
-            drawCircle(glow.copy(alpha = 0.22f), radius = base * 0.53f, center = center)
-            drawCircle(glow, radius = base * 0.16f * pulse, center = center)
+            drawCircle(glow.copy(alpha = 0.16f), radius = base * pulse, center = center)
+            drawCircle(glow.copy(alpha = 0.82f), radius = base * 0.68f, center = center, style = Stroke(width = 2.dp.toPx()))
+            drawCircle(glow.copy(alpha = 0.24f), radius = base * 0.48f, center = center)
+            drawCircle(glow, radius = base * 0.15f * pulse, center = center)
+            drawCircle(Color.White.copy(alpha = if (active) 0.78f else 0.24f), radius = base * 0.045f, center = center)
         }
         Text(
-            if (!active) "TRANSLATION CORE STANDBY" else if (processing) "PROCESSING VOICE SIGNAL" else "VOICE CHANNEL ACTIVE",
+            if (!active) "TRANSLATION CORE STANDBY" else if (processing) "PROCESSING VOICE SIGNAL" else "LIVE TRANSLATION CHANNEL",
             color = glow,
             fontSize = 10.sp,
-            letterSpacing = 1.5.sp,
+            letterSpacing = 1.7.sp,
             fontWeight = FontWeight.Bold
         )
         Text(
