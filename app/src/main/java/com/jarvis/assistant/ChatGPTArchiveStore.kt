@@ -136,9 +136,9 @@ internal object ChatGPTArchiveStore {
         }
         if (matches.isEmpty()) return "I couldn't find a matching conversation in the imported ChatGPT history."
         val best = matches.sortedByDescending { it.score }.take(5)
-        return "Matching imported ChatGPT conversations (local encrypted archive):\\n" + best.joinToString("\\n\\n") { match ->
+        return "Matching imported ChatGPT conversations (local encrypted archive):\n" + best.joinToString("\n\n") { match ->
             val date = if (match.created > 0) java.text.SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).format(java.util.Date((match.created * 1000).toLong())) else "date unavailable"
-            "Title: ${match.title} ($date)\\n" + match.excerpts.joinToString("\\n")
+            "Title: ${match.title} ($date)\n" + match.excerpts.joinToString("\n")
         }.take(12000)
     }
 
@@ -165,7 +165,7 @@ internal object ChatGPTArchiveStore {
                     is JSONObject -> part.optString("text").takeIf { it.isNotBlank() }
                     else -> null
                 }
-            }.joinToString("\\n")
+            }.joinToString("\n")
         }
         return content.optString("text", "")
     }
