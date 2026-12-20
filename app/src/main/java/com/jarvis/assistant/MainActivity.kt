@@ -719,11 +719,18 @@ open class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 else fetchAndOpenLatestYouTubeVideo(creator)
             }
             "get_screen_context" -> {
-                if (!JarvisAccessibilityService.isEnabled()) {
+                val assistantCanRead = JarvisVoiceInteractionService.hasActiveAssistantSession()
+                val accessibilityCanRead = JarvisAccessibilityService.isEnabled()
+                if (!assistantCanRead && !accessibilityCanRead) {
                     startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-                    "Screen access is off. Enable JARVIS in Android Accessibility settings, then ask again."
+                    "Screen access is off. Enable JARVIS in Android Accessibility settings, or use JARVIS as the default Android assistant and ask again."
                 } else {
-                    JarvisScreenContext.snapshot().ifBlank { "No readable text is available from the current app screen." }
+                    val assistText = if (assistantCanRead) {
+                        JarvisVoiceInteractionService.refreshVisibleScreenContext()
+                    } else ""
+                    JarvisScreenContext.snapshot().ifBlank {
+                        assistText.ifBlank { "No readable text is available from the current app screen." }
+                    }
                 }
             }
             "control_screen" -> {
