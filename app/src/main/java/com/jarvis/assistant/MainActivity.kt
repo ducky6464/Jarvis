@@ -488,7 +488,6 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
 
         val commandText = text
         scope.launch {
-            val commandResponse = localResponse(commandText, JarvisScreenContext.snapshot())
             val normalizedCommand = commandText.trim().lowercase(Locale.ROOT).trimEnd('?', '.', '!', ' ')
             val asksAboutScreen = normalizedCommand in setOf(
                 "what's on my screen", "what is on my screen", "what am i looking at",
@@ -554,37 +553,21 @@ Regex("""(?i)^(?:teach me|explain to me|help me learn|learning mode)\b.*""").mat
                     "$commandText\n\nCurrent Android app context (may be incomplete):\n${JarvisScreenContext.snapshot()}\nUse only the supplied context and say when it is unavailable."
                 else -> "Reply in the same language as the user's message whenever possible. Understand multilingual text and answer naturally. Request: $commandText"
             }
-            val deterministicCommand =
-                normalizedCommand in setOf("time", "date", "help") ||
-                normalizedCommand.contains("what time") ||
-                normalizedCommand.contains("what date") ||
-                normalizedCommand.contains("today's date") ||
-                normalizedCommand in setOf("what song is playing", "identify the song playing", "what music is playing") 
-            val response = if (deterministicCommand && imageData == null) {
-                commandResponse
-            } else {
-                val ageGroup = getSharedPreferences("jarvis_settings", MODE_PRIVATE).getString("age_group", "under18") ?: "under18"
-                val generated = runCatching {
-                    runToolAgent(
-                        aiPrompt,
-                        ageGroup,
-                        imageData,
-                        fastVoice,
-                        imageUri
-                    )
-                }
-                if (generated.isSuccess) JarvisResponse(generated.getOrThrow(), null)
-                else {
-                    val failure = generated.exceptionOrNull() ?: IllegalStateException("Unknown AI request failure")
+            val ageGroup = getSharedPreferences("jarvis_settings", MODE_PRIVATE).getString("age_group", "under18") ?: "under18"
+            val response = runCatching {
+                runToolAgent(aiPrompt, ageGroup, imageData, fastVoice, imageUri)
+            }.fold(
+                onSuccess = { JarvisResponse(it, null) },
+                onFailure = { failure ->
                     JarvisErrorReporter.report(
                         applicationContext,
                         if (imageData != null) "Image analysis" else "Cloud AI request",
                         failure,
-                        "Check the JARVIS Worker logs, confirm the Workers AI daily allowance is available, and verify the selected model is returning text."
+                        "Check the JARVIS Worker logs, free model allowance, network connection, and the selected model response."
                     )
                     JarvisResponse("I couldn't reach JARVIS AI: ${failure.message ?: "unknown error"}. A technical diagnostic report was sent without your chat or image.", null)
                 }
-            }
+            )
             if (response.reply.startsWith(GENERATED_IMAGE_PREFIX)) {
                 addConversationTurn(text, "Generated an image.")
                 callback(response.reply)
@@ -767,6 +750,19 @@ Regex("""(?i)^(?:teach me|explain to me|help me learn|learning mode)\b.*""").mat
                 require(action in allowed) { "That screen action is not supported." }
                 if (action in setOf("tap", "type")) require(value.isNotBlank()) { "The screen action needs a visible label or text." }
                 JarvisAccessibilityService.execute(action, value)
+            }
+            "get_local_time" -> {
+                val now = Date()
+                val date = SimpleDateFormat("EEEE, MMMM d, yyyy", Locale.getDefault()).format(now)
+                val time = SimpleDateFormat("h:mm a", Locale.getDefault()).format(now)
+                "Current local date: $date. Current local time: $time. Time zone: ${java.util.TimeZone.getDefault().id}."
+            }
+            "identify_playing_media" -> {
+                refreshNotifications()
+                val media = notificationLines.firstOrNull { line ->
+                    listOf("spotify", "youtube music", "pandora", "soundcloud", "amazon music", "media").any { line.contains(it, true) }
+                }
+                media ?: "I couldn't identify currently playing music from the notifications available to JARVIS. I cannot directly listen to the phone's audio."
             }
             "get_device_status" -> JarvisSystemIntelligence.snapshot(this)
             "get_weather" -> connections.weather(requiredText("city", 100))
@@ -1010,262 +1006,6 @@ Regex("""(?i)^(?:teach me|explain to me|help me learn|learning mode)\b.*""").mat
 
     private fun conversationSnapshot(): List<Pair<String, String>> =
         synchronized(recentConversation) { recentConversation.toList() }
-
-    private fun extractLatestYouTubeCreator(rawCommand: String): String? {
-        val command = rawCommand.trim()
-        val patterns = listOf(
-            Regex("""^(?:please\s+)?(?:(?:can|could|would)\s+you\s+)?(?:open|play|find|search(?:\s+for)?|show(?:\s+me)?|watch)\s+(?:the\s+)?(.+?)(?:['’]s)?\s+(?:most recent|recent|latest|lastest|newest|last)\s+video(?:\s+on\s+youtube)?[?.!]*$""", RegexOption.IGNORE_CASE),
-            Regex("""^(?:please\s+)?(?:(?:(?:can|could|would)\s+you\s+)?(?:open|play|find|search(?:\s+for)?|show(?:\s+me)?|watch)\s+)?(?:what(?:'s|\s+is)\s+)?(?:the\s+)?(?:most recent|recent|latest|lastest|newest|last)\s+video\s+(?:from|by|of)\s+(.+?)(?:\s+on\s+youtube)?[?.!]*$""", RegexOption.IGNORE_CASE),
-            Regex("""^(?:please\s+)?(?:what(?:'s|\s+is)\s+)?(.+?)(?:['’]s)\s+(?:most recent|recent|latest|lastest|newest)\s+video(?:\s+on\s+youtube)?[?.!]*$""", RegexOption.IGNORE_CASE)
-        )
-        for (pattern in patterns) {
-            val match = pattern.matchEntire(command) ?: continue
-            val creator = match.groupValues.drop(1).firstOrNull { it.isNotBlank() }
-                ?.trim()?.removePrefix("@")?.trimEnd('.', '?', '!', ',')?.trim()
-            if (!creator.isNullOrBlank() && creator.length <= 100) return creator
-        }
-        return null
-    }
-
-    private fun localResponse(text: String, activeScreenContext: String = ""): JarvisResponse {
-        val normalized = text.lowercase(Locale.ROOT)
-        val latestVideoCreator = extractLatestYouTubeCreator(text)
-        val youtubeContext = activeScreenContext.contains("com.google.android.youtube", ignoreCase = true)
-        val googleSearchMatch = Regex(
-            """^(?:please\s+)?(?:search(?:\s+google)?|google|look\s+up)(?:\s+for)?\s+(.+?)(?:\s+and\s+(?:tell\s+me|show\s+me|explain|summari[sz]e)\s+(?:what\s+you\s+find|what\s+it\s+says|the\s+results|it))?[?.!]*$""",
-            RegexOption.IGNORE_CASE
-        ).matchEntire(text.trim())
-        val randomAppRequest = normalized.matches(Regex("""(?:please\s+)?(?:open|launch|start)\s+(?:a\s+)?random\s+app[?.!]*"""))
-        return when {
-            randomAppRequest -> JarvisResponse("Opening a randomly selected installed app.", JarvisAction("open_random_app", "", false))
-            normalized.startsWith("browse the web for ") || normalized.startsWith("research websites for ") -> {
-                val query = text.substringAfter(" for ").trim()
-                JarvisResponse("Opening web search results and preparing an initial source-based summary for $query.", JarvisAction("browser_agent", query, false))
-            }
-            googleSearchMatch != null -> {
-                val query = googleSearchMatch.groupValues[1].trim()
-                JarvisResponse("Searching the web for $query and preparing a summary.", JarvisAction("web_ai_search", query, false))
-            }
-            latestVideoCreator != null -> {
-                JarvisResponse("Opening YouTube by default and finding the newest public upload from $latestVideoCreator.", JarvisAction("youtube_latest_video", latestVideoCreator, false))
-            }
-            normalized.startsWith("weather in ") -> JarvisResponse("Checking the weather for ${text.substringAfter("weather in ").trim()}.", JarvisAction("weather", text.substringAfter("weather in ").trim(), false))
-            normalized.startsWith("turn on ") || normalized.startsWith("turn off ") -> {
-                val turnOn = normalized.startsWith("turn on ")
-                val target = text.substringAfter(if (turnOn) "turn on " else "turn off ").trim()
-                val domainHint = if (target.lowercase(Locale.ROOT).endsWith(" switch")) "switch" else "light"
-                val friendlyTarget = target.lowercase(Locale.ROOT).removePrefix("the ").removeSuffix(" lights").removeSuffix(" light").removeSuffix(" switches").removeSuffix(" switch").trim()
-                val entity = if (target.contains(".")) target else domainHint + "." + friendlyTarget.replace(Regex("""[^a-z0-9_]+"""), "_").trim('_')
-                val domain = entity.substringBefore(".")
-                val service = if (turnOn) "$domain/turn_on" else "$domain/turn_off"
-                JarvisResponse("Sending the ${if (turnOn) "turn on" else "turn off"} request to Home Assistant for $entity.", JarvisAction("home_assistant", "$service|$entity", false))
-            }
-            normalized in setOf("check pc status", "is my pc connected", "check my computer status", "test pc connection") -> JarvisResponse("Checking your connected PC.", JarvisAction("pc_command", "show_status", false))
-            Regex("""^(?:open|visit) (https://[^\\s]+) on my (?:pc|computer)$""", RegexOption.IGNORE_CASE).matches(text.trim()) -> {
-                val url = Regex("""^(?:open|visit) (https://[^\\s]+) on my (?:pc|computer)$""", RegexOption.IGNORE_CASE).matchEntire(text.trim())?.groupValues?.get(1).orEmpty()
-                JarvisResponse("Sending that HTTPS website to your connected computer.", JarvisAction("pc_command", "open_url:$url", false))
-            }
-            normalized in setOf("lock my pc", "lock my computer") -> JarvisResponse("Sending a lock request to your connected PC.", JarvisAction("pc_command", "lock", false))
-            normalized in setOf("mute my pc", "mute my computer") -> JarvisResponse("Sending a mute request to your connected PC.", JarvisAction("pc_command", "mute", false))
-            normalized in setOf("unmute my pc", "unmute my computer") -> JarvisResponse("Sending an unmute request to your connected PC.", JarvisAction("pc_command", "unmute", false))
-            normalized in setOf("turn up my pc volume", "pc volume up") -> JarvisResponse("Turning up your connected PC volume.", JarvisAction("pc_command", "volume_up", false))
-            normalized in setOf("turn down my pc volume", "pc volume down") -> JarvisResponse("Turning down your connected PC volume.", JarvisAction("pc_command", "volume_down", false))
-            normalized in setOf("make my phone ring", "find my phone", "phone finder") -> JarvisResponse("Starting the phone finder sound.", JarvisAction("phone_finder", "start", false))
-            normalized in setOf("stop phone finder", "stop my phone ringing") -> JarvisResponse("Stopping the phone finder sound.", JarvisAction("phone_finder", "stop", false))
-            normalized in setOf("emergency help", "open emergency dialer", "call emergency services") -> JarvisResponse("Opening the emergency dialer. Review the number and place the call yourself.", JarvisAction("emergency_dialer", "911", false))
-            normalized in setOf("show connections", "connection status", "what is connected") -> JarvisResponse(connections.connectionStatus(), null)
-            normalized in setOf("call my emergency contact", "call emergency contact", "phone my emergency contact") -> {
-                val number = connections.emergencyNumber()
-                if (number.isNullOrBlank()) JarvisResponse("No emergency contact is saved. Add a trusted contact number in JARVIS settings first.", null)
-                else JarvisResponse("Opening the dialer for your saved contact. You must press Call yourself.", JarvisAction("emergency_contact", number, false))
-            }
-            normalized.startsWith("search for ") && !normalized.endsWith(" in snapchat stories") -> {
-                val query = text.substringAfter("search for ").trim()
-                JarvisResponse("Searching for $query and preparing a summary.", JarvisAction("web_ai_search", query, false))
-            }
-            normalized in setOf("read clipboard", "read my clipboard", "what did i copy", "read what i copied") ->
-                JarvisResponse("I will read the text currently on your clipboard.", JarvisAction("read_clipboard", "", false))
-            normalized in setOf("what song is playing", "identify the song playing", "what music is playing") -> {
-                val media = JarvisNotificationStore.latest(30).firstOrNull { line ->
-                    listOf("spotify", "youtube music", "pandora", "soundcloud", "amazon music").any { line.contains(it, true) }
-                }
-                JarvisResponse(media?.let { "Latest music notification: $it" } ?: "I cannot directly listen to audio playing on the phone. If your music app posts a notification and Notification Access is enabled, I may be able to read its title.", null)
-            }
-            normalized.startsWith("search music for ") || normalized.startsWith("find songs like ") -> {
-                val query = if (normalized.startsWith("search music for ")) text.substringAfter("search music for ").trim() else text.substringAfter("find songs like ").trim()
-                JarvisResponse("Opening a music search for $query.", JarvisAction("youtube_search", "$query music", false))
-            }
-            normalized in setOf("read my notifications", "read notifications", "what notifications do i have", "read my latest notifications") ->
-                JarvisResponse("Here are your latest notifications JARVIS has received:\n" + JarvisNotificationStore.latest(8).joinToString("\n").ifBlank { "No notifications are available. Enable Notification access in Settings." }, null)
-            normalized in setOf("daily briefing", "give me my daily briefing", "morning briefing", "good morning briefing") ->
-                JarvisResponse("Preparing your calendar and notification briefing.", JarvisAction("daily_briefing", "", false))
-            (normalized.startsWith("navigate to ") || normalized.startsWith("directions to ") || normalized.startsWith("take me to ")) -> {
-                val destination = text.substringAfter(" to ", "").trim()
-                JarvisResponse("Opening map directions for $destination.", JarvisAction("maps_search", destination, false))
-            }
-            normalized.matches(Regex("""^(what'?s|what is|tell me)\s+(your|ur)\s+name\??$""")) ||
-                normalized in setOf("who are you", "introduce yourself", "what is your name") ->
-                JarvisResponse("I'm JARVIS, your Android assistant.", null)
-            normalized.contains("what time") || normalized == "time" ->
-                JarvisResponse("It's ${SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date())}.", null)
-normalized.matches(Regex("""(please\s+)?(open|launch|go to)\s+(the\s+)?settings?""")) || normalized == "settings" ->
-                JarvisResponse("Opening Android Settings.", JarvisAction("open_settings", "", false))
-            Regex("""^(?:please\s+)?(?:open|launch|go to)\s+(?:the\s+)?youtube\s+(?:and\s+)?(?:search(?:\s+for)?|find)\s+(.+)$""", RegexOption.IGNORE_CASE).matches(text.trim()) -> {
-                val query = Regex("""^(?:please\s+)?(?:open|launch|go to)\s+(?:the\s+)?youtube\s+(?:and\s+)?(?:search(?:\s+for)?|find)\s+(.+)$""", RegexOption.IGNORE_CASE)
-                    .find(text.trim())?.groupValues?.get(1)?.trim().orEmpty()
-                JarvisResponse("Searching YouTube for $query.", JarvisAction("youtube_search", query, false))
-            }
-            Regex("""^(?:please\s+)?(?:open|play|watch|find)(?:\s+me)?\s+(?:the\s+)?(.+?)(?:\s+video)?\s+(?:on|in)\s+youtube$""", RegexOption.IGNORE_CASE).matches(text.trim()) -> {
-                val match = Regex("""^(?:please\s+)?(?:open|play|watch|find)(?:\s+me)?\s+(?:the\s+)?(.+?)(?:\s+video)?\s+(?:on|in)\s+youtube$""", RegexOption.IGNORE_CASE).matchEntire(text.trim())
-                val query = match?.groupValues?.get(1)?.trim().orEmpty()
-                if (query.isBlank() || query.equals("a", true) || query.equals("a video", true)) {
-                    JarvisResponse("Which video should I find on YouTube?", null)
-                } else JarvisResponse("Finding $query on YouTube.", JarvisAction("youtube_search", query, false))
-            }
-            normalized.startsWith("youtube search for ") || normalized.startsWith("search youtube for ") || normalized.startsWith("play ") -> {
-                val query = when {
-                    normalized.startsWith("youtube search for ") -> text.substringAfter("youtube search for ").trim()
-                    normalized.startsWith("search youtube for ") -> text.substringAfter("search youtube for ").trim()
-                    else -> text.substringAfter("play ").trim()
-                }
-                if (query.isBlank()) JarvisResponse("Tell me what to find on YouTube.", null)
-                else JarvisResponse("Searching YouTube for $query.", JarvisAction("youtube_search", query, false))
-            }
-            normalized.contains("open youtube") ->
-                JarvisResponse("Opening YouTube.", JarvisAction("open_youtube", "", false))
-            Regex("""^(?:please\s+)?(?:search\s+snapchat\s+stories\s+for|find\s+in\s+snapchat\s+stories|search\s+for)\s+(.+?)(?:\s+in\s+snapchat\s+stories)?$""", RegexOption.IGNORE_CASE).matches(text.trim()) -> {
-                val match = Regex("""^(?:please\s+)?(?:search\s+snapchat\s+stories\s+for|find\s+in\s+snapchat\s+stories|search\s+for)\s+(.+?)(?:\s+in\s+snapchat\s+stories)?$""", RegexOption.IGNORE_CASE).matchEntire(text.trim())
-                val query = match?.groupValues?.get(1)?.trim().orEmpty()
-                JarvisResponse("Searching Snapchat Stories for $query.", JarvisAction("snapchat_story_search", query, false))
-            }
-            Regex("""^(?:please\s+)?(?:find|search\s+for|look\s+up)\s+(.+?)\s+(?:on\s+)?snapchat$""", RegexOption.IGNORE_CASE).matches(text.trim()) ||
-                Regex("""^(?:please\s+)?(?:open|find)\s+(?:my\s+)?snapchat\s+(?:friend|account|user)\s+(.+)$""", RegexOption.IGNORE_CASE).matches(text.trim()) -> {
-                val match = Regex("""^(?:please\s+)?(?:find|search\s+for|look\s+up)\s+(.+?)\s+(?:on\s+)?snapchat$|^(?:please\s+)?(?:open|find)\s+(?:my\s+)?snapchat\s+(?:friend|account|user)\s+(.+)$""", RegexOption.IGNORE_CASE).matchEntire(text.trim())
-                val query = (match?.groupValues?.get(1)?.takeIf { it.isNotBlank() } ?: match?.groupValues?.get(2).orEmpty()).trim()
-                JarvisResponse("Searching Snapchat for $query.", JarvisAction("snapchat_account_search", query, false))
-            }
-            Regex("""^(?:open|show) (?:(?:the )?snapchat profile (?:of )?@?([a-zA-Z0-9._-]{3,40})|@?([a-zA-Z0-9._-]{3,40})'s snapchat profile|(?:the )?profile @?([a-zA-Z0-9._-]{3,40}) on snapchat)$""", RegexOption.IGNORE_CASE).matches(text.trim()) -> {
-                val match = Regex("""^(?:open|show) (?:(?:the )?snapchat profile (?:of )?@?([a-zA-Z0-9._-]{3,40})|@?([a-zA-Z0-9._-]{3,40})'s snapchat profile|(?:the )?profile @?([a-zA-Z0-9._-]{3,40}) on snapchat)$""", RegexOption.IGNORE_CASE).matchEntire(text.trim())!!
-                val username = (1..3).map { match.groupValues[it] }.first { it.isNotBlank() }
-                JarvisResponse("Opening the Snapchat profile for @$username.", JarvisAction("snapchat_profile", username, false))
-            }
-            normalized in setOf("go back", "back", "press back") ->
-                JarvisResponse("Going back.", JarvisAction("screen_control", "back", false))
-            normalized in setOf("go home", "go to home screen", "home screen") ->
-                JarvisResponse("Going to the home screen.", JarvisAction("screen_control", "home", false))
-            normalized in setOf("open recent apps", "show recent apps", "recent apps") ->
-                JarvisResponse("Opening recent apps.", JarvisAction("screen_control", "recents", false))
-            normalized in setOf("open notifications", "show notifications", "notification shade") ->
-                JarvisResponse("Opening notifications.", JarvisAction("screen_control", "notifications", false))
-            normalized in setOf("open quick settings", "show quick settings") ->
-                JarvisResponse("Opening quick settings.", JarvisAction("screen_control", "quick_settings", false))
-            normalized in setOf(
-                "take a screenshot", "take screenshot", "screenshot",
-                "capture the screen", "capture screen", "capture this screen",
-                "clip this", "clip the screen", "clip this screen", "save this screen"
-            ) ->
-                JarvisResponse("Capturing the current screen and saving it to Pictures/JARVIS.", JarvisAction("screen_control", "screenshot", false))
-            normalized in setOf("scroll down", "scroll the screen down") ->
-                JarvisResponse("Scrolling down.", JarvisAction("screen_control", "scroll_down", false))
-            normalized in setOf("scroll up", "scroll the screen up") ->
-                JarvisResponse("Scrolling up.", JarvisAction("screen_control", "scroll_up", false))
-            normalized.startsWith("tap ") || normalized.startsWith("click ") || normalized.startsWith("press ") -> {
-                val target = text.substringAfter(" ").trim()
-                JarvisResponse("I'll try to tap '$target' on the current screen.", JarvisAction("screen_control", "tap|${target}", false))
-            }
-            normalized.startsWith("type ") || normalized.startsWith("enter text ") -> {
-                val value = if (normalized.startsWith("type ")) text.substringAfter("type ").trim() else text.substringAfter("enter text ").trim()
-                JarvisResponse("I'll enter that text in the focused field.", JarvisAction("screen_control", "type|${value}", false))
-            }
-            normalized in setOf("lock phone", "lock my phone", "lock the phone") ->
-                JarvisResponse("I can lock the phone after you confirm.", JarvisAction("screen_control", "lock", true))
-            normalized in setOf("show power menu", "open power menu", "shutdown phone", "shut down my phone", "turn off my phone") ->
-                JarvisResponse("Android won't let an ordinary app power off the phone directly. I can open the system power menu for you after confirmation.", JarvisAction("screen_control", "power_menu", true))
-            normalized.startsWith("open ") || normalized.startsWith("launch ") || normalized.startsWith("start ") -> {
-                val appName = text.substringAfter(" ").trim()
-                if (appName.isBlank()) JarvisResponse("Tell me which app to open.", null)
-                else JarvisResponse("Looking for $appName.", JarvisAction("open_app", appName, false))
-            }
-            normalized.startsWith("remind me in ") -> {
-                val match = Regex("""remind me in (\d{1,4})\s*(seconds?|secs?|minutes?|mins?|hours?|hrs?)\s+to\s+(.+)""", RegexOption.IGNORE_CASE).find(text)
-                if (match == null) JarvisResponse("Try: remind me in 10 minutes to check my homework.", null)
-                else {
-                    val amount = match.groupValues[1].toLongOrNull() ?: 0L
-                    val unit = match.groupValues[2].lowercase(Locale.ROOT)
-                    val seconds = amount * when {
-                        unit.startsWith("hour") || unit.startsWith("hr") -> 3600L
-                        unit.startsWith("min") -> 60L
-                        else -> 1L
-                    }
-                    if (seconds !in 1..31536000) JarvisResponse("Reminder must be within the next year.", null)
-                    else {
-                        val whenMillis = System.currentTimeMillis() + seconds * 1000L
-                        JarvisResponse("I can set that reminder. Please confirm below.", JarvisAction("set_reminder", whenMillis.toString() + "|" + match.groupValues[3].take(180), true))
-                    }
-                }
-            }
-            normalized.contains("what date") || normalized == "date" || normalized.contains("today's date") ->
-                JarvisResponse("Today is ${SimpleDateFormat("EEEE, MMMM d, yyyy", Locale.getDefault()).format(Date())}.", null)
-            normalized in setOf("hi", "hello", "hey", "hey jarvis", "good morning", "good afternoon", "good evening") ->
-                JarvisResponse("Hello. I'm JARVIS. Online AI chat is ready, and I can also help with supported phone commands.", null)
-            normalized == "help" || normalized.contains("what can you do") ->
-                JarvisResponse("I can chat, open apps, run safe multi-step commands, report device status with 'device status', and guide you through an app with 'help me navigate this app'. With Accessibility enabled, I can read supported screen text, tap visible labels, enter text, scroll, and use navigation controls. I can also set alarms, timers and reminders, adjust volume and brightness, search, and open files. Screen guidance depends on what Android exposes; secure screens may hide content. Android does not allow ordinary apps to force a full shutdown.", null)
-            (youtubeContext || normalized.startsWith("search ")) && Regex("""^(?:please\s+)?(?:search|find)(?:\s+for)?\s+(.+)$""", RegexOption.IGNORE_CASE).matches(text.trim()) -> {
-                val query = Regex("""^(?:please\s+)?(?:search|find)(?:\s+for)?\s+(.+)$""", RegexOption.IGNORE_CASE).matchEntire(text.trim())?.groupValues?.get(1)?.trim().orEmpty()
-                if (query.isBlank()) JarvisResponse("Tell me what to search for.", null)
-                else JarvisResponse("Searching YouTube for $query.", JarvisAction("youtube_search", query, false))
-            }
-            normalized.contains("set alarm") -> {
-                val match = Regex("""(?:at|for)\s+(\d{1,2}):(\d{2})\s*(am|pm)?""").find(normalized)
-                if (match == null) {
-                    JarvisResponse("Tell me the exact alarm time, including AM or PM, for example: set an alarm for 7:30 AM.", null)
-                } else {
-                    var hour = match.groupValues[1].toIntOrNull() ?: -1
-                    val minute = match.groupValues[2].toIntOrNull() ?: -1
-                    val period = match.groupValues[3]
-                    if (minute !in 0..59 || (period.isEmpty() && hour in 1..12) ||
-                        (period.isNotEmpty() && hour !in 1..12) || (period.isEmpty() && hour !in 0..23)) {
-                        JarvisResponse("That time is ambiguous or invalid. Include AM or PM, or use 24-hour time.", null)
-                    } else {
-                        if (period == "pm" && hour != 12) hour += 12
-                        if (period == "am" && hour == 12) hour = 0
-                        val value = String.format(Locale.ROOT, "%02d:%02d|JARVIS alarm", hour, minute)
-                        JarvisResponse("I can prepare that alarm. Review and confirm below.", JarvisAction("set_alarm", value, true))
-                    }
-                }
-            }
-            normalized.startsWith("open files") || normalized.startsWith("show my files") ->
-                JarvisResponse("Opening the Android file picker.", JarvisAction("open_files", "", false))
-            normalized.startsWith("set volume ") -> {
-                val percent = Regex("""(\d{1,3})""").find(normalized)?.groupValues?.get(1)?.toIntOrNull()
-                if (percent == null || percent !in 0..100) JarvisResponse("Tell me a volume percentage from 0 to 100.", null)
-                else JarvisResponse("Setting media volume to $percent percent.", JarvisAction("set_volume", percent.toString(), false))
-            }
-            normalized.contains("set timer") || normalized.contains("start timer") -> {
-                val match = Regex("""([0-9]{1,4})\s*(seconds?|secs?|minutes?|mins?|hours?|hrs?)""").find(normalized)
-                if (match == null) JarvisResponse("Tell me a timer duration, such as 5 minutes.", null)
-                else {
-                    val amount = match.groupValues[1].toIntOrNull() ?: 0
-                    val unit = match.groupValues[2]
-                    val seconds = amount * when {
-                        unit.startsWith("hour") || unit.startsWith("hr") -> 3600
-                        unit.startsWith("min") -> 60
-                        else -> 1
-                    }
-                    if (seconds !in 1..86400) JarvisResponse("Timer must be between 1 second and 24 hours.", null)
-                    else JarvisResponse("I can prepare a $amount $unit timer. Confirm below.", JarvisAction("set_timer", seconds.toString(), true))
-                }
-            }
-            normalized.startsWith("set brightness ") -> {
-                val percent = Regex("""(\d{1,3})""").find(normalized)?.groupValues?.get(1)?.toIntOrNull()
-                if (percent == null || percent !in 1..100) JarvisResponse("Tell me a brightness percentage from 1 to 100.", null)
-                else JarvisResponse("I can change brightness after you approve the action.", JarvisAction("set_brightness", percent.toString(), true))
-            }
-            normalized.startsWith("send a message") || normalized.startsWith("send a text") ->
-                JarvisResponse("Message sending is available through the AI backend. JARVIS will open your messaging app for review and will never send automatically.", null)
-            else -> JarvisResponse("I can run supported phone commands locally. Download the GGUF model in Settings for natural AI chat.", null)
-        }
-    }
 
     private fun executeAction(action: JarvisAction): String {
         return try {
