@@ -53,7 +53,11 @@ internal object JarvisErrorReporter {
             .put("time", java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss z", java.util.Locale.US).format(java.util.Date(now)))
         prefs.edit().putString("latest_report", localRecord.toString()).apply()
         synchronized(prefs) {
-            if (now - prefs.getLong(key, 0L) < 5 * 60 * 1000L) return
+            if (now - prefs.getLong(key, 0L) < 5 * 60 * 1000L) {
+                localRecord.put("uploadStatus", "not uploaded: duplicate error suppressed for 5 minutes")
+                prefs.edit().putString("latest_report", localRecord.toString()).apply()
+                return
+            }
             prefs.edit().putLong(key, now).apply()
         }
         val payload = JSONObject()
