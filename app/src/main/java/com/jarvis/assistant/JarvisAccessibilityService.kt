@@ -293,7 +293,7 @@ class JarvisAccessibilityService : AccessibilityService() {
     }
 
     private fun collectEditable(node: AccessibilityNodeInfo, output: MutableList<AccessibilityNodeInfo>) {
-        if (node.isEditable && node.isVisibleToUser && node.isEnabled) output.add(node)
+        if (node.isEditable && node.isVisibleToUser && node.isEnabled && !node.isPassword) output.add(node)
         for (i in 0 until node.childCount) node.getChild(i)?.let { collectEditable(it, output) }
     }
 
