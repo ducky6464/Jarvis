@@ -80,6 +80,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 private const val GENERATED_IMAGE_PREFIX = "JARVIS_GENERATED_IMAGE:"
+private const val VOICE_SESSION_STARTED_PREFIX = "JARVIS_VOICE_SESSION_STARTED"
 
 private data class ChatMessage(
     val text: String,
@@ -572,6 +573,11 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 callback(response)
                 return@launch
             }
+            if (response == VOICE_SESSION_STARTED_PREFIX) {
+                addConversationTurn(text, "Voice chat is starting.")
+                callback(response)
+                return@launch
+            }
             val visualResult = JarvisVisualSearch.decode(response)
             if (visualResult != null) {
                 addConversationTurn(text, visualResult.summary)
@@ -621,7 +627,10 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 }.getOrElse { failure ->
                     "Tool failed safely: " + (failure.message ?: "invalid arguments")
                 }
-                if (toolResult.startsWith(GENERATED_IMAGE_PREFIX) || JarvisVisualSearch.decode(toolResult) != null) return toolResult
+                if (toolResult == VOICE_SESSION_STARTED_PREFIX ||
+                    toolResult.startsWith(GENERATED_IMAGE_PREFIX) ||
+                    JarvisVisualSearch.decode(toolResult) != null
+                ) return toolResult
                 toolMessages.put(
                     org.json.JSONObject()
                         .put("role", "tool")
@@ -865,6 +874,10 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 val voiceAvailable = (tts?.isLanguageAvailable(locale) ?: TextToSpeech.LANG_NOT_SUPPORTED) >= TextToSpeech.LANG_AVAILABLE
                 if (voiceAvailable) "Speech recognition and spoken replies are now set to $tag."
                 else "Speech recognition is set to $tag. This phone does not currently have a matching local speech voice."
+            }
+            "start_voice_session" -> {
+                pendingStartVoiceSession = true
+                VOICE_SESSION_STARTED_PREFIX
             }
             "speak_text" -> speakRequestedPhrase(requiredText("text", 500))
             "run_diagnostics" -> JarvisDiagnostics.report(this, ttsReady)
@@ -1718,9 +1731,13 @@ private fun JarvisScreen(
                 val responseIndex = messages.size
                 messages.add(ChatMessage("Thinking…", false))
                 onSend(command, null, true) { reply ->
-                    val assistant = assistantMessage(reply)
-                    messages[responseIndex] = assistant
-                    if (!isJarvisProgressUpdate(assistant.text)) onSpeak(assistant.text)
+                    if (reply == VOICE_SESSION_STARTED_PREFIX) {
+                        messages[responseIndex] = ChatMessage("Voice chat is listening.", false)
+                    } else {
+                        val assistant = assistantMessage(reply)
+                        messages[responseIndex] = assistant
+                        if (!isJarvisProgressUpdate(assistant.text)) onSpeak(assistant.text)
+                    }
                 }
             }
             onWakeCommandConsumed()
