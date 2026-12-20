@@ -75,7 +75,7 @@ internal object ChatGPTArchiveStore {
             val ordered = messages.sortedBy { it.first }.takeLast(MAX_MESSAGES_PER_CONVERSATION)
             if (ordered.isEmpty()) continue
             val messageArray = JSONArray()
-            ordered.forEach { messageArray.put(message.second) }
+            ordered.forEach { messageArray.put(it.second) }
             val item = JSONObject()
                 .put("id", conversation.optString("conversation_id", ""))
                 .put("title", conversation.optString("title", "Untitled conversation").take(240))
