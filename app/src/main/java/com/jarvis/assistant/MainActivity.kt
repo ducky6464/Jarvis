@@ -1748,6 +1748,8 @@ private fun JarvisScreen(
             onTranscribeWakeAudio(audioPath) { command ->
                 if (command.isNotBlank()) {
                     startVoiceSession(command)
+                } else if (assistantOverlay) {
+                    startVoiceSession()
                 } else {
                     messages.add(ChatMessage("I heard the wake word, but missed the command. Listening again.", false))
                     startVoiceInput()
@@ -1759,7 +1761,9 @@ private fun JarvisScreen(
     LaunchedEffect(wakeCommand) {
         if (wakeCommand != null) {
             val command = wakeCommand.trim()
-            if (command.isBlank()) {
+            if (assistantOverlay) {
+                startVoiceSession(command.takeIf { it.isNotBlank() })
+            } else if (command.isBlank()) {
                 startVoiceSession()
             } else {
                 messages.add(ChatMessage(command, true))
