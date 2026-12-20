@@ -631,6 +631,7 @@ test("normal chat exposes the real Android function tools to the model", async (
   assert.ok(names.includes("translate_text"));
   assert.ok(names.includes("run_diagnostics"));
   assert.ok(names.includes("start_voice_session"));
+  assert.ok(names.includes("end_voice_session"));
   assert.ok(names.includes("manage_memory"));
   assert.ok(names.includes("manage_routines"));
   assert.ok(names.includes("visual_search"));
