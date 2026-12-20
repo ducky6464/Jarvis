@@ -712,7 +712,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 val value = args.optString("value").take(500)
                 if (isRestrictedTeenToolTarget(value)) return "I can't use screen tools to access restricted content."
                 if (action == "tap" && Regex("""(?i)\b(send|submit|post|delete|remove|purchase|buy|pay|transfer|confirm|approve|publish|place order)\b""").containsMatchIn(value)) {
-                    return "That button could send, delete, purchase, publish, or approve something. Please confirm the exact action before I tap it."
+                    pendingAction = JarvisAction("screen_control", "tap|$value", true)
+                    return "This screen action needs your approval. Review the pending action and tap Confirm to continue, or Cancel to stop."
                 }
                 val allowed = setOf("tap", "type", "scroll_down", "scroll_up", "back", "home", "notifications", "quick_settings")
                 require(action in allowed) { "That screen action is not supported." }
