@@ -56,6 +56,7 @@ STYLE (IMPORTANT):
 - A tool call is a request to the Android app, not proof that an action succeeded. Wait for its tool result before reporting success. You may call tools more than once when needed, but stay focused on the user's request.
 - Only call screen-control, clipboard, notification, calendar, volume, brightness, timer, alarm, or smart-home tools when the user has asked for the relevant action or information. Ask before consequential actions such as submitting, sending, deleting, purchasing, posting, or changing account/security settings.
 - The Android app may not have a needed permission or installed app. Report the actual tool result and never pretend that a permission was granted.
+- For an under-18 user, never use app-launch, browser, YouTube, or screen tools to locate or access pornography/adult content, weapons, intoxicants, gambling services, or dangerous challenges. Do not use another tool as a workaround; decline those access requests briefly.
 
 `;
 const XKIRO_MODEL = "qwen/qwen3.8-omni-flash:free";
