@@ -187,6 +187,27 @@ jobs:
 
           echo "Bundled runtime wake-word model:"
           du -sh "$EXPECTED_KWS_DIR"
+      - name: Free unused runner disk space for Android emulator
+        run: |
+          echo "Disk space before cleanup:"
+          df -h "$HOME"
+          for path in /usr/share/dotnet /opt/ghc /usr/local/share/boost /opt/hostedtoolcache/CodeQL; do
+            if [ -e "$path" ]; then
+              sudo rm -rf "$path"
+            fi
+          done
+          if command -v docker >/dev/null 2>&1; then
+            sudo docker system prune --all --force --volumes || true
+          fi
+          echo "Disk space after cleanup:"
+          df -h "$HOME"
+          AVAILABLE_KB=$(df -Pk "$HOME" | awk 'NR == 2 { print $4 }')
+          AVAILABLE_MB=$((AVAILABLE_KB / 1024))
+          echo "Available disk space: ${AVAILABLE_MB} MB"
+          if [ "$AVAILABLE_MB" -lt 8500 ]; then
+            echo "::error::Not enough free disk space for the Android emulator's 6 GB data partition."
+            exit 1
+          fi
       - name: Run Android 15 emulator regression suite
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -194,15 +215,8 @@ jobs:
           target: google_apis
           arch: x86_64
           profile: pixel_2
-          disk-size: 3072M
+          disk-size: 6G
           disable-animations: true
-          pre-emulator-launch-script: |
-            AVD_CONFIG="${ANDROID_AVD_HOME:-$HOME/.android/avd}/test.avd/config.ini"
-            test -f "$AVD_CONFIG"
-            sed -i '/^disk[.]dataPartition[.]size=/d' "$AVD_CONFIG"
-            printf 'disk.dataPartition.size=3072M\n' >> "$AVD_CONFIG"
-            test "$(grep -c '^disk[.]dataPartition[.]size=' "$AVD_CONFIG")" -eq 1
-            grep '^disk[.]dataPartition[.]size=' "$AVD_CONFIG"
           script: |
             mkdir -p artifacts
             set +e
