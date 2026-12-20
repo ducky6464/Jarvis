@@ -26,6 +26,7 @@ import android.view.accessibility.AccessibilityNodeInfo
 /** Optional bridge for user-requested actions and temporary screen context. */
 class JarvisAccessibilityService : AccessibilityService() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    @Volatile private var destroyed = false
     private var lastScreenshotAt = 0L
     private var lastTextContextAt = 0L
     override fun onServiceConnected() { super.onServiceConnected(); instance = this }
@@ -202,6 +203,7 @@ class JarvisAccessibilityService : AccessibilityService() {
     }
     override fun onInterrupt() = Unit
     override fun onDestroy() {
+        destroyed = true
         if (instance === this) { instance = null; JarvisScreenContext.clear() }
         serviceScope.cancel()
         super.onDestroy()
