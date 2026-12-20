@@ -236,6 +236,15 @@ open class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 pendingAction = pendingAction,
                 onSend = { text, imageUri, fastVoice, callback -> handleMessage(text, imageUri, callback, fastVoice) },
                 onFileSelected = { uri, callback -> summarizeDocument(uri, callback) },
+                onImportChatGPT = { uri, callback ->
+                    scope.launch {
+                        val result = runCatching { withContext(Dispatchers.IO) { ChatGPTArchiveStore.import(applicationContext, uri) } }
+                        callback(result.fold(
+                            { "Imported ${it.conversations} ChatGPT conversations and ${it.messages} messages. They are encrypted and stored locally on this phone." },
+                            { "ChatGPT history import failed: ${it.message ?: "unknown error"}" }
+                        ))
+                    }
+                },
                 onSpeak = { text -> speak(text) },
                 onSpeakAndThen = { text, after -> speak(text, after) },
                 onStopSpeaking = { stopCurrentSpeech() },
@@ -953,6 +962,7 @@ open class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             "run_diagnostics" -> JarvisDiagnostics.report(this, ttsReady)
             "local_utility" -> utilities.process(requiredText("request", 300))
                 ?: "That request is not supported by JARVIS's local calculator, converter, or task list."
+            "search_chatgpt_history" -> ChatGPTArchiveStore.search(this, requiredText("query", 300))
             "manage_memory" -> {
                 val result = brain.process(requiredText("request", 500))
                 if (result.handled) result.reply else "That memory or skill operation is not supported."
@@ -1542,6 +1552,7 @@ private fun JarvisScreen(
     pendingAction: JarvisAction?,
     onSend: (String, Uri?, Boolean, (String) -> Unit) -> Unit,
     onFileSelected: (Uri, (String) -> Unit) -> Unit,
+    onImportChatGPT: (Uri, (String) -> Unit) -> Unit,
     onSpeak: (String) -> Unit,
     onSpeakAndThen: (String, () -> Unit) -> Unit,
     onStopSpeaking: () -> Unit,
@@ -1579,6 +1590,13 @@ private fun JarvisScreen(
         if (messages.isNotEmpty()) messageListState.animateScrollToItem(messages.lastIndex)
     }
     val imagePicker = androidx.activity.compose.rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { selectedImage = it }
+    var chatGptArchiveStatus by remember { mutableStateOf(ChatGPTArchiveStore.status(appContext)) }
+    val chatGptHistoryPicker = androidx.activity.compose.rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            chatGptArchiveStatus = "Importing ChatGPT history…"
+            onImportChatGPT(uri) { result -> chatGptArchiveStatus = result }
+        }
+    }
     val filePicker = androidx.activity.compose.rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             messages.add(ChatMessage("Summarize selected file", true))
@@ -2344,7 +2362,10 @@ private fun JarvisScreen(
                          }
                          if (settingsSection == "Privacy") {
                          Text("PRIVACY", color = Color(0xFF54D6FF), style = MaterialTheme.typography.labelLarge)
-                        Text("Your messages and recent chat context are sent over HTTPS to Cloudflare. Images, selected document text, and the cached app screenshot are sent only when you submit a request that uses them. Screen text and the latest screenshot stay in memory. JARVIS does not save a cloud chat history. Home Assistant and PC tokens, plus the saved emergency number, are encrypted with Android Keystore.", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
+                        Text("JARVIS does not connect directly to your ChatGPT account. You can import your ChatGPT data-export ZIP or conversations.json below. The archive is encrypted with Android Keystore and stays on this phone; only relevant excerpts are sent to the AI when you ask about past chats. Visible app-screen text is read only when you ask JARVIS to inspect it. JARVIS does not silently monitor ChatGPT in the background.", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
+                         OutlinedButton(onClick = { chatGptHistoryPicker.launch(arrayOf("application/zip", "application/json", "text/json", "application/octet-stream", "*/*")) }, modifier = Modifier.fillMaxWidth()) { Text("Import ChatGPT history") }
+                         Text(chatGptArchiveStatus, color = Color(0xFF83E8BB), style = MaterialTheme.typography.bodySmall)
+                         Text("After importing, ask JARVIS things like: \"What did I discuss about my Minecraft server in ChatGPT?\" Import a newer export whenever you want to update the archive.", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
                          }
                          
                         }
