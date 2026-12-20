@@ -675,7 +675,7 @@ open class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     org.json.JSONObject()
                         .put("role", "tool")
                         .put("tool_call_id", call.id)
-                        .put("content", toolResult.take(3000))
+                        .put("content", toolResult.take(if (call.name == "search_chatgpt_history") 12000 else 3000))
                 )
             }
         }
