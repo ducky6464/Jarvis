@@ -765,6 +765,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 }
                 if (operation == "open_url") {
                     val url = requiredText("url", 2000)
+                    if (isRestrictedTeenToolTarget(url)) return "I can't use the connected PC to access restricted content."
                     val uri = Uri.parse(url)
                     require(uri.scheme.equals("https", true) && !uri.host.isNullOrBlank()) {
                         "The PC companion only accepts valid HTTPS links."
