@@ -353,10 +353,10 @@ export default {
         }
         const body = raw ? JSON.parse(raw) : {};
         const clean = (value, max) => String(value ?? "")
-          .replace(/[\\r\\n\\t]+/g, " ")
-          .replace(/data:image\\/[^\\s]+/gi, "[image data redacted]")
-          .replace(/(bearer\\s+)[^\\s]+/gi, "$1[redacted]")
-          .replace(/(api[_-]?key|token|password|secret)(\\s*[:=]\\s*)[^\\s,;]+/gi, "$1$2[redacted]")
+          .replace(/[\r\n\t]+/g, " ")
+          .replace(/data:image\/[^\s]+/gi, "[image data redacted]")
+          .replace(/(bearer\s+)[^\s]+/gi, "$1[redacted]")
+          .replace(/(api[_-]?key|token|password|secret)(\s*[:=]\s*)[^\s,;]+/gi, "$1$2[redacted]")
           .trim()
           .slice(0, max);
         const feature = clean(body?.feature, 80);
