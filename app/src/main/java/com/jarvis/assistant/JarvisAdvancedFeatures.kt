@@ -87,6 +87,27 @@ object JarvisDiagnostics {
         else add("Microphone permission", "PROBLEM", "JARVIS does not have permission to record audio.",
             "Open Android Settings > Apps > JARVIS > Permissions > Microphone, then allow it. Reopen JARVIS and try voice input again.")
 
+        val wakePrefs = app.getSharedPreferences("jarvis_settings", Context.MODE_PRIVATE)
+        val wakeEnabled = wakePrefs.getBoolean("wake_enabled", false)
+        val wakeStatus = wakePrefs.getString("wake_status", "No wake-listener status has been recorded.") ?: "No wake-listener status has been recorded."
+        when {
+            !microphone -> add("Hey JARVIS wake listener", "PROBLEM", wakeStatus,
+                "Grant microphone permission, enable Hey JARVIS again, and run diagnostics.")
+            wakeStatus.startsWith("Error:", ignoreCase = true) ->
+                add("Hey JARVIS wake listener", "PROBLEM", wakeStatus,
+                    "Turn Hey JARVIS off and on once. If the same error returns, share the diagnostic report so the failed model or audio step can be identified.")
+            !wakeEnabled ->
+                add("Hey JARVIS wake listener", "OPTIONAL OFF", wakeStatus,
+                    "Open JARVIS voice settings and enable Hey JARVIS. Keep the app's microphone permission enabled.")
+            wakeStatus.equals("Listening for Hey JARVIS", ignoreCase = true) ->
+                add("Hey JARVIS wake listener", "PASS", "The app reports that its offline keyword detector and microphone capture are running.")
+            wakeStatus.contains("Paused for an active voice session", ignoreCase = true) ->
+                add("Hey JARVIS wake listener", "PASS", "Wake listening is temporarily paused during a voice session and should resume afterward.")
+            else ->
+                add("Hey JARVIS wake listener", "PROBLEM", wakeStatus,
+                    "Open JARVIS, turn Hey JARVIS off and on, then run diagnostics again. Check the most recent recorded error below.")
+        }
+
         val connectivity = runCatching {
             val manager = app.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
             val network = manager.activeNetwork
@@ -149,6 +170,9 @@ object JarvisDiagnostics {
                 if (check.status != "PASS") appendLine("   Solution: ${check.solution}")
                 appendLine()
             }
+            appendLine("WAKE-WORD STATUS IS READ FROM THE LOCAL SERVICE")
+            appendLine("Hey JARVIS status: $wakeStatus")
+            appendLine()
             appendLine("CLOUD FEATURES NOT TESTED BY THIS LOCAL SCAN")
             appendLine("- xKiro chat and voice, Cloudflare Whisper, image generation, Worker availability, and external app connections.")
             appendLine("- To test them, run one real task in that feature. A successful internet check alone does not prove a provider or API is working.")
