@@ -148,7 +148,7 @@ function validateToolMessages(value) {
     throw new Error("Unsupported tool history role.");
   });
 }
-const VOICE_SYSTEM = SYSTEM + "\nVOICE MODE: Answer the exact question first. Be accurate, calm, and natural. Use one or two short sentences, usually under 35 words. Make tool decisions from the user's meaning, not fixed command phrases. Keep replies easy to speak aloud.";
+const VOICE_SYSTEM = SYSTEM + "\nVOICE MODE: Give a direct, natural answer that is easy to speak aloud. Keep it to one or two short sentences, usually under 45 words. Put the direct answer first. Make tool decisions from the user's meaning, not fixed command phrases.";
 const TRANSLATION_SYSTEM = "You are JARVIS, a precise translation engine. Translate only the user's exact text into the requested target language. Preserve meaning, names, numbers and tone. Return only the translation in the target language's normal writing system. Never answer the source text or add commentary.";
 const buckets = new Map();
 const speechBuckets = new Map();
