@@ -35,10 +35,10 @@ test("chat requests use the free xKiro Qwen model and preserve recent context", 
   const data = await response.json();
   assert.equal(data.reply, "Hello from JARVIS.");
   assert.equal(data.provider, "xKiro");
-  assert.equal(data.model, "qwen/qwen3.8-omni-flash:free");
-  assert.equal(received.model, "qwen/qwen3.8-omni-flash:free");
+  assert.equal(data.model, "qwen/qwen3.8-max:free");
+  assert.equal(received.model, "qwen/qwen3.8-max:free");
   assert.equal(received.messages.some(turn => turn.content === "Earlier question"), true);
-  assert.equal(received.max_tokens, 420);
+  assert.equal(received.max_tokens, 700);
 });
 
 test("vision requests send the image and short-answer instructions to xKiro", async () => {
@@ -109,7 +109,7 @@ test("xKiro speech output returns MP3 audio and keeps the API key server-side", 
   assert.equal(receivedPayload.model, "xkiro-voice");
   assert.equal(receivedPayload.input, "Hello from JARVIS.");
   assert.equal(receivedPayload.response_format, "mp3");
-  assert.equal(receivedPayload.speed, 0.92);
+  assert.equal(receivedPayload.speed, undefined);
   assert.equal(response.headers.get("content-type"), "audio/mpeg");
   assert.equal(response.headers.get("x-jarvis-voice-provider"), "xKiro");
   assert.equal(response.headers.get("x-jarvis-voice-model"), "xkiro-voice");
@@ -249,7 +249,9 @@ test("health reports xKiro and whether its secret is configured without exposing
   assert.equal(data.visionModel, "qwen/qwen3.8-omni-flash:free");
   assert.equal(data.xKiroConfigured, true);
   assert.equal(data.workersAiConfigured, true);
-  assert.equal(data.version, "0.27.0");
+  assert.equal(data.version, "0.27.2");
+  assert.equal(data.complexTaskModel, "qwen/qwen3.8-max:free");
+  assert.equal(data.toolCallingModel, "qwen/qwen3.8-max:free");
   assert.equal(data.voiceTranscriptionProvider, "cloudflare-workers-ai");
   assert.equal(data.voiceOutputProvider, "xKiro");
   assert.equal(data.voiceOutputModel, "xkiro-voice");
@@ -380,10 +382,30 @@ test("voice mode uses a shorter answer budget", async () => {
     received = JSON.parse(init.body);
   }));
   assert.equal(response.status, 200);
-  assert.equal(received.max_tokens, 120);
+  assert.equal(received.max_tokens, 180);
+  assert.equal(received.reasoning_effort, "none");
+  assert.equal(received.temperature, undefined);
+  assert.equal(received.top_p, undefined);
   assert.match(received.messages[0].content, /You are JARVIS, a voice assistant/);
   assert.match(received.messages[0].content, /under-18 user/);
   assert.match(received.messages[0].content, /easy to speak aloud/);
+});
+
+test("complex code and reasoning requests use the free Qwen Max model", async () => {
+  let received;
+  const response = await worker.fetch(new Request("https://jarvis.example/command", {
+    method: "POST",
+    headers: { "content-type": "application/json", "CF-Connecting-IP": "reasoning-route-" + (++requestId) },
+    body: JSON.stringify({ message: "JARVIS_CODE_DEBUGGER: Review this small Kotlin function." })
+  }), xkiroEnv("The function has one issue.", (url, init) => {
+    received = JSON.parse(init.body);
+  }));
+  assert.equal(response.status, 200);
+  assert.equal(received.model, "qwen/qwen3.8-max:free");
+  assert.equal(received.reasoning_effort, "none");
+  assert.equal(received.temperature, undefined);
+  assert.equal(received.top_p, undefined);
+  assert.equal((await response.json()).model, "qwen/qwen3.8-max:free");
 });
 
 test("translation mode requires translation-only output", async () => {
@@ -396,8 +418,29 @@ test("translation mode requires translation-only output", async () => {
     received = JSON.parse(init.body);
   }));
   assert.equal(response.status, 200);
-  assert.equal(received.max_tokens, 220);
+  assert.equal(received.max_tokens, 160);
+  assert.equal(received.temperature, 0.1);
+  assert.equal(received.top_p, undefined);
+  assert.equal(received.messages.length, 2);
+  assert.match(received.messages[0].content, /precise translation engine/i);
   assert.match(received.messages[0].content, /Return only the translation/);
+});
+
+test("long translation requests receive a larger output budget without exceeding the cap", async () => {
+  let received;
+  const longMessage = "Translate this Farsi transcript into English: " + "سلام، من امروز به مکتب می‌روم. ".repeat(90);
+  const response = await worker.fetch(new Request("https://jarvis.example/command", {
+    method: "POST",
+    headers: { "content-type": "application/json", "CF-Connecting-IP": "translation-long-" + (++requestId) },
+    body: JSON.stringify({ message: longMessage, responseMode: "translation" })
+  }), xkiroEnv("I am going to school today.", (url, init) => {
+    received = JSON.parse(init.body);
+  }));
+  assert.equal(response.status, 200);
+  assert.ok(received.max_tokens > 160);
+  assert.ok(received.max_tokens <= 1400);
+  assert.equal(received.temperature, 0.1);
+  assert.equal(received.top_p, undefined);
 });
 
 test("image generation uses the Cloudflare Flux model and returns JPEG bytes", async () => {
@@ -508,6 +551,42 @@ test("image editing sends the reference image using FLUX.2 klein 4B multipart in
   assert.deepEqual(new Uint8Array(await response.arrayBuffer()), expectedBytes);
 });
 
+test("image editing preserves PNG and WebP MIME types for FLUX multipart input", async () => {
+  const encodedOutput = btoa("E".repeat(4096));
+  const cases = [
+    { type: "png", mime: "image/png", extension: "png" },
+    { type: "webp", mime: "image/webp", extension: "webp" }
+  ];
+  for (const item of cases) {
+    let uploaded;
+    const bytes = new Uint8Array([1, 2, 3, 4, 5]);
+    const reference = `data:${item.mime};base64,${btoa(String.fromCharCode(...bytes))}`;
+    const response = await worker.fetch(new Request("https://jarvis.example/image/edit", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "CF-Connecting-IP": `image-edit-${item.type}-${++requestId}`
+      },
+      body: JSON.stringify({ prompt: "Apply a painterly style.", image: reference })
+    }), {
+      AI: {
+        async run(model, input) {
+          assert.equal(model, "@cf/black-forest-labs/flux-2-klein-4b");
+          const wrapped = new Response(input.multipart.body, {
+            headers: { "content-type": input.multipart.contentType }
+          });
+          uploaded = (await wrapped.formData()).get("input_image_0");
+          return { image: encodedOutput };
+        }
+      }
+    });
+    assert.equal(response.status, 200);
+    assert.equal(uploaded.type, item.mime);
+    assert.equal(uploaded.name, `input.${item.extension}`);
+    assert.deepEqual(new Uint8Array(await uploaded.arrayBuffer()), bytes);
+  }
+});
+
 test("image editing rejects missing or oversized reference images", async () => {
   let called = false;
   const response = await worker.fetch(new Request("https://jarvis.example/image/edit", {
@@ -529,4 +608,138 @@ test("developer mode receives the expanded code-generation response budget", asy
   }));
   assert.equal(response.status, 200);
   assert.equal(received.max_tokens, 1800);
+});
+
+
+test("normal chat exposes the real Android function tools to the model", async () => {
+  let received;
+  const response = await worker.fetch(request("Open YouTube and search for Minecraft PvP."), xkiroEnv("Tool decision.", (url, init) => {
+    received = JSON.parse(init.body);
+  }));
+  assert.equal(response.status, 200);
+  assert.equal(Array.isArray(received.tools), true);
+  const names = received.tools.map(tool => tool.function.name);
+  assert.ok(names.includes("launch_app"));
+  assert.ok(names.includes("search_youtube"));
+  assert.ok(names.includes("control_screen"));
+  assert.equal(received.tool_choice, "auto");
+  assert.equal(received.parallel_tool_calls, false);
+});
+
+test("AI tool calls are returned to Android as structured requests", async () => {
+  const response = await worker.fetch(request("Open YouTube."), {
+    XKIRO_API_KEY: "test-secret",
+    XKIRO_FETCH: async (_url, init) => {
+      const payload = JSON.parse(init.body);
+      assert.equal(payload.tools.some(tool => tool.function.name === "launch_app"), true);
+      return new Response(JSON.stringify({
+        choices: [{
+          message: {
+            role: "assistant",
+            content: null,
+            tool_calls: [{
+              id: "call_open_youtube",
+              type: "function",
+              function: { name: "launch_app", arguments: JSON.stringify({ app_name: "YouTube" }) }
+            }]
+          },
+          finish_reason: "tool_calls"
+        }],
+        usage: { prompt_tokens: 40, completion_tokens: 12 }
+      }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+  });
+  assert.equal(response.status, 200);
+  const data = await response.json();
+  assert.equal(data.toolCalls.length, 1);
+  assert.equal(data.toolCalls[0].name, "launch_app");
+  assert.equal(data.toolCalls[0].id, "call_open_youtube");
+  assert.equal(JSON.parse(data.toolCalls[0].arguments).app_name, "YouTube");
+  assert.equal(data.assistantToolMessage.role, "assistant");
+  assert.equal(data.reply, "");
+});
+
+test("tool results are returned to the model in the next round", async () => {
+  let received;
+  const toolMessages = [
+    {
+      role: "assistant",
+      content: null,
+      tool_calls: [{
+        id: "call_open_youtube",
+        type: "function",
+        function: { name: "launch_app", arguments: JSON.stringify({ app_name: "YouTube" }) }
+      }]
+    },
+    { role: "tool", tool_call_id: "call_open_youtube", content: "Opened YouTube." }
+  ];
+  const response = await worker.fetch(new Request("https://jarvis.example/command", {
+    method: "POST",
+    headers: { "content-type": "application/json", "CF-Connecting-IP": "tool-round-" + (++requestId) },
+    body: JSON.stringify({ message: "Open YouTube.", toolMessages })
+  }), xkiroEnv("YouTube is open.", (_url, init) => { received = JSON.parse(init.body); }));
+  assert.equal(response.status, 200);
+  assert.equal(received.model, "qwen/qwen3.8-max:free");
+  assert.equal(received.messages.at(-2).role, "assistant");
+  assert.equal(received.messages.at(-2).tool_calls[0].id, "call_open_youtube");
+  assert.equal(received.messages.at(-1).role, "tool");
+  assert.equal(received.messages.at(-1).content, "Opened YouTube.");
+  assert.equal(received.tools.length > 0, true);
+});
+
+test("final tool-agent turn keeps tool results but disables further tool calls", async () => {
+  let received;
+  const toolMessages = [
+    {
+      role: "assistant",
+      content: null,
+      tool_calls: [{
+        id: "call_weather",
+        type: "function",
+        function: { name: "get_weather", arguments: JSON.stringify({ city: "Phoenix" }) }
+      }]
+    },
+    { role: "tool", tool_call_id: "call_weather", content: "Phoenix: sunny, 72 F." }
+  ];
+  const response = await worker.fetch(new Request("https://jarvis.example/command", {
+    method: "POST",
+    headers: { "content-type": "application/json", "CF-Connecting-IP": "tool-final-" + (++requestId) },
+    body: JSON.stringify({ message: "What's the weather?", toolMessages, allowTools: false })
+  }), xkiroEnv("Phoenix is sunny and 72 F.", (_url, init) => { received = JSON.parse(init.body); }));
+  assert.equal(response.status, 200);
+  assert.equal(received.tools, undefined);
+  assert.equal(received.messages.at(-1).role, "tool");
+  assert.match(received.messages.at(-1).content, /72 F/);
+});
+
+test("translation requests do not expose Android action tools", async () => {
+  let received;
+  const response = await worker.fetch(new Request("https://jarvis.example/command", {
+    method: "POST",
+    headers: { "content-type": "application/json", "CF-Connecting-IP": "no-tools-translation-" + (++requestId) },
+    body: JSON.stringify({ message: "Translate hello to Farsi.", responseMode: "translation" })
+  }), xkiroEnv("سلام", (_url, init) => { received = JSON.parse(init.body); }));
+  assert.equal(response.status, 200);
+  assert.equal(received.tools, undefined);
+});
+
+test("tool history rejects unsupported function names and malformed messages", async () => {
+  const response = await worker.fetch(new Request("https://jarvis.example/command", {
+    method: "POST",
+    headers: { "content-type": "application/json", "CF-Connecting-IP": "bad-tool-history-" + (++requestId) },
+    body: JSON.stringify({
+      message: "continue",
+      toolMessages: [{
+        role: "assistant",
+        content: null,
+        tool_calls: [{
+          id: "call_bad",
+          type: "function",
+          function: { name: "execute_shell", arguments: "{}" }
+        }]
+      }]
+    })
+  }), xkiroEnv("This must not run."));
+  assert.equal(response.status, 400);
+  assert.equal((await response.json()).code, "INVALID_TOOL_HISTORY");
 });

@@ -104,7 +104,7 @@ private fun JarvisLabScreen(
     val pulse by motion.animateFloat(.72f, 1f, infiniteRepeatable(tween(1600), RepeatMode.Reverse), label = "pulse")
 
     Column(
-        Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF0B1B2B), backgroundColor, Color(0xFF07121E))))
+        Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF020807), backgroundColor, Color(0xFF010403))))
             .verticalScroll(rememberScrollState()).padding(horizontal = 18.dp, vertical = 18.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
@@ -122,45 +122,49 @@ private fun JarvisLabScreen(
             }
         }
 
-        Spacer(Modifier.height(18.dp))
-        Surface(Modifier.fillMaxWidth(), color = Color(0xFF0A1724), shape = RoundedCornerShape(24.dp),
-            border = androidx.compose.foundation.BorderStroke(1.dp, accentColor.copy(alpha = .28f))) {
-            Column(Modifier.padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Box(Modifier.fillMaxWidth().height(190.dp), contentAlignment = Alignment.Center) {
-                    Canvas(Modifier.fillMaxSize()) {
-                        val c = Offset(size.width / 2f, size.height / 2f)
-                        val r = size.minDimension * .39f
-                        drawCircle(accentColor.copy(alpha = .045f * pulse), r * 1.28f)
-                        drawCircle(accentColor.copy(alpha = .20f), r, style = Stroke(1.2.dp.toPx()))
-                        drawCircle(Color(0xFF24536A), r * .78f, style = Stroke(1.dp.toPx()))
-                        drawCircle(accentColor.copy(alpha = .32f), r * .56f, style = Stroke(2.dp.toPx()))
-                        rotate(rotation, c) {
-                            drawArc(accentColor, 12f, 66f, false, Offset(c.x-r,c.y-r), androidx.compose.ui.geometry.Size(r*2,r*2), style = Stroke(3.dp.toPx()))
-                            drawArc(Color(0xFF258FB4), 185f, 52f, false, Offset(c.x-r*.78f,c.y-r*.78f), androidx.compose.ui.geometry.Size(r*1.56f,r*1.56f), style = Stroke(2.dp.toPx()))
-                            drawArc(accentColor.copy(alpha=.65f), 278f, 28f, false, Offset(c.x-r*1.12f,c.y-r*1.12f), androidx.compose.ui.geometry.Size(r*2.24f,r*2.24f), style = Stroke(2.dp.toPx()))
-                        }
-                        drawCircle(Color(0xFF0B3A50), r*.37f, c)
-                        drawCircle(accentColor.copy(alpha=.8f*pulse), r*.27f, c, style=Stroke(2.dp.toPx()))
-                        drawCircle(Color.White.copy(alpha=.9f), r*.08f, c)
-                        drawCircle(accentColor, 3.dp.toPx(), Offset(c.x,c.y-r))
-                        drawCircle(accentColor.copy(alpha=.8f), 2.5.dp.toPx(), Offset(c.x+r*.92f,c.y+r*.2f))
-                        drawCircle(accentColor.copy(alpha=.8f), 2.5.dp.toPx(), Offset(c.x-r*.82f,c.y-r*.55f))
-                    }
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("JARVIS", color = Color(0xFFB4F2FF), fontSize = 10.sp, letterSpacing = 3.sp)
-                        Text("AI", color = Color.White, fontSize = 43.sp, fontWeight = FontWeight.ExtraLight)
-                        Text("CORE ACTIVE", color = accentColor, fontSize = 8.sp, letterSpacing = 2.sp)
-                    }
-                }
-                Text("Your personal assistant is ready.", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-                Text("Voice  •  AI chat  •  Vision  •  Device tools", color = Muted, fontSize = 11.sp, modifier = Modifier.padding(top = 5.dp))
-                Spacer(Modifier.height(14.dp))
-                Button(onClick = onOpenChat, modifier = Modifier.fillMaxWidth().height(52.dp), shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF087A9B), contentColor = Color.White)) {
-                    Icon(Icons.Filled.Chat, null, Modifier.size(18.dp))
-                    Spacer(Modifier.width(9.dp))
-                    Text("OPEN JARVIS", fontWeight = FontWeight.Bold, letterSpacing = 1.8.sp)
-                }
+        Spacer(Modifier.height(8.dp))
+        Column(
+            Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            JarvisParticleGlobe(
+                modifier = Modifier.fillMaxWidth().height(292.dp),
+                state = JarvisGlobeState.IDLE,
+                compact = false
+            )
+            Text(
+                "J.A.R.V.I.S",
+                color = Color(0xFFB7F8D8),
+                fontSize = 22.sp,
+                fontWeight = FontWeight.Black,
+                letterSpacing = 4.sp
+            )
+            Text(
+                "PERSONAL AI SYSTEM",
+                color = Color(0xFF72B99A),
+                fontSize = 9.sp,
+                letterSpacing = 2.2.sp
+            )
+            Text(
+                "VOICE  •  VISION  •  DEVICE CONTROL",
+                color = Color(0xFF789B8C),
+                fontSize = 9.sp,
+                letterSpacing = 1.1.sp,
+                modifier = Modifier.padding(top = 9.dp)
+            )
+            Spacer(Modifier.height(15.dp))
+            Button(
+                onClick = onOpenChat,
+                modifier = Modifier.fillMaxWidth().height(52.dp),
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = Color(0xFF176D4B),
+                    contentColor = Color.White
+                )
+            ) {
+                Icon(Icons.Filled.Chat, null, Modifier.size(18.dp))
+                Spacer(Modifier.width(9.dp))
+                Text("OPEN JARVIS", fontWeight = FontWeight.Bold, letterSpacing = 1.8.sp)
             }
         }
 
@@ -193,9 +197,10 @@ private fun JarvisLabScreen(
         Column(Modifier.fillMaxWidth().background(panelColor, RoundedCornerShape(16.dp))
             .border(1.dp, Color(0xFF1B3548), RoundedCornerShape(16.dp)).padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(13.dp)) {
-            SystemLine("AI ENGINE", "Qwen 3.8 Omni Flash (Free)", "xKIRO", Green)
+            SystemLine("FAST AI + VISION", "Qwen 3.8 Omni Flash (Free)", "xKIRO", Green)
+            SystemLine("DEEP TASK AI", "Qwen 3.8 Max (Free)", "xKIRO", Green)
             SystemLine("VOICE INPUT", "Whisper multilingual recognition", "CLOUDFLARE", accentColor)
-            SystemLine("VOICE OUTPUT", "Offline English + Farsi voices", "ON DEVICE", Green)
+            SystemLine("VOICE OUTPUT", "xKiro natural voice + Android backup", "ONLINE", Green)
             SystemLine("CONNECTION", "Encrypted HTTPS", "SECURE", Green)
             SystemLine("PRIVACY", "No saved cloud chat history", "LOCAL SETTINGS", accentColor)
         }
@@ -215,6 +220,194 @@ private fun JarvisLabScreen(
             color = Color(0xFF526A7D), fontSize = 8.sp, letterSpacing = 1.sp,
             modifier = Modifier.padding(top = 18.dp, bottom = 8.dp))
     }
+}
+
+
+internal enum class JarvisGlobeState {
+    IDLE, LISTENING, THINKING, SPEAKING
+}
+
+private data class JarvisGlobePoint(val x: Float, val y: Float, val z: Float)
+private data class JarvisProjectedPoint(val position: Offset, val depth: Float)
+
+@Composable
+internal fun JarvisParticleGlobe(
+    modifier: Modifier = Modifier,
+    state: JarvisGlobeState = JarvisGlobeState.IDLE,
+    compact: Boolean = false
+) {
+    val transition = rememberInfiniteTransition(label = "jarvis_particle_globe")
+    val rotationDuration = when (state) {
+        JarvisGlobeState.IDLE -> 26000
+        JarvisGlobeState.LISTENING -> 8500
+        JarvisGlobeState.THINKING -> 6500
+        JarvisGlobeState.SPEAKING -> 7600
+    }
+    val pulseDuration = when (state) {
+        JarvisGlobeState.IDLE -> 1900
+        JarvisGlobeState.LISTENING -> 480
+        JarvisGlobeState.THINKING -> 720
+        JarvisGlobeState.SPEAKING -> 560
+    }
+    val pulseMax = when (state) {
+        JarvisGlobeState.IDLE -> 1.025f
+        JarvisGlobeState.LISTENING -> 1.17f
+        JarvisGlobeState.THINKING -> 1.12f
+        JarvisGlobeState.SPEAKING -> 1.15f
+    }
+    val rotation by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(rotationDuration, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "globe_rotation"
+    )
+    val pulse by transition.animateFloat(
+        initialValue = 0.94f,
+        targetValue = pulseMax,
+        animationSpec = infiniteRepeatable(
+            animation = tween(pulseDuration, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "globe_pulse"
+    )
+    val points = remember { makeJarvisGlobePoints(82) }
+    val edges = remember(points) { makeJarvisGlobeEdges(points) }
+    val networkColor = when (state) {
+        JarvisGlobeState.THINKING -> Color(0xFF63DCD2)
+        JarvisGlobeState.LISTENING -> Color(0xFF68FFB5)
+        JarvisGlobeState.SPEAKING -> Color(0xFF71F4CE)
+        JarvisGlobeState.IDLE -> Color(0xFF39E6A0)
+    }
+
+    Canvas(modifier) {
+        val center = Offset(size.width / 2f, size.height / 2f)
+        val radius = size.minDimension * if (compact) 0.34f else 0.405f
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    networkColor.copy(alpha = 0.16f),
+                    Color(0xFF063226).copy(alpha = 0.09f),
+                    Color.Transparent
+                ),
+                center = center,
+                radius = radius * 1.75f
+            ),
+            radius = radius * 1.75f,
+            center = center
+        )
+        val angleY = rotation * (kotlin.math.PI.toFloat() / 180f)
+        val angleX = kotlin.math.sin(angleY * 0.37f) * 0.34f
+        val cosY = kotlin.math.cos(angleY)
+        val sinY = kotlin.math.sin(angleY)
+        val cosX = kotlin.math.cos(angleX)
+        val sinX = kotlin.math.sin(angleX)
+        val projected = ArrayList<JarvisProjectedPoint>(points.size)
+
+        points.forEach { point ->
+            val rotatedX = point.x * cosY + point.z * sinY
+            val rotatedZ = -point.x * sinY + point.z * cosY
+            val rotatedY = point.y * cosX - rotatedZ * sinX
+            val depthZ = point.y * sinX + rotatedZ * cosX
+            val perspective = 1.12f / (1.62f - depthZ * 0.34f)
+            val scale = radius * pulse * perspective
+            projected += JarvisProjectedPoint(
+                position = Offset(center.x + rotatedX * scale, center.y + rotatedY * scale),
+                depth = ((depthZ + 1f) * 0.5f).coerceIn(0f, 1f)
+            )
+        }
+
+        edges.forEach { (from, to) ->
+            val a = projected[from]
+            val b = projected[to]
+            val visibility = ((a.depth + b.depth) * 0.5f).coerceIn(0f, 1f)
+            val alpha = (0.035f + visibility * 0.23f) *
+                if (state == JarvisGlobeState.IDLE) 0.82f else 1f
+            drawLine(
+                color = networkColor.copy(alpha = alpha),
+                start = a.position,
+                end = b.position,
+                strokeWidth = size.minDimension * 0.00145f,
+                cap = androidx.compose.ui.graphics.StrokeCap.Round
+            )
+        }
+
+        projected.forEachIndexed { index, point ->
+            val shimmer = 0.74f + 0.26f * kotlin.math.sin(rotation * 0.045f + index * 1.71f)
+            val alpha = (0.17f + point.depth * 0.78f) * shimmer
+            val dotRadius = size.minDimension *
+                (0.0023f + point.depth * 0.0034f) *
+                if (compact) 0.95f else 1f
+            if (point.depth > 0.68f) {
+                drawCircle(
+                    color = Color(0xFF9AFFD2).copy(alpha = alpha * 0.18f),
+                    radius = dotRadius * 3.1f,
+                    center = point.position
+                )
+            }
+            drawCircle(
+                color = Color(0xFF8BFFC9).copy(alpha = alpha),
+                radius = dotRadius,
+                center = point.position
+            )
+        }
+
+        drawCircle(
+            color = networkColor.copy(alpha = 0.12f),
+            radius = radius * 1.015f * pulse,
+            center = center,
+            style = Stroke(width = size.minDimension * 0.0012f)
+        )
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(Color(0xFF8CFFD0).copy(alpha = 0.20f), Color.Transparent),
+                center = center,
+                radius = radius * 0.33f
+            ),
+            radius = radius * 0.33f,
+            center = center
+        )
+    }
+}
+
+private fun makeJarvisGlobePoints(count: Int): List<JarvisGlobePoint> {
+    val goldenAngle = kotlin.math.PI.toFloat() * (3f - kotlin.math.sqrt(5f))
+    return List(count) { index ->
+        val y = 1f - 2f * (index + 0.5f) / count
+        val ringRadius = kotlin.math.sqrt((1f - y * y).coerceAtLeast(0f))
+        val angle = goldenAngle * index
+        JarvisGlobePoint(
+            x = kotlin.math.cos(angle) * ringRadius,
+            y = y,
+            z = kotlin.math.sin(angle) * ringRadius
+        )
+    }
+}
+
+private fun makeJarvisGlobeEdges(points: List<JarvisGlobePoint>): List<Pair<Int, Int>> {
+    val edges = linkedSetOf<Pair<Int, Int>>()
+    points.indices.forEach { index ->
+        val nearest = points.indices
+            .asSequence()
+            .filter { it != index }
+            .map { other ->
+                val a = points[index]
+                val b = points[other]
+                val dx = a.x - b.x
+                val dy = a.y - b.y
+                val dz = a.z - b.z
+                other to (dx * dx + dy * dy + dz * dz)
+            }
+            .sortedBy { it.second }
+            .take(3)
+            .map { it.first }
+        nearest.forEach { other ->
+            edges += minOf(index, other) to maxOf(index, other)
+        }
+    }
+    return edges.toList()
 }
 
 @Composable

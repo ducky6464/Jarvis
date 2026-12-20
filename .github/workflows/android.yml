@@ -3,6 +3,8 @@ name: Build JARVIS Android APK
 on:
   push:
     branches: [ "main" ]
+  pull_request:
+    branches: [ "main" ]
   workflow_dispatch:
 
 permissions:
@@ -28,12 +30,16 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
-          if [ -n "$CLOUDFLARE_API_TOKEN" ] && [ -n "$CLOUDFLARE_ACCOUNT_ID" ]; then
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
+            echo "deployed=false" >> "$GITHUB_OUTPUT"
+            echo "Production Worker deployment skipped for pull-request validation."
+          else
+            if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+              echo "::error::Production deployment requires CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID repository secrets."
+              exit 1
+            fi
             npx --yes wrangler@4 deploy
             echo "deployed=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "deployed=false" >> "$GITHUB_OUTPUT"
-            echo "Worker deployment skipped: no existing GitHub Cloudflare secrets were found."
           fi
       - name: Verify deployed JARVIS AI provider without consuming free model quota
         env:
@@ -49,10 +55,12 @@ jobs:
             throw new Error(`JARVIS health check failed (${response.status}): ${JSON.stringify(data)}`);
           }
           const deployed = process.env.JARVIS_WORKER_DEPLOYED === "true";
-          if ((deployed && (data.version !== "0.27.0" || data.workersAiConfigured !== true || data.voiceOutputProvider !== "xKiro" || data.voiceOutputModel !== "xkiro-voice")) ||
+          if ((deployed && (data.version !== "0.27.2" || data.workersAiConfigured !== true || data.voiceOutputProvider !== "xKiro" || data.voiceOutputModel !== "xkiro-voice")) ||
               data.provider !== "xKiro" ||
               data.model !== "qwen/qwen3.8-omni-flash:free" ||
               data.visionModel !== "qwen/qwen3.8-omni-flash:free" ||
+              (deployed && data.complexTaskModel !== "qwen/qwen3.8-max:free") ||
+              (deployed && data.toolCallingModel !== "qwen/qwen3.8-max:free") ||
               data.imageGenerationProvider !== "cloudflare-workers-ai" ||
               data.imageGenerationModel !== "@cf/black-forest-labs/flux-1-schnell" ||
               data.imageEditingProvider !== "cloudflare-workers-ai" ||
@@ -69,7 +77,9 @@ jobs:
               xKiroConfigured: data.xKiroConfigured
             })}`);
           }
-          console.log("JARVIS chat and vision are configured for xKiro Qwen 3.8 Omni Flash (free).");
+          console.log("JARVIS text chat and voice tool selection use xKiro Qwen 3.8 Max (free).");
+          console.log("JARVIS image/vision reasoning and translation-only requests use xKiro Qwen 3.8 Omni Flash (free).");
+          console.log("JARVIS complex coding and reasoning use xKiro Qwen 3.8 Max (free).");
           console.log("Voice transcription remains on Cloudflare Workers AI Whisper.");
           console.log("Image creation and editing use Cloudflare Workers AI FLUX models.");
           NODE
@@ -100,6 +110,10 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.9"
+      - name: Set up Python for JARVIS keyword tokenization
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
       - name: Download JARVIS wake-word model
         run: |
           mkdir -p app/libs app/src/main/assets
@@ -118,20 +132,57 @@ jobs:
             mkdir -p "$(dirname "$EXPECTED_KWS_DIR")"
             mv "$KWS_DIR" "$EXPECTED_KWS_DIR"
           fi
-          # These are all required by getKwsModelConfig() and getKeywordsFile().
+          # Validate the model and BPE tokenizer, then create the exact
+          # "HEY JARVIS" phrase file consumed by JarvisWakeWordService.
           for KWS_FILE in \
             encoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx \
             decoder-epoch-12-avg-2-chunk-16-left-64.onnx \
             joiner-epoch-12-avg-2-chunk-16-left-64.int8.onnx \
             tokens.txt \
-            keywords.txt; do
+            bpe.model; do
             test -s "$EXPECTED_KWS_DIR/$KWS_FILE" || {
               echo "Missing required Hey JARVIS model asset: $EXPECTED_KWS_DIR/$KWS_FILE"
               exit 1
             }
           done
-          echo "Bundled wake-word model:"
-          du -sh app/src/main/assets/*
+          python -m pip install --disable-pip-version-check --no-cache-dir sherpa-onnx click sentencepiece==0.2.0 pypinyin==0.55.0
+          printf 'HEY JARVIS\n' > /tmp/jarvis-keywords-raw.txt
+          sherpa-onnx-cli text2token \
+            --tokens "$EXPECTED_KWS_DIR/tokens.txt" \
+            --tokens-type bpe \
+            --bpe-model "$EXPECTED_KWS_DIR/bpe.model" \
+            /tmp/jarvis-keywords-raw.txt \
+            "$EXPECTED_KWS_DIR/jarvis-keywords.txt"
+          test -s "$EXPECTED_KWS_DIR/jarvis-keywords.txt" || {
+            echo "Failed to generate the Hey JARVIS keyword tokens."
+            exit 1
+          }
+          echo "Generated Hey JARVIS keyword tokens:"
+          cat "$EXPECTED_KWS_DIR/jarvis-keywords.txt"
+
+          # Keep only files used by JarvisWakeWordService. The full-precision
+          # encoder, sample recordings, example keyword files, and BPE model
+          # are build-time or training assets, not runtime dependencies.
+          rm -f "$EXPECTED_KWS_DIR/encoder-epoch-12-avg-2-chunk-16-left-64.onnx" \
+            "$EXPECTED_KWS_DIR/keywords.txt" \
+            "$EXPECTED_KWS_DIR/keywords_raw.txt" \
+            "$EXPECTED_KWS_DIR/bpe.model"
+          rm -rf "$EXPECTED_KWS_DIR/test_wavs"
+
+          for KWS_FILE in \
+            encoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx \
+            decoder-epoch-12-avg-2-chunk-16-left-64.onnx \
+            joiner-epoch-12-avg-2-chunk-16-left-64.int8.onnx \
+            tokens.txt \
+            jarvis-keywords.txt; do
+            test -s "$EXPECTED_KWS_DIR/$KWS_FILE" || {
+              echo "Missing runtime wake-word asset after pruning: $EXPECTED_KWS_DIR/$KWS_FILE"
+              exit 1
+            }
+          done
+
+          echo "Bundled runtime wake-word model:"
+          du -sh "$EXPECTED_KWS_DIR"
       - name: Build debug APK
         run: gradle --no-daemon :app:assembleDebug
       - name: Verify APK package, signature, alignment, and device compatibility
@@ -165,16 +216,23 @@ jobs:
           if-no-files-found: error
           retention-days: 30
       - name: Publish APK as a GitHub release asset
-        continue-on-error: true
+        if: github.event_name != 'pull_request'
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_NUMBER: ${{ github.run_number }}
         run: |
           TAG="jarvis-v${VERSION_NAME}-build-${RUN_NUMBER}"
-          gh release create "$TAG" \
-            app/build/outputs/apk/debug/Jarvis.apk \
-            app/build/outputs/apk/debug/Jarvis.apk.sha256 \
-            --target "$GITHUB_SHA" \
-            --title "JARVIS v${VERSION_NAME} build ${RUN_NUMBER}" \
-            --notes "JARVIS $VERSION_NAME includes the current Android assistant features and improvements. Debug-signed." \
-            --prerelease
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" \
+              app/build/outputs/apk/debug/Jarvis.apk \
+              app/build/outputs/apk/debug/Jarvis.apk.sha256 \
+              --clobber
+          else
+            gh release create "$TAG" \
+              app/build/outputs/apk/debug/Jarvis.apk \
+              app/build/outputs/apk/debug/Jarvis.apk.sha256 \
+              --target "$GITHUB_SHA" \
+              --title "JARVIS v${VERSION_NAME} build ${RUN_NUMBER}" \
+              --notes "JARVIS ${VERSION_NAME} includes the current Android assistant features and improvements. Debug-signed." \
+              --prerelease
+          fi

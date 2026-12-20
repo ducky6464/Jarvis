@@ -10,6 +10,14 @@ import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URL
 
+internal data class JarvisAiToolCall(val id: String, val name: String, val arguments: String)
+
+internal data class JarvisAiToolResponse(
+    val reply: String,
+    val toolCalls: List<JarvisAiToolCall>,
+    val assistantToolMessage: JSONObject?
+)
+
 internal object CloudAiClient {
     private const val BASE_URL = "https://jarvis-assistant-api.duckbahaduri.workers.dev"
     private const val ENDPOINT = "$BASE_URL/command"
@@ -33,7 +41,7 @@ internal object CloudAiClient {
             languageCode?.takeIf { it.isNotBlank() }?.let { setRequestProperty("X-Jarvis-Language", it.take(8)) }
             if (!dialect.isNullOrBlank()) setRequestProperty("X-Jarvis-Dialect", dialect.take(32))
             setRequestProperty("Accept", "application/json")
-            setRequestProperty("User-Agent", "JARVIS-Android/0.27.0")
+            setRequestProperty("User-Agent", "JARVIS-Android/0.27.2")
         }
         try {
             connection.outputStream.use { it.write(audioWav) }
@@ -51,7 +59,7 @@ internal object CloudAiClient {
         }
     }
 
-    suspend fun synthesizeSpeech(text: String, speed: Float = 1.0f): ByteArray =
+    suspend fun synthesizeSpeech(text: String): ByteArray =
         withContext(Dispatchers.IO) {
             val cleanText = text.trim().take(2_500)
             require(cleanText.isNotEmpty()) { "There is no text to speak." }
@@ -62,12 +70,11 @@ internal object CloudAiClient {
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json; charset=utf-8")
                 setRequestProperty("Accept", "audio/mpeg, application/json")
-                setRequestProperty("User-Agent", "JARVIS-Android/0.27.0")
+                setRequestProperty("User-Agent", "JARVIS-Android/0.27.2")
             }
             try {
-                val payload = JSONObject()
-                    .put("text", cleanText)
-                    .put("speed", speed.coerceIn(0.25f, 4.0f).toDouble())
+                // Leave provider-side speed unset so xKiro can send audio chunks as it generates them.
+                val payload = JSONObject().put("text", cleanText)
                 OutputStreamWriter(connection.outputStream, Charsets.UTF_8).use { it.write(payload.toString()) }
                 val status = connection.responseCode
                 val contentType = connection.contentType.orEmpty()
@@ -107,7 +114,7 @@ internal object CloudAiClient {
             doOutput = true
             setRequestProperty("Content-Type", "application/json; charset=utf-8")
             setRequestProperty("Accept", "application/json")
-            setRequestProperty("User-Agent", "JARVIS-Android/0.27.0")
+            setRequestProperty("User-Agent", "JARVIS-Android/0.27.2")
         }
         try {
             val turns = JSONArray()
@@ -137,6 +144,70 @@ internal object CloudAiClient {
         }
     }
 
+
+    suspend fun replyWithTools(
+        message: String,
+        history: List<Pair<String, String>>,
+        ageGroup: String,
+        toolMessages: JSONArray,
+        allowTools: Boolean = true,
+        imageData: String? = null,
+        responseMode: String? = null
+    ): JarvisAiToolResponse = withContext(Dispatchers.IO) {
+        val connection = (URL(ENDPOINT).openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = 8_000
+            readTimeout = 45_000
+            doOutput = true
+            setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            setRequestProperty("Accept", "application/json")
+            setRequestProperty("User-Agent", "JARVIS-Android/0.27.2")
+        }
+        try {
+            val turns = JSONArray()
+            history.takeLast(6).forEach { (user, assistant) ->
+                turns.put(JSONObject().put("user", user.take(900)).put("assistant", assistant.take(1200)))
+            }
+            val payload = JSONObject()
+                .put("message", message.take(3_000))
+                .put("history", turns)
+                .put("ageGroup", if (ageGroup == "adult") "adult" else "under18")
+                .put("allowTools", allowTools)
+                .put("toolMessages", toolMessages)
+            if (!responseMode.isNullOrBlank()) payload.put("responseMode", responseMode)
+            if (!imageData.isNullOrBlank()) payload.put("image", imageData)
+            OutputStreamWriter(connection.outputStream, Charsets.UTF_8).use { it.write(payload.toString()) }
+
+            val status = connection.responseCode
+            val stream = if (status in 200..299) connection.inputStream else connection.errorStream
+            val raw = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            val result = JSONObject(raw)
+            if (status !in 200..299) {
+                throw IllegalStateException(result.optString("error").ifBlank { "AI request failed (HTTP $status)." })
+            }
+            val callsJson = result.optJSONArray("toolCalls") ?: JSONArray()
+            val calls = (0 until callsJson.length()).mapNotNull { index ->
+                val call = callsJson.optJSONObject(index) ?: return@mapNotNull null
+                val id = call.optString("id").trim()
+                val name = call.optString("name").trim()
+                val arguments = call.optString("arguments", "{}")
+                if (id.isBlank() || name.isBlank()) null
+                else JarvisAiToolCall(id, name, arguments)
+            }
+            val assistantToolMessage = result.optJSONObject("assistantToolMessage")
+            if (calls.isNotEmpty() && assistantToolMessage == null) {
+                throw IllegalStateException("JARVIS received tool calls without their assistant message.")
+            }
+            JarvisAiToolResponse(
+                reply = result.optString("reply").trim(),
+                toolCalls = calls,
+                assistantToolMessage = assistantToolMessage
+            )
+        } finally {
+            connection.disconnect()
+        }
+    }
+
     suspend fun generateImage(prompt: String): ByteArray =
         requestImage(IMAGE_ENDPOINT, prompt, null)
 
@@ -158,7 +229,7 @@ internal object CloudAiClient {
             doOutput = true
             setRequestProperty("Content-Type", "application/json; charset=utf-8")
             setRequestProperty("Accept", "image/jpeg, application/json")
-            setRequestProperty("User-Agent", "JARVIS-Android/0.27.0")
+            setRequestProperty("User-Agent", "JARVIS-Android/0.27.2")
         }
         try {
             val payload = JSONObject().put("prompt", prompt.trim())

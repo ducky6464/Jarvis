@@ -113,6 +113,8 @@ private fun assistantMessage(reply: String): ChatMessage {
 private data class JarvisAction(val type: String, val value: String, val needsConfirmation: Boolean)
 private data class JarvisResponse(val reply: String, val action: JarvisAction?)
 
+private class RemoteImageEditRequired : Exception()
+
 private fun conciseVoiceReply(reply: String): String {
     val cleaned = reply.replace(Regex("""\s+"""), " ").trim()
     if (cleaned.length <= 280) return cleaned
@@ -547,17 +549,9 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                             .replace("{PHRASE}", translation.phrase)
                         val ageGroup = getSharedPreferences("jarvis_settings", MODE_PRIVATE)
                             .getString("age_group", "under18") ?: "under18"
-                        var result = CloudAiClient.reply(
+                        val result = CloudAiClient.reply(
                             instruction, emptyList(), ageGroup, responseMode = "translation"
                         ).trim()
-                        if (translation.languageTag.startsWith("fa", ignoreCase = true) &&
-                            !containsPersianCharacters(result)
-                        ) {
-                            result = CloudAiClient.reply(
-                                instruction + "\n\nReturn the translation again, but this time use Persian/Arabic script only.",
-                                emptyList(), ageGroup, responseMode = "translation"
-                            ).trim()
-                        }
                         if (translation.languageTag.startsWith("fa", ignoreCase = true) &&
                             !containsPersianCharacters(result)
                         ) {
@@ -675,7 +669,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             callback(
                 JarvisCapabilityCatalog.directoryText() +
                 "\n\nANDROID FEATURES ALREADY IN THE APP\n" +
-                "Voice wake word and multi-turn voice sessions; offline British voice output; live camera/image understanding; visual web-reference search; web search links; app launching; supported phone settings; alarms, timers and reminders; private on-device memory; routines; task lists; calculator and unit conversion; notifications and calendar briefing; accessibility-based screen guidance; and optional Home Assistant or PC companion connections. Some features need Android permissions or connection setup."
+                "Voice wake word and multi-turn voice sessions; online xKiro voice with Android TTS backup; live camera/image understanding; visual web-reference search; web search links; app launching; supported phone settings; alarms, timers and reminders; private on-device memory; routines; task lists; calculator and unit conversion; notifications and calendar briefing; accessibility-based screen guidance; and optional Home Assistant or PC companion connections. Some features need Android permissions or connection setup."
             )
             return
         }
@@ -762,9 +756,24 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             if (imageUri != null && !editPrompt.isNullOrBlank()) {
                 callback("Editing your image…")
                 try {
-                    val edited = withContext(Dispatchers.IO) { editImageLocally(imageUri, editPrompt) }
-                    val encoded = Base64.encodeToString(android.util.Base64.decode(encodeBitmap(edited).substringAfter(","), Base64.DEFAULT), Base64.NO_WRAP)
-                    edited.recycle()
+                    val encoded = try {
+                        val edited = withContext(Dispatchers.IO) { editImageLocally(imageUri, editPrompt) }
+                        try {
+                            Base64.encodeToString(
+                                Base64.decode(encodeBitmap(edited).substringAfter(","), Base64.DEFAULT),
+                                Base64.NO_WRAP
+                            )
+                        } finally {
+                            edited.recycle()
+                        }
+                    } catch (_: RemoteImageEditRequired) {
+                        // FLUX.2 klein accepts reference images smaller than 512x512.
+                        // Keep simple filters local and send only unsupported creative edits
+                        // to the existing free Cloudflare Workers AI image-edit route.
+                        val referenceImage = encodeImage(imageUri, maxSide = 511)
+                        val editedBytes = CloudAiClient.editImage(editPrompt, referenceImage)
+                        Base64.encodeToString(editedBytes, Base64.NO_WRAP)
+                    }
                     addConversationTurn(text, "Edited image: " + editPrompt.take(160))
                     callback(GENERATED_IMAGE_PREFIX + encoded)
                 } catch (failure: Exception) {
@@ -820,7 +829,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     "$commandText\n\nCurrent Android app context (may be incomplete):\n${JarvisScreenContext.snapshot()}\nUse only the supplied context and say when it is unavailable."
                 else -> "Reply in the same language as the user's message whenever possible. Understand multilingual text and answer naturally. Request: $commandText"
             }
-            val deterministicCommand = commandResponse.action != null ||
+            val deterministicCommand =
                 normalizedCommand in setOf("time", "date", "help") ||
                 normalizedCommand.contains("what time") ||
                 normalizedCommand.contains("what date") ||
@@ -837,12 +846,11 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         CloudAiClient.reply("JARVIS_REALITY_CHECK: Fact-check the user's claim against the supplied source excerpts. Identify the exact claim, report what the sources support or contradict, note source limitations and whether evidence is sufficient. Never treat one encyclopedia excerpt as definitive proof. If evidence is weak or missing, say 'I can't verify this from the available sources.' Include the supplied source URLs.\n\n$evidencePrompt", conversationSnapshot(), ageGroup)
                     } else if (isResearchRequest) connections.researchAndSummarize(commandText) { researchPrompt ->
                         CloudAiClient.reply("JARVIS_RESEARCH: $researchPrompt", conversationSnapshot(), ageGroup)
-                    } else CloudAiClient.reply(
+                    } else runToolAgent(
                         aiPrompt,
-                        conversationSnapshot(),
                         ageGroup,
                         imageData,
-                        responseMode = if (fastVoice) "voice" else null
+                        fastVoice
                     )
                 }
                 if (generated.isSuccess) JarvisResponse(generated.getOrThrow(), null)
@@ -900,6 +908,178 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     }
 
 
+
+    /**
+     * Runs a bounded model-driven tool loop. The model chooses tools; Android
+     * validates permissions and executes only the locally implemented actions.
+     */
+    private suspend fun runToolAgent(
+        prompt: String,
+        ageGroup: String,
+        imageData: String?,
+        fastVoice: Boolean
+    ): String {
+        val toolMessages = org.json.JSONArray()
+        val responseMode = if (fastVoice) "voice" else null
+        for (step in 0 until 4) {
+            val response = CloudAiClient.replyWithTools(
+                message = prompt,
+                history = conversationSnapshot(),
+                ageGroup = ageGroup,
+                toolMessages = toolMessages,
+                allowTools = true,
+                imageData = if (step == 0) imageData else null,
+                responseMode = responseMode
+            )
+            if (response.toolCalls.isEmpty()) {
+                return response.reply.ifBlank { "JARVIS did not receive a final answer from the AI service." }
+            }
+            val assistantMessage = response.assistantToolMessage
+                ?: return "JARVIS received an incomplete tool request and stopped safely."
+            toolMessages.put(assistantMessage)
+            for (call in response.toolCalls) {
+                val toolResult = runCatching {
+                    executeAiToolCall(call.name, org.json.JSONObject(call.arguments))
+                }.getOrElse { failure ->
+                    "Tool failed safely: " + (failure.message ?: "invalid arguments")
+                }
+                toolMessages.put(
+                    org.json.JSONObject()
+                        .put("role", "tool")
+                        .put("tool_call_id", call.id)
+                        .put("content", toolResult.take(3000))
+                )
+            }
+        }
+        // Give the model one final turn to explain completed steps without
+        // allowing an unbounded chain of repeated tool calls.
+        val finalResponse = CloudAiClient.replyWithTools(
+            message = prompt,
+            history = conversationSnapshot(),
+            ageGroup = ageGroup,
+            toolMessages = toolMessages,
+            allowTools = false,
+            responseMode = responseMode
+        )
+        return finalResponse.reply.ifBlank {
+            "I completed the available tool steps, but the AI did not provide a final summary."
+        }
+    }
+
+
+    private fun isRestrictedTeenToolTarget(value: String): Boolean {
+        val target = value.lowercase(Locale.ROOT)
+        val restrictedPatterns = listOf(
+            Regex("""\b(porn(?:ography)?|xxx|hentai|adult porn|adult video sites?)\b"""),
+            Regex("""\b(casino|sportsbook|sports betting|online betting|gambling site|slot machine sites?)\b"""),
+            Regex("""\b(?:buy|purchase|order|shop for|find|locate|where to get|download|use|how to use)\b.{0,50}\b(?:firearm|gun|rifle|pistol|ammunition|ammo|explosive|bomb|grenade|taser|pepper spray|switchblade)\b"""),
+            Regex("""\b(?:buy|purchase|order|find|where to get|how to use|use|consume|access)\b.{0,50}\b(?:vape|nicotine|cigarette|tobacco|marijuana|weed|cannabis|thc|alcohol|beer|liquor|recreational drugs?)\b"""),
+            Regex("""\b(?:blackout|choking|fire|pass.?out|skull.?breaker) challenge\b""")
+        )
+        return restrictedPatterns.any { it.containsMatchIn(target) }
+    }
+
+    private suspend fun executeAiToolCall(name: String, args: org.json.JSONObject): String {
+        fun requiredText(key: String, maxLength: Int = 180): String {
+            val value = args.optString(key).trim()
+            require(value.isNotBlank() && value.length <= maxLength) { "The $key value is missing or too long." }
+            return value
+        }
+        return when (name) {
+            "launch_app" -> {
+                val appName = requiredText("app_name", 80)
+                if (isRestrictedTeenToolTarget(appName)) "I can't use app tools to access restricted content."
+                else executeAction(JarvisAction("open_app", appName, false))
+            }
+            "open_website" -> {
+                val address = requiredText("url", 2048)
+                if (isRestrictedTeenToolTarget(address)) return "I can't use browser tools to access restricted content."
+                val uri = Uri.parse(address)
+                require(uri.scheme.equals("https", true) || uri.scheme.equals("http", true)) {
+                    "Only HTTP and HTTPS websites can be opened."
+                }
+                require(!uri.host.isNullOrBlank()) { "That website address is invalid." }
+                startActivity(Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE))
+                "Opened " + uri.host + " in the browser."
+            }
+            "search_web" -> {
+                val query = requiredText("query")
+                if (isRestrictedTeenToolTarget(query)) "I can't use browser tools to access restricted content."
+                else runConnectedAction(JarvisAction("browser_agent", query, false))
+            }
+            "search_youtube" -> {
+                val query = requiredText("query")
+                if (isRestrictedTeenToolTarget(query)) "I can't use YouTube tools to access restricted content."
+                else executeAction(JarvisAction("youtube_search", query, false))
+            }
+            "find_latest_youtube_video" -> {
+                val creator = requiredText("creator", 100)
+                if (isRestrictedTeenToolTarget(creator)) "I can't use YouTube tools to access restricted content."
+                else fetchAndOpenLatestYouTubeVideo(creator)
+            }
+            "get_screen_context" -> {
+                if (!JarvisAccessibilityService.isEnabled()) {
+                    startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                    "Screen access is off. Enable JARVIS in Android Accessibility settings, then ask again."
+                } else {
+                    JarvisScreenContext.snapshot().ifBlank { "No readable text is available from the current app screen." }
+                }
+            }
+            "control_screen" -> {
+                val action = requiredText("action", 30).lowercase(Locale.ROOT)
+                val value = args.optString("value").take(500)
+                if (isRestrictedTeenToolTarget(value)) return "I can't use screen tools to access restricted content."
+                if (action == "tap" && Regex("""(?i)\b(send|submit|post|delete|remove|purchase|buy|pay|transfer|confirm|approve|publish|place order)\b""").containsMatchIn(value)) {
+                    return "That button could send, delete, purchase, publish, or approve something. Please confirm the exact action before I tap it."
+                }
+                val allowed = setOf("tap", "type", "scroll_down", "scroll_up", "back", "home", "notifications", "quick_settings")
+                require(action in allowed) { "That screen action is not supported." }
+                if (action in setOf("tap", "type")) require(value.isNotBlank()) { "The screen action needs a visible label or text." }
+                JarvisAccessibilityService.execute(action, value)
+            }
+            "get_device_status" -> JarvisSystemIntelligence.snapshot(this)
+            "get_weather" -> connections.weather(requiredText("city", 100))
+            "get_notifications" -> {
+                refreshNotifications()
+                notificationLines.take(8).joinToString("\n").ifBlank {
+                    "No recent notifications are available. Check that JARVIS has Notification Access."
+                }
+            }
+            "daily_briefing" -> {
+                refreshNotifications()
+                connections.dailyBriefing(notificationLines)
+            }
+            "set_timer" -> {
+                val seconds = args.optInt("seconds", -1)
+                require(seconds in 1..86400) { "Timer duration must be between 1 second and 24 hours." }
+                executeAction(JarvisAction("set_timer", seconds.toString(), false))
+            }
+            "set_alarm" -> {
+                val hour = args.optInt("hour", -1)
+                val minute = args.optInt("minute", -1)
+                require(hour in 0..23 && minute in 0..59) { "The alarm time is invalid." }
+                val label = args.optString("label").take(80).ifBlank { "JARVIS alarm" }
+                executeAction(JarvisAction("set_alarm", String.format(Locale.ROOT, "%02d:%02d|%s", hour, minute, label), false))
+            }
+            "set_volume" -> {
+                val percent = args.optInt("percent", -1)
+                require(percent in 0..100) { "Volume must be between 0 and 100 percent." }
+                executeAction(JarvisAction("set_volume", percent.toString(), false))
+            }
+            "set_brightness" -> {
+                val percent = args.optInt("percent", -1)
+                require(percent in 1..100) { "Brightness must be between 1 and 100 percent." }
+                executeAction(JarvisAction("set_brightness", percent.toString(), false))
+            }
+            "read_clipboard" -> automation.readClipboardOnRequest()
+            "home_assistant" -> connections.homeAssistant(
+                requiredText("service", 40),
+                requiredText("entity_id", 80)
+            )
+            else -> "That AI tool is not installed in this JARVIS build."
+        }
+    }
+
     private suspend fun executeSafeSteps(steps: List<String>): String {
         val results = mutableListOf<String>()
         for ((index, step) in steps.withIndex()) {
@@ -955,8 +1135,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     }
 
     private fun editImageLocally(uri: Uri, prompt: String): Bitmap {
-        val source = contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
-            ?: throw IllegalArgumentException("The selected image could not be opened.")
+        // Keep local editing within a predictable memory budget on lower-RAM phones.
+        val source = decodeScaledImage(uri, maxSide = 1536)
         val command = prompt.lowercase(Locale.ROOT)
         try {
             if (Regex("""\b(?:grayscale|greyscale|black and white|black-and-white)\b""").containsMatchIn(command)) {
@@ -1019,7 +1199,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 val top = (source.height - side) / 2
                 return Bitmap.createBitmap(source, left, top, side, side).copy(Bitmap.Config.ARGB_8888, false)
             }
-            throw IllegalArgumentException("This edit is not supported offline yet. Try grayscale, sepia, brighten, darken, contrast, rotate, flip horizontally, or center crop.")
+            throw RemoteImageEditRequired()
         } finally {
             source.recycle()
         }
@@ -1035,17 +1215,57 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         return "data:image/jpeg;base64," + Base64.encodeToString(bytes.toByteArray(), Base64.NO_WRAP)
     }
 
+    private fun decodeScaledImage(uri: Uri, maxSide: Int): Bitmap {
+        require(maxSide in 128..2048)
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        contentResolver.openInputStream(uri)?.use { input ->
+            BitmapFactory.decodeStream(input, null, bounds)
+        } ?: throw IllegalArgumentException("Image could not be opened.")
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+            throw IllegalArgumentException("The selected file is not a supported image.")
+        }
+
+        var sampleSize = 1
+        while (maxOf(bounds.outWidth / sampleSize, bounds.outHeight / sampleSize) > maxSide * 2) {
+            sampleSize *= 2
+        }
+        val options = BitmapFactory.Options().apply {
+            inSampleSize = sampleSize
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+        val decoded = contentResolver.openInputStream(uri)?.use { input ->
+            BitmapFactory.decodeStream(input, null, options)
+        } ?: throw IllegalArgumentException("The selected image could not be decoded.")
+
+        val scale = minOf(1f, maxSide.toFloat() / maxOf(decoded.width, decoded.height))
+        if (scale >= 1f) return decoded
+        return try {
+            Bitmap.createScaledBitmap(
+                decoded,
+                (decoded.width * scale).toInt().coerceAtLeast(1),
+                (decoded.height * scale).toInt().coerceAtLeast(1),
+                true
+            ).also { scaled ->
+                if (scaled !== decoded) decoded.recycle()
+            }
+        } catch (failure: Throwable) {
+            decoded.recycle()
+            throw failure
+        }
+    }
+
     private suspend fun encodeImage(uri: Uri, maxSide: Int = 1280): String = withContext(Dispatchers.IO) {
         require(maxSide in 128..1280)
-        val source = contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
-            ?: throw IllegalArgumentException("Image could not be opened.")
-        val scale = minOf(1f, maxSide.toFloat() / maxOf(source.width, source.height))
-        val bitmap = if (scale < 1f) Bitmap.createScaledBitmap(source, (source.width * scale).toInt().coerceAtLeast(1), (source.height * scale).toInt().coerceAtLeast(1), true) else source
-        val bytes = ByteArrayOutputStream()
-        bitmap.compress(Bitmap.CompressFormat.JPEG, 78, bytes)
-        if (bitmap !== source) bitmap.recycle()
-        source.recycle()
-        "data:image/jpeg;base64," + Base64.encodeToString(bytes.toByteArray(), Base64.NO_WRAP)
+        val bitmap = decodeScaledImage(uri, maxSide)
+        try {
+            val bytes = ByteArrayOutputStream()
+            check(bitmap.compress(Bitmap.CompressFormat.JPEG, 78, bytes) && bytes.size() > 0) {
+                "The selected image could not be compressed."
+            }
+            "data:image/jpeg;base64," + Base64.encodeToString(bytes.toByteArray(), Base64.NO_WRAP)
+        } finally {
+            bitmap.recycle()
+        }
     }
 
     private fun addConversationTurn(user: String, assistant: String) {
@@ -1643,11 +1863,11 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         activeSpeechJob = scope.launch {
             if (generation != speechGeneration) return@launch
             val voicePrefs = getSharedPreferences("jarvis_settings", MODE_PRIVATE)
-            val speed = voicePrefs.getFloat("speech_rate", 0.92f)
+            val speed = voicePrefs.getFloat("speech_rate", 1.1f)
             val cloudSpoken = try {
-                val audio = CloudAiClient.synthesizeSpeech(text, speed)
+                val audio = CloudAiClient.synthesizeSpeech(text)
                 if (generation != speechGeneration) return@launch
-                cloudSpeechPlayer.play(audio)
+                cloudSpeechPlayer.play(audio, speed)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
@@ -1705,7 +1925,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private fun speakNow(text: String, utteranceId: String = "jarvis-reply"): Int {
         val engine = tts ?: return TextToSpeech.ERROR
         val voicePrefs = getSharedPreferences("jarvis_settings", MODE_PRIVATE)
-        engine.setSpeechRate(voicePrefs.getFloat("speech_rate", 0.92f))
+        engine.setSpeechRate(voicePrefs.getFloat("speech_rate", 1.1f))
         engine.setPitch(voicePrefs.getFloat("speech_pitch", 0.95f))
         val tag = if (containsPersianCharacters(text)) "fa-IR"
             else voicePrefs.getString("speech_language", "en-GB") ?: "en-GB"
@@ -1728,71 +1948,13 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ReactorCore(modifier: Modifier = Modifier) {
-    val transition = rememberInfiniteTransition(label = "reactor_rotation")
-    val outerRotation by transition.animateFloat(
-        initialValue = 0f, targetValue = 360f,
-        animationSpec = infiniteRepeatable(tween(9000, easing = LinearEasing), RepeatMode.Restart),
-        label = "outer_ring"
+    JarvisParticleGlobe(
+        modifier = modifier,
+        state = JarvisGlobeState.IDLE,
+        compact = true
     )
-    val innerRotation by transition.animateFloat(
-        initialValue = 360f, targetValue = 0f,
-        animationSpec = infiniteRepeatable(tween(5200, easing = LinearEasing), RepeatMode.Restart),
-        label = "inner_ring"
-    )
-    androidx.compose.foundation.layout.Box(modifier, contentAlignment = Alignment.Center) {
-        Canvas(Modifier.fillMaxSize()) {
-            val c = Offset(size.width / 2f, size.height / 2f)
-            val r = size.minDimension * 0.43f
-            drawCircle(Color(0xFF0A2638), r, c)
-            drawCircle(Color(0xFF39CFFF).copy(alpha = 0.22f), r * 0.94f, c, style = Stroke(r * 0.12f))
-            drawCircle(Color(0xFF59E5FF), r * 0.76f, c, style = Stroke(r * 0.035f))
-            drawCircle(Color(0xFF1B779B), r * 0.59f, c, style = Stroke(r * 0.045f))
-            drawCircle(Color(0xFF071522), r * 0.48f, c)
-            drawCircle(Color(0xFF2CCEFF).copy(alpha = 0.35f), r * 0.39f, c)
-        }
-        Canvas(
-            Modifier.fillMaxSize().graphicsLayer {
-                rotationX = 66f
-                cameraDistance = 12f * density
-                rotationZ = outerRotation
-            }
-        ) {
-            val ringSize = size.minDimension * 0.82f
-            drawOval(
-                color = Color(0xFF62E7FF),
-                topLeft = Offset((size.width - ringSize) / 2f, (size.height - ringSize * 0.48f) / 2f),
-                size = Size(ringSize, ringSize * 0.48f),
-                style = Stroke(width = size.minDimension * 0.035f)
-            )
-            drawCircle(Color(0xFFB7F7FF), size.minDimension * 0.045f,
-                Offset(size.width / 2f + ringSize * 0.48f, size.height / 2f))
-        }
-        Canvas(
-            Modifier.fillMaxSize().graphicsLayer {
-                rotationX = -58f
-                rotationY = 24f
-                cameraDistance = 12f * density
-                rotationZ = innerRotation
-            }
-        ) {
-            val ringSize = size.minDimension * 0.66f
-            drawOval(
-                color = Color(0xFF168DB7),
-                topLeft = Offset((size.width - ringSize) / 2f, (size.height - ringSize * 0.44f) / 2f),
-                size = Size(ringSize, ringSize * 0.44f),
-                style = Stroke(width = size.minDimension * 0.045f)
-            )
-        }
-        Canvas(Modifier.fillMaxSize()) {
-            val c = Offset(size.width / 2f, size.height / 2f)
-            drawCircle(Color(0xFF0A3046), size.minDimension * 0.20f, c)
-            drawCircle(Color(0xFF75EDFF), size.minDimension * 0.13f, c)
-            drawCircle(Color.White.copy(alpha = 0.9f), size.minDimension * 0.055f, c)
-        }
-    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -1878,7 +2040,7 @@ private fun JarvisScreen(
         "Forest" -> Color(0xFF061710)
         else -> Color(0xFF080D14)
     }
-    var speechRate by remember { mutableFloatStateOf(agePrefs.getFloat("speech_rate", 0.92f)) }
+    var speechRate by remember { mutableFloatStateOf(agePrefs.getFloat("speech_rate", 1.1f)) }
     var speechPitch by remember { mutableFloatStateOf(agePrefs.getFloat("speech_pitch", 0.95f)) }
     var haUrl by remember { mutableStateOf(agePrefs.getString("ha_url_draft", "") ?: "") }
     var haToken by remember { mutableStateOf("") }
@@ -2484,8 +2646,8 @@ private fun JarvisScreen(
                                     Text("xKiro", color = Color.White, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
                                     Text("CHAT + VISION", color = Color(0xFF8DEFC2), style = MaterialTheme.typography.labelSmall)
                                 }
-                                Text("Qwen 3.8 Omni Flash (Free)", color = Color(0xFF54D6FF), style = MaterialTheme.typography.bodySmall)
-                                Text("Chat and image understanding use xKiro. Cloudflare Workers hosts the secure backend proxy. Speech transcription uses Whisper, and spoken replies use xKiro's dedicated voice model. Android text-to-speech is the backup if online speech is unavailable. No paid model fallback is enabled.", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
+                                Text("Qwen 3.8 Omni Flash + Qwen 3.8 Max (Free)", color = Color(0xFF54D6FF), style = MaterialTheme.typography.bodySmall)
+                                Text("Omni Flash handles normal chat, voice replies and vision. Qwen Max is reserved for complex coding, research and deeper reasoning. Whisper handles speech input. xKiro Voice reads replies aloud, with Android text-to-speech as backup. No paid model fallback is enabled.", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
                             }
                         }
                         Surface(color = Color(0xFF18212D), shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
@@ -2515,7 +2677,7 @@ private fun JarvisScreen(
                         Surface(color = Color(0xFF18212D), shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
                             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Text("YouTube", color = Color.White, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
-                                Text("Available through JARVIS commands: open YouTube and search YouTube.", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
+                                Text("The JARVIS AI can choose app launch, YouTube search, web search, and supported screen-control tools when needed. Screen control requires Accessibility permission.", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
                             }
                         }
                         Surface(color = Color(0xFF18212D), shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
@@ -2907,57 +3069,13 @@ private fun JarvisLivingCore(
     active: Boolean = false,
     compact: Boolean = false
 ) {
-    val transition = rememberInfiniteTransition(label = "jarvis_particle_core")
-    val rotation by transition.animateFloat(
-        initialValue = 0f, targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(if (compact) 14000 else 9000, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "core_rotation"
+    JarvisParticleGlobe(
+        modifier = modifier,
+        state = if (active) JarvisGlobeState.THINKING else JarvisGlobeState.IDLE,
+        compact = compact
     )
-    val pulse by transition.animateFloat(
-        initialValue = 0.82f, targetValue = if (active) 1.18f else 1.04f,
-        animationSpec = infiniteRepeatable(tween(if (active) 420 else 1500), RepeatMode.Reverse),
-        label = "core_pulse"
-    )
-    Canvas(modifier) {
-        val center = Offset(size.width / 2f, size.height / 2f)
-        val radius = size.minDimension * if (compact) 0.31f else 0.37f
-        drawCircle(
-            brush = androidx.compose.ui.graphics.Brush.radialGradient(
-                listOf(Color(0x4437F09A), Color(0x1830D982), Color.Transparent),
-                center = center, radius = radius * 2.6f
-            ),
-            radius = radius * 2.6f, center = center
-        )
-        drawCircle(Color(0x2228D98B), radius * 1.16f * pulse, center, style = Stroke(size.minDimension * 0.009f))
-        drawCircle(Color(0x5538EFA4), radius * 0.86f, center, style = Stroke(size.minDimension * 0.006f))
-        val points = 88
-        for (i in 0 until points) {
-            val t = i.toFloat() / points
-            val angle = i * 2.3999632f + rotation * (if (i % 2 == 0) 0.010f else -0.007f)
-            val wave = 0.52f + 0.22f * kotlin.math.sin(angle * 3.1f) +
-                0.15f * kotlin.math.cos(angle * 5.0f + rotation * 0.012f)
-            val radial = radius * (0.24f + (t * 0.76f) * wave) * pulse
-            val x = center.x + kotlin.math.cos(angle) * radial
-            val y = center.y + kotlin.math.sin(angle) * radial * 0.84f
-            val dot = size.minDimension * (0.004f + (1f - t) * 0.008f)
-            val alpha = (0.30f + (1f - t) * 0.60f).coerceIn(0.22f, 0.94f)
-            drawCircle(Color(0xFF69FFB5).copy(alpha = alpha),
-                radius = dot * if (active) 1.2f else 1f, center = Offset(x, y))
-        }
-        val orbit = radius * 1.32f
-        for (i in 0..11) {
-            val angle = Math.toRadians((i * 30f + rotation * 0.7f).toDouble())
-            drawCircle(Color(0xFF2DEB92).copy(alpha = 0.40f),
-                radius = size.minDimension * 0.006f,
-                center = Offset(center.x + kotlin.math.cos(angle).toFloat() * orbit,
-                    center.y + kotlin.math.sin(angle).toFloat() * orbit))
-        }
-        drawCircle(Color(0xFF7DFFC2).copy(alpha = 0.8f), radius * 0.11f, center)
-    }
 }
+
 class JarvisNotificationListener : android.service.notification.NotificationListenerService() {
     override fun onNotificationPosted(sbn: android.service.notification.StatusBarNotification?) {
         if (sbn == null) return
@@ -3224,9 +3342,14 @@ private fun JarvisVoiceChatPanel(
             }
         }
 
-        JarvisLivingCore(
-            modifier = Modifier.fillMaxWidth().height(190.dp).padding(top = 3.dp),
-            active = listening || thinking || speaking,
+        JarvisParticleGlobe(
+            modifier = Modifier.fillMaxWidth().height(210.dp).padding(top = 3.dp),
+            state = when {
+                listening -> JarvisGlobeState.LISTENING
+                thinking -> JarvisGlobeState.THINKING
+                speaking -> JarvisGlobeState.SPEAKING
+                else -> JarvisGlobeState.IDLE
+            },
             compact = false
         )
         Surface(

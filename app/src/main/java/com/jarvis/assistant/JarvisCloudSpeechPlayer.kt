@@ -22,7 +22,7 @@ internal class JarvisCloudSpeechPlayer(context: Context) {
     @Volatile private var activePlayer: MediaPlayer? = null
     @Volatile private var activeFile: File? = null
 
-    suspend fun play(audio: ByteArray): Boolean {
+    suspend fun play(audio: ByteArray, speed: Float = 1.0f): Boolean {
         if (audio.size !in 128..6_000_000) return false
         val file = withContext(Dispatchers.IO) {
             File.createTempFile("jarvis-voice-", ".mp3", cacheDir).apply {
@@ -70,6 +70,14 @@ internal class JarvisCloudSpeechPlayer(context: Context) {
                         player.setDataSource(file.absolutePath)
                         player.setOnPreparedListener { mediaPlayer ->
                             if (continuation.isActive) {
+                                // Apply the user's speech-rate preference locally. Sending speed
+                                // to xKiro forces server-side post-processing and disables early audio chunks.
+                                runCatching {
+                                    mediaPlayer.playbackParams = mediaPlayer.playbackParams
+                                        .setSpeed(speed.coerceIn(0.5f, 2.0f))
+                                }.onFailure {
+                                    android.util.Log.w("JARVIS_VOICE", "Device does not support the requested playback speed; using normal speed.")
+                                }
                                 runCatching { mediaPlayer.start() }
                                     .onFailure { finish(false) }
                             } else {
