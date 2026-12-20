@@ -113,7 +113,7 @@ internal object ChatGPTArchiveStore {
     fun search(context: Context, query: String): String {
         val file = java.io.File(context.filesDir, FILE_NAME)
         if (!file.exists()) return "No ChatGPT history export has been imported yet. Import your ChatGPT data export in JARVIS Settings > Privacy."
-        val terms = query.lowercase(Locale.ROOT).split(Regex("""[^\\p{L}\\p{N}]+""")).filter { it.length >= 2 }.distinct()
+        val terms = query.lowercase(Locale.ROOT).split(Regex("""[^\p{L}\p{N}]+""")).filter { it.length >= 2 }.distinct()
         if (terms.isEmpty()) return "Give me a more specific topic or phrase to search in your imported ChatGPT history."
         val archive = JSONArray(String(decrypt(file.readBytes()), Charsets.UTF_8))
         data class Match(val score: Int, val title: String, val excerpts: List<String>, val created: Double)
