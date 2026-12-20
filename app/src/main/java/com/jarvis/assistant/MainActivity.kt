@@ -757,6 +757,29 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 if (phoneNumber.isBlank()) "Opened the phone dialer. No call was placed."
                 else "Opened the phone dialer with the number filled in. No call was placed."
             }
+            "open_android_settings" -> executeAction(JarvisAction("open_settings", "", false))
+            "control_connected_pc" -> {
+                val operation = requiredText("operation", 20).lowercase(Locale.ROOT)
+                require(operation in setOf("show_status", "open_url", "lock", "mute", "unmute", "volume_up", "volume_down")) {
+                    "That connected-PC operation is not supported."
+                }
+                if (operation == "open_url") {
+                    val url = requiredText("url", 2000)
+                    val uri = Uri.parse(url)
+                    require(uri.scheme.equals("https", true) && !uri.host.isNullOrBlank()) {
+                        "The PC companion only accepts valid HTTPS links."
+                    }
+                    connections.pcCommand("open_url:$url")
+                } else {
+                    connections.pcCommand(operation)
+                }
+            }
+            "open_emergency_dialer" -> executeAction(JarvisAction("emergency_dialer", "", false))
+            "open_saved_emergency_contact" -> {
+                val number = connections.emergencyNumber()
+                    ?: return "No emergency contact number is saved in JARVIS settings."
+                executeAction(JarvisAction("emergency_contact", number, false))
+            }
             "maps_directions" -> {
                 val destination = requiredText("destination", 200)
                 if (isRestrictedTeenToolTarget(destination)) return "I can't open directions to restricted content."
