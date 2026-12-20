@@ -7,6 +7,15 @@ import android.speech.tts.UtteranceProgressListener
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.Canvas
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -259,31 +268,29 @@ class InterpreterActivity : ComponentActivity() {
         val history = sessionHistory.takeLast(5).joinToString("\n") { turn ->
             "Earlier source: ${turn.first}\nEarlier translation: ${turn.second}"
         }
-        val detectionPrompt = """
-            You are JARVIS's language-identification engine.
-            Detect the actual language spoken in the transcript below. Do not infer it from the user, accent, location, or conversation partner.
-            Return the ISO 639-1 two-letter language code and its English language name.
-            Current translation partner language: ${currentPartner.name} (${currentPartner.whisperCode}).
-            Use the following direction after detection:
-            - English (en) should translate into the current partner language.
-            - Any other detected language should translate into English.
-            If the language is genuinely unclear, return {"error":"uncertain_language"}.
-            Recent transcript context:
+        val translatePrompt = """
+            You are JARVIS's live translation engine. In ONE response, identify the language of the exact spoken transcript and translate it.
+            Do not infer language from the speaker, accent, location, or conversation partner.
+            Current partner language: ${currentPartner.name} (${currentPartner.whisperCode}).
+            Direction: if the source is English, translate into the current partner language. If the source is any other language, translate into English.
+            Preserve meaning and names. For Afghan Dari or Farsi, use Persian script.
+            Recent context:
             ${history.ifBlank { "No earlier turns." }}
-            Exact transcript:
+            Exact speech transcript:
             ${phrase}
             
-            Return exactly one JSON object, with no Markdown:
-            {"source_language_code":"fr","source_language_name":"French"}
+            Return exactly one JSON object, with no Markdown or extra text:
+            {"source_language_code":"en","source_language_name":"English","translation":"..."}
+            If the language is genuinely unclear, return {"error":"uncertain_language"}.
         """.trimIndent()
-        val detection = CloudAiClient.replyWithTools(
-            message = detectionPrompt,
+        // Combine language detection and translation into one AI request instead of two sequential cloud calls.
+        val combined = CloudAiClient.reply(
+            message = translatePrompt,
             history = emptyList(),
             ageGroup = "under18",
-            toolMessages = org.json.JSONArray(),
-            allowTools = false
+            responseMode = "translation"
         )
-        val data = parseInterpreterJson(detection.reply)
+        val data = parseInterpreterJson(combined)
         if (data.optString("error").isNotBlank()) {
             throw IllegalStateException("JARVIS could not identify that language clearly. Please say a longer sentence.")
         }
@@ -302,12 +309,7 @@ class InterpreterActivity : ComponentActivity() {
             interpreterLanguageForCode(sourceCode, sourceName)
         }
         val target = if (sourceCode == "en") currentPartner else englishLanguage
-        val translation = CloudAiClient.translateText(
-            text = phrase,
-            targetLanguage = target.name,
-            sourceLanguage = source.name,
-            ageGroup = "under18"
-        ).trim()
+        val translation = data.optString("translation").trim()
 
         if (translation.isBlank() || translation.length > 2_500) {
             throw IllegalStateException("The translation was empty or too long. Please try again.")
@@ -427,6 +429,63 @@ class InterpreterActivity : ComponentActivity() {
 }
 
 @Composable
+
+@Composable
+private fun JarvisTranslatorCore(active: Boolean, processing: Boolean, status: String) {
+    val transition = rememberInfiniteTransition(label = "jarvis-translator-core")
+    val rotation by transition.animateFloat(
+        initialValue = 0f, targetValue = 360f,
+        animationSpec = infiniteRepeatable(tween(12_000, easing = LinearEasing)), label = "rotation"
+    )
+    val pulse by transition.animateFloat(
+        initialValue = 0.82f, targetValue = 1.12f,
+        animationSpec = infiniteRepeatable(tween(if (processing) 650 else 1_600, easing = LinearEasing), RepeatMode.Reverse),
+        label = "pulse"
+    )
+    val glow = if (active) InterpreterCyan else Color(0xFF3A6861)
+    Column(
+        Modifier.fillMaxWidth()
+            .background(Color(0xFF091C18), RoundedCornerShape(24.dp))
+            .padding(vertical = 18.dp, horizontal = 14.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Canvas(Modifier.size(154.dp)) {
+            val center = Offset(size.width / 2f, size.height / 2f)
+            val base = size.minDimension * 0.31f
+            drawCircle(glow.copy(alpha = if (active) 0.09f else 0.035f), radius = base * 1.65f * pulse, center = center)
+            drawCircle(glow.copy(alpha = 0.5f), radius = base * 1.28f, center = center, style = Stroke(width = 1.4.dp.toPx()))
+            drawCircle(glow.copy(alpha = 0.28f), radius = base * 1.05f, center = center, style = Stroke(width = 1.dp.toPx()))
+            for (index in 0 until 24) {
+                val angle = Math.toRadians((index * 15.0 + rotation).toDouble())
+                val radius = base * if (index % 3 == 0) 1.48f else 1.38f
+                val point = Offset(
+                    center.x + kotlin.math.cos(angle).toFloat() * radius,
+                    center.y + kotlin.math.sin(angle).toFloat() * radius
+                )
+                val dot = if (index % 3 == 0) 2.4f else 1.2f
+                drawCircle(glow.copy(alpha = if (active) 0.85f else 0.35f), dot.dp.toPx(), point)
+            }
+            drawCircle(glow.copy(alpha = 0.18f), radius = base * pulse, center = center)
+            drawCircle(glow.copy(alpha = 0.9f), radius = base * 0.72f, center = center, style = Stroke(width = 2.dp.toPx()))
+            drawCircle(glow.copy(alpha = 0.22f), radius = base * 0.53f, center = center)
+            drawCircle(glow, radius = base * 0.16f * pulse, center = center)
+        }
+        Text(
+            if (!active) "TRANSLATION CORE STANDBY" else if (processing) "PROCESSING VOICE SIGNAL" else "VOICE CHANNEL ACTIVE",
+            color = glow,
+            fontSize = 10.sp,
+            letterSpacing = 1.5.sp,
+            fontWeight = FontWeight.Bold
+        )
+        Text(
+            status,
+            color = Color(0xFFB4C9C3),
+            fontSize = 12.sp
+        )
+    }
+}
+
 private fun InterpreterScreen(
     onStart: (String, InterpreterTurnCallback, InterpreterStatusCallback, InterpreterErrorCallback) -> Unit,
     onTranslateText: (String, String, (String) -> Unit, (String) -> Unit) -> Unit,
@@ -481,15 +540,24 @@ private fun InterpreterScreen(
             .padding(horizontal = 18.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Text("JARVIS", color = InterpreterCyan, fontSize = 12.sp, letterSpacing = 3.sp, fontWeight = FontWeight.Bold)
-        Text("LIVE TRANSLATOR", color = Color.White, fontSize = 25.sp, fontWeight = FontWeight.Bold)
+        Text("J A R V I S  /  L I V E SYSTEM", color = InterpreterCyan, fontSize = 11.sp, letterSpacing = 2.sp, fontWeight = FontWeight.Bold)
+        Text("UNIVERSAL TRANSLATOR", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
         Text(
-            "Hands-free, two-way translation. Speak normally and JARVIS will detect the language, translate, and speak it aloud.",
-            color = Color(0xFFB3C4D0),
-            fontSize = 13.sp
+            "REAL-TIME • TWO-WAY • AUTOMATIC LANGUAGE DETECTION",
+            color = Color(0xFF8FAFA8),
+            fontSize = 10.sp,
+            letterSpacing = 1.sp
+        )
+        JarvisTranslatorCore(
+            active = running,
+            processing = status.contains("translat", ignoreCase = true) ||
+                status.contains("recogniz", ignoreCase = true) ||
+                status.contains("identif", ignoreCase = true) ||
+                status.contains("speaking", ignoreCase = true),
+            status = status
         )
 
-        Card(colors = CardDefaults.cardColors(containerColor = InterpreterPanel), shape = RoundedCornerShape(18.dp)) {
+        Card(colors = CardDefaults.cardColors(containerColor = InterpreterPanel), shape = RoundedCornerShape(22.dp)) {
             Column(
                 Modifier.fillMaxWidth().padding(15.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -570,8 +638,12 @@ private fun InterpreterScreen(
                         Text("END CONVERSATION")
                     }
                 }
-                Text("Status: " + status, color = InterpreterCyan, fontSize = 12.sp)
-                if (error.isNotBlank()) Text(error, color = Color(0xFFFFB4AB), fontSize = 12.sp)
+                Text("SYSTEM STATUS  /  " + status.uppercase(), color = InterpreterCyan, fontSize = 11.sp, letterSpacing = 0.7.sp)
+                if (error.isNotBlank()) Text(
+                    error,
+                    color = Color(0xFFFFC2A8),
+                    fontSize = 11.sp
+                )
             }
         }
 
