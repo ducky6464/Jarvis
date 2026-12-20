@@ -1592,6 +1592,7 @@ private fun JarvisScreen(
     }
     val imagePicker = androidx.activity.compose.rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { selectedImage = it }
     var chatGptArchiveStatus by remember { mutableStateOf(ChatGPTArchiveStore.status(appContext)) }
+    var showClearChatGPTArchive by remember { mutableStateOf(false) }
     val chatGptHistoryPicker = androidx.activity.compose.rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             chatGptArchiveStatus = "Importing ChatGPT history…"
@@ -2366,6 +2367,21 @@ private fun JarvisScreen(
                          OutlinedButton(onClick = { chatGptHistoryPicker.launch(arrayOf("application/zip", "application/json", "text/json", "application/octet-stream", "*/*")) }, modifier = Modifier.fillMaxWidth()) { Text("Import ChatGPT history") }
                          Text(chatGptArchiveStatus, color = Color(0xFF83E8BB), style = MaterialTheme.typography.bodySmall)
                          Text("After importing, ask JARVIS things like: \"What did I discuss about my Minecraft server in ChatGPT?\" Import a newer export whenever you want to update the archive.", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
+                          TextButton(onClick = { showClearChatGPTArchive = true }) { Text("Clear imported ChatGPT history") }
+                          if (showClearChatGPTArchive) {
+                              AlertDialog(
+                                  onDismissRequest = { showClearChatGPTArchive = false },
+                                  title = { Text("Clear imported ChatGPT history?") },
+                                  text = { Text("This deletes only the encrypted archive stored inside JARVIS on this phone. It does not delete anything from your ChatGPT account.") },
+                                  confirmButton = {
+                                      TextButton(onClick = {
+                                          chatGptArchiveStatus = if (ChatGPTArchiveStore.clear(appContext)) "Imported ChatGPT history cleared from this phone." else "JARVIS could not clear the local archive."
+                                          showClearChatGPTArchive = false
+                                      }) { Text("Clear archive") }
+                                  },
+                                  dismissButton = { TextButton(onClick = { showClearChatGPTArchive = false }) { Text("Cancel") } }
+                              )
+                          }
                          }
                          
                         }
