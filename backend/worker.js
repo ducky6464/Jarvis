@@ -91,7 +91,7 @@ const ANDROID_TOOL_NAMES = new Set(ANDROID_TOOLS.map(tool => tool.function.name)
 
 function validateToolMessages(value) {
   if (value == null) return [];
-  if (!Array.isArray(value) || value.length > 12) throw new Error("Too many tool history messages.");
+  if (!Array.isArray(value) || value.length > 20) throw new Error("Too many tool history messages.");
   return value.map(message => {
     if (!message || typeof message !== "object") throw new Error("Invalid tool history message.");
     if (message.role === "assistant") {
