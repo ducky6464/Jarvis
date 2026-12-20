@@ -220,7 +220,6 @@ jobs:
           sudo chmod 0666 /dev/kvm
           test -r /dev/kvm && test -w /dev/kvm
           ls -l /dev/kvm
-          "$ANDROID_HOME/emulator/emulator" -accel-check
       - name: Run Android 15 emulator regression suite
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -231,6 +230,8 @@ jobs:
           disk-size: 6G
           disable-animations: true
           disable-linux-hw-accel: false
+          pre-emulator-launch-script: |
+            "$ANDROID_HOME/emulator/emulator" -accel-check
           script: |
             mkdir -p artifacts
             set +e
