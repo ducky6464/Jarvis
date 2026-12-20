@@ -35,6 +35,8 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -3045,13 +3047,6 @@ private fun JarvisAssistantOverlay(
     LaunchedEffect(image) {
         if (image != null) retainedImage = image
     }
-    val status = when {
-        speaking -> "JARVIS SPEAKING"
-        listening -> "LISTENING FOR YOUR VOICE"
-        thinking -> "PROCESSING YOUR REQUEST"
-        sessionActive -> "VOICE CHANNEL READY"
-        else -> "ASSISTANT STANDBY"
-    }
     val globeState = when {
         listening -> JarvisGlobeState.LISTENING
         thinking -> JarvisGlobeState.THINKING
@@ -3059,158 +3054,55 @@ private fun JarvisAssistantOverlay(
         else -> JarvisGlobeState.IDLE
     }
 
-    Box(Modifier.fillMaxSize()) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val compactScale by animateFloatAsState(
+            targetValue = if (image != null) 0.34f else 1f,
+            animationSpec = tween(560),
+            label = "jarvis-core-scale"
+        )
+        val coreOffsetX by animateDpAsState(
+            targetValue = if (image != null) maxWidth / 2f - 48.dp else 0.dp,
+            animationSpec = tween(560),
+            label = "jarvis-core-x"
+        )
+        val coreOffsetY by animateDpAsState(
+            targetValue = if (image != null) -maxHeight / 2f + 68.dp else 0.dp,
+            animationSpec = tween(560),
+            label = "jarvis-core-y"
+        )
+
         JarvisParticleGlobe(
-            modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth().height(240.dp),
+            modifier = Modifier
+                .align(Alignment.Center)
+                .size(230.dp)
+                .offset(x = coreOffsetX, y = coreOffsetY)
+                .graphicsLayer {
+                    scaleX = compactScale
+                    scaleY = compactScale
+                },
             state = globeState,
             compact = false
         )
 
         AnimatedVisibility(
             visible = image != null,
-            modifier = Modifier.align(Alignment.Center).fillMaxWidth(0.94f),
-            enter = fadeIn(animationSpec = tween(430)) + scaleIn(initialScale = 0.88f, animationSpec = tween(430)),
-            exit = fadeOut(animationSpec = tween(300)) + scaleOut(targetScale = 0.94f, animationSpec = tween(300))
+            modifier = Modifier.align(Alignment.Center).fillMaxWidth(0.92f),
+            enter = fadeIn(animationSpec = tween(360)) + scaleIn(initialScale = 0.90f, animationSpec = tween(420)),
+            exit = fadeOut(animationSpec = tween(280)) + scaleOut(targetScale = 0.96f, animationSpec = tween(280))
         ) {
             retainedImage?.let { bitmap ->
                 Surface(
-                    color = Color(0xE607111D),
-                    shape = RoundedCornerShape(24.dp),
-                    border = BorderStroke(1.dp, Color(0x9954D6FF)),
-                    shadowElevation = 22.dp
+                    color = Color(0x1207111D),
+                    shape = RoundedCornerShape(18.dp),
+                    border = BorderStroke(1.dp, Color(0x8854D6FF)),
+                    shadowElevation = 18.dp
                 ) {
-                    Column(Modifier.padding(12.dp)) {
-                        Row(
-                            Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                "J.A.R.V.I.S  /  VISUAL OUTPUT",
-                                color = Color(0xFF9DEBFF),
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = 1.4.sp,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Text(
-                                "AUTO HIDE  •  7 SEC",
-                                color = Color(0xFF88DCC7),
-                                style = MaterialTheme.typography.labelSmall
-                            )
-                        }
-                        Image(
-                            bitmap = bitmap.asImageBitmap(),
-                            contentDescription = "Image displayed by JARVIS",
-                            modifier = Modifier.fillMaxWidth()
-                                .heightIn(max = 430.dp)
-                                .padding(top = 10.dp),
-                            contentScale = ContentScale.Fit
-                        )
-                        Text(
-                            "VISUAL RESPONSE",
-                            color = Color(0xFF7C9FB4),
-                            style = MaterialTheme.typography.labelSmall,
-                            letterSpacing = 1.6.sp,
-                            modifier = Modifier.align(Alignment.End).padding(top = 7.dp)
-                        )
-                    }
-                }
-            }
-        }
-
-        Surface(
-            modifier = Modifier.align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 14.dp),
-            color = Color(0xE908111C),
-            shape = RoundedCornerShape(22.dp),
-            border = BorderStroke(1.dp, Color(0x8854D6FF)),
-            shadowElevation = 18.dp
-        ) {
-            Column(
-                Modifier.padding(horizontal = 16.dp, vertical = 13.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            "J.A.R.V.I.S",
-                            color = Color(0xFFE5F8FF),
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Black,
-                            letterSpacing = 2.8.sp
-                        )
-                        Text(
-                            "PERSONAL AI  /  ASSISTANT LAYER",
-                            color = Color(0xFF70B7D0),
-                            style = MaterialTheme.typography.labelSmall,
-                            letterSpacing = 1.15.sp
-                        )
-                    }
-                    Surface(
-                        color = if (sessionActive) Color(0xFF103A32) else Color(0xFF172333),
-                        shape = RoundedCornerShape(30.dp),
-                        border = BorderStroke(1.dp, if (sessionActive) Color(0xFF4BC9A0) else Color(0xFF426078))
-                    ) {
-                        Text(
-                            if (sessionActive) "● LIVE" else "○ STANDBY",
-                            color = if (sessionActive) Color(0xFF8DF0C8) else Color(0xFF9DB7C8),
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp)
-                        )
-                    }
-                }
-                Spacer(Modifier.height(10.dp))
-                Text(
-                    status,
-                    color = when {
-                        listening -> Color(0xFF8DF0C8)
-                        thinking -> Color(0xFF9DEBFF)
-                        else -> Color(0xFFB4C9D8)
-                    },
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 1.3.sp
-                )
-                Text(
-                    when {
-                        listening -> "Speak naturally. JARVIS is listening."
-                        speaking -> "You can interrupt JARVIS at any time."
-                        thinking -> "Your request is being handled by the AI."
-                        sessionActive -> "The voice channel is ready."
-                        else -> "The assistant session has ended."
-                    },
-                    color = Color(0xFF9AB0C0),
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.padding(top = 4.dp)
-                )
-                Row(
-                    Modifier.fillMaxWidth().padding(top = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    when {
-                        speaking && sessionActive -> Button(
-                            onClick = onInterrupt,
-                            modifier = Modifier.weight(1f),
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF116B62))
-                        ) { Icon(Icons.Default.Mic, contentDescription = null); Text("  INTERRUPT") }
-                        sessionActive && !listening && !thinking -> Button(
-                            onClick = onListen,
-                            modifier = Modifier.weight(1f),
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF116B62))
-                        ) { Icon(Icons.Default.Mic, contentDescription = null); Text("  LISTEN") }
-                    }
-                    if (sessionActive) {
-                        OutlinedButton(
-                            onClick = onEnd,
-                            modifier = Modifier.weight(1f),
-                            border = BorderStroke(1.dp, Color(0xFF467E8F))
-                        ) {
-                            Icon(Icons.Default.Close, contentDescription = null)
-                            Text("  END SESSION")
-                        }
-                    }
+                    Image(
+                        bitmap = bitmap.asImageBitmap(),
+                        contentDescription = "Image displayed by JARVIS",
+                        modifier = Modifier.fillMaxWidth().heightIn(max = maxHeight * 0.64f),
+                        contentScale = ContentScale.Fit
+                    )
                 }
             }
         }
