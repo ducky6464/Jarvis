@@ -719,6 +719,35 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 if (action in setOf("tap", "type")) require(value.isNotBlank()) { "The screen action needs a visible label or text." }
                 JarvisAccessibilityService.execute(action, value)
             }
+            "maps_directions" -> {
+                val destination = requiredText("destination", 200)
+                if (isRestrictedTeenToolTarget(destination)) return "I can't open directions to restricted content."
+                executeAction(JarvisAction("maps_search", destination, false))
+            }
+            "phone_finder" -> {
+                val operation = args.optString("operation").trim().lowercase(Locale.ROOT)
+                require(operation in setOf("start", "stop")) { "Choose start or stop for the phone finder." }
+                executeAction(JarvisAction("phone_finder", operation, false))
+            }
+            "set_reminder" -> {
+                val localDateTime = requiredText("local_date_time", 32)
+                val message = requiredText("message", 180)
+                val parsed = java.time.LocalDateTime.parse(
+                    localDateTime,
+                    java.time.format.DateTimeFormatter.ISO_LOCAL_DATE_TIME
+                )
+                val whenMillis = parsed.atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+                executeAction(JarvisAction("set_reminder", "$whenMillis|$message", false))
+            }
+            "compose_sms" -> {
+                val phoneNumber = requiredText("phone_number", 40)
+                val message = requiredText("message", 1000)
+                require(Regex("""^\+?[0-9 ()-]{3,40}$""").matches(phoneNumber)) {
+                    "That phone number is not valid."
+                }
+                executeAction(JarvisAction("send_sms", "$phoneNumber|$message", false))
+            }
+            "open_file_picker" -> executeAction(JarvisAction("open_files", "", false))
             "get_local_time" -> {
                 val now = Date()
                 val date = SimpleDateFormat("EEEE, MMMM d, yyyy", Locale.getDefault()).format(now)
