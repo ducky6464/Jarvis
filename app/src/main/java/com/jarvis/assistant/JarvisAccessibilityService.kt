@@ -26,6 +26,7 @@ import android.view.accessibility.AccessibilityNodeInfo
 /** Optional bridge for user-requested actions and temporary screen context. */
 class JarvisAccessibilityService : AccessibilityService() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val handler = Handler(Looper.getMainLooper())
     @Volatile private var destroyed = false
     private var lastScreenshotAt = 0L
     private var lastTextContextAt = 0L
