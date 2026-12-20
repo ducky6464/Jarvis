@@ -271,6 +271,7 @@ open class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 voiceSessionStart = pendingStartVoiceSession,
                 onVoiceSessionConsumed = { pendingStartVoiceSession = false },
                 onVoiceSessionEnd = {
+                    if (assistantOverlayMode) JarvisVoiceInteractionService.hideAssistantSession()
                     resumeWakeListenerAfterVoiceSession()
                     if (assistantOverlayMode) finish()
                 },
