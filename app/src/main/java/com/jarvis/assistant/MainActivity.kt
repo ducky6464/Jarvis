@@ -328,7 +328,18 @@ open class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         }.onSuccess {
             Toast.makeText(this, "Hey JARVIS listening is starting. Keep the JARVIS notification visible.", Toast.LENGTH_LONG).show()
         }.onFailure { error ->
-            getSharedPreferences("jarvis_settings", MODE_PRIVATE).edit().putBoolean("wake_enabled", false).apply()
+            getSharedPreferences("jarvis_settings", MODE_PRIVATE).edit()
+                .putBoolean("wake_enabled", false)
+                .putString("wake_status", "Error: could not start the microphone listener (${error.javaClass.simpleName})")
+                .putLong("wake_status_updated_at", System.currentTimeMillis())
+                .apply()
+            JarvisErrorReporter.report(
+                applicationContext,
+                "Wake-word service start",
+                error,
+                "Check microphone permission and Android's microphone foreground-service access.",
+                stage = "service_start"
+            )
             Toast.makeText(this, "Couldn't start Hey JARVIS listening: ${error.message ?: "Android blocked the microphone service"}.", Toast.LENGTH_LONG).show()
             android.util.Log.e("JARVIS_WAKE", "Could not start wake-word service", error)
         }
@@ -431,9 +442,7 @@ open class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             try {
                 val wav = JarvisAudioCapture.captureTurn(this@MainActivity)
                     ?: throw IllegalStateException("I didn't hear speech. Please try again.")
-                val speechTag = getSharedPreferences("jarvis_settings", MODE_PRIVATE)
-                    .getString("speech_language", "en-GB") ?: "en-GB"
-                phrase = CloudAiClient.transcribeWav(wav, whisperLanguageCodeForTag(speechTag))
+                phrase = CloudAiClient.transcribeWav(wav, languageCode = null)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
@@ -626,7 +635,17 @@ open class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 val toolResult = runCatching {
                     executeAiToolCall(call.name, org.json.JSONObject(call.arguments), imageUri)
                 }.getOrElse { failure ->
-                    "Tool failed safely: " + (failure.message ?: "invalid arguments")
+                    val safeFailure = IllegalStateException(
+                        "Android tool ${call.name} failed (${failure.javaClass.simpleName})."
+                    )
+                    JarvisErrorReporter.report(
+                        applicationContext,
+                        "Android tool ${call.name}",
+                        safeFailure,
+                        "Check the Android permission, app availability, and Accessibility service for this tool.",
+                        stage = "tool_${call.name}"
+                    )
+                    "Tool failed safely: " + (failure.message ?: "Android could not complete the action.")
                 }
                 if (call.name == "get_screen_context") {
                     val screenshot = runCatching {
@@ -744,7 +763,7 @@ open class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     pendingAction = JarvisAction("screen_control", "tap|$value", true)
                     return "This screen action needs your approval. Review the pending action and tap Confirm to continue, or Cancel to stop."
                 }
-                val allowed = setOf("tap", "type", "scroll_down", "scroll_up", "back", "home", "notifications", "quick_settings")
+                val allowed = setOf("tap", "type", "scroll_down", "scroll_up", "back", "home", "recents", "notifications", "quick_settings")
                 require(action in allowed) { "That screen action is not supported." }
                 if (action in setOf("tap", "type")) require(value.isNotBlank()) { "The screen action needs a visible label or text." }
                 JarvisAccessibilityService.execute(action, value)
