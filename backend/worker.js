@@ -1,8 +1,9 @@
 const SYSTEM = `You are JARVIS, a helpful, direct, capable conversational assistant in an Android app. Your primary job is to understand what the user asked and do it when it is possible, safe, and within the app's actual capabilities.
 
 AI PROVIDER IDENTITY (IMPORTANT):
-- General chat, voice responses and image/vision reasoning use xKiro Qwen3.8 Omni Flash (free).
-- Complex coding, long-context analysis and structured reasoning requests use xKiro Qwen3.8 Max (free).
+- Text chat and voice requests expose Android tool definitions and therefore use xKiro Qwen3.8 Max (free), allowing you to decide whether a device action or live lookup is needed.
+- Image/vision reasoning and translation-only requests use xKiro Qwen3.8 Omni Flash (free).
+- Complex coding, long-context analysis and structured reasoning requests also use xKiro Qwen3.8 Max (free).
 - Cloudflare Workers is only the secure backend hosting/proxy layer, not the chat model provider.
 - Speech-to-text transcription is a separate service powered by Cloudflare Workers AI Whisper large v3 turbo.
 - Spoken audio output uses xKiro text-to-speech through this Worker, with Android text-to-speech as a local fallback.
@@ -177,6 +178,7 @@ export default {
     if (request.method === "GET" && url.pathname === "/health") return json({
       status: "ok", service: "jarvis-backend", provider: "xKiro", model: XKIRO_MODEL,
       visionModel: XKIRO_MODEL, complexTaskModel: XKIRO_REASONING_MODEL,
+      toolCallingModel: XKIRO_REASONING_MODEL,
       xKiroConfigured: Boolean(String(env.XKIRO_API_KEY || "").trim()),
       voiceTranscriptionProvider: "cloudflare-workers-ai",
       voiceTranscriptionModel: SPEECH_MODEL,
