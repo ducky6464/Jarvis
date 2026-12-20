@@ -519,6 +519,7 @@ private fun JarvisTranslatorCore(active: Boolean, processing: Boolean, status: S
     }
 }
 
+@Composable
 private fun InterpreterScreen(
     onStart: (String, InterpreterTurnCallback, InterpreterStatusCallback, InterpreterErrorCallback) -> Unit,
     onTranslateText: (String, String, (String) -> Unit, (String) -> Unit) -> Unit,
