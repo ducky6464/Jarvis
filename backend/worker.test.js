@@ -251,6 +251,7 @@ test("health reports xKiro and whether its secret is configured without exposing
   assert.equal(data.workersAiConfigured, true);
   assert.equal(data.version, "0.27.2");
   assert.equal(data.complexTaskModel, "qwen/qwen3.8-max:free");
+  assert.equal(data.toolCallingModel, "qwen/qwen3.8-max:free");
   assert.equal(data.voiceTranscriptionProvider, "cloudflare-workers-ai");
   assert.equal(data.voiceOutputProvider, "xKiro");
   assert.equal(data.voiceOutputModel, "xkiro-voice");
