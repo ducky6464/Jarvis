@@ -30,12 +30,16 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
-          if [ "$GITHUB_EVENT_NAME" != "pull_request" ] && [ -n "$CLOUDFLARE_API_TOKEN" ] && [ -n "$CLOUDFLARE_ACCOUNT_ID" ]; then
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
+            echo "deployed=false" >> "$GITHUB_OUTPUT"
+            echo "Production Worker deployment skipped for pull-request validation."
+          else
+            if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+              echo "::error::Production deployment requires CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID repository secrets."
+              exit 1
+            fi
             npx --yes wrangler@4 deploy
             echo "deployed=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "deployed=false" >> "$GITHUB_OUTPUT"
-            echo "Worker deployment skipped: no existing GitHub Cloudflare secrets were found."
           fi
       - name: Verify deployed JARVIS AI provider without consuming free model quota
         env:
@@ -51,10 +55,11 @@ jobs:
             throw new Error(`JARVIS health check failed (${response.status}): ${JSON.stringify(data)}`);
           }
           const deployed = process.env.JARVIS_WORKER_DEPLOYED === "true";
-          if ((deployed && (data.version !== "0.27.1" || data.workersAiConfigured !== true || data.voiceOutputProvider !== "xKiro" || data.voiceOutputModel !== "xkiro-voice")) ||
+          if ((deployed && (data.version !== "0.27.2" || data.workersAiConfigured !== true || data.voiceOutputProvider !== "xKiro" || data.voiceOutputModel !== "xkiro-voice")) ||
               data.provider !== "xKiro" ||
               data.model !== "qwen/qwen3.8-omni-flash:free" ||
               data.visionModel !== "qwen/qwen3.8-omni-flash:free" ||
+              (deployed && data.complexTaskModel !== "qwen/qwen3.8-max:free") ||
               data.imageGenerationProvider !== "cloudflare-workers-ai" ||
               data.imageGenerationModel !== "@cf/black-forest-labs/flux-1-schnell" ||
               data.imageEditingProvider !== "cloudflare-workers-ai" ||
@@ -72,7 +77,7 @@ jobs:
             })}`);
           }
           console.log("JARVIS normal chat and vision use xKiro Qwen 3.8 Omni Flash (free).");
-          console.log("JARVIS complex coding and reasoning use xKiro Qwen 3.8 Max (free).");
+          console.log("JARVIS complex reasoning and Android tool decisions use xKiro Qwen 3.8 Max (free).");
           console.log("Voice transcription remains on Cloudflare Workers AI Whisper.");
           console.log("Image creation and editing use Cloudflare Workers AI FLUX models.");
           NODE
@@ -210,16 +215,22 @@ jobs:
           retention-days: 30
       - name: Publish APK as a GitHub release asset
         if: github.event_name != 'pull_request'
-        continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_NUMBER: ${{ github.run_number }}
         run: |
           TAG="jarvis-v${VERSION_NAME}-build-${RUN_NUMBER}"
-          gh release create "$TAG" \
-            app/build/outputs/apk/debug/Jarvis.apk \
-            app/build/outputs/apk/debug/Jarvis.apk.sha256 \
-            --target "$GITHUB_SHA" \
-            --title "JARVIS v${VERSION_NAME} build ${RUN_NUMBER}" \
-            --notes "JARVIS $VERSION_NAME includes the current Android assistant features and improvements. Debug-signed." \
-            --prerelease
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" \
+              app/build/outputs/apk/debug/Jarvis.apk \
+              app/build/outputs/apk/debug/Jarvis.apk.sha256 \
+              --clobber
+          else
+            gh release create "$TAG" \
+              app/build/outputs/apk/debug/Jarvis.apk \
+              app/build/outputs/apk/debug/Jarvis.apk.sha256 \
+              --target "$GITHUB_SHA" \
+              --title "JARVIS v${VERSION_NAME} build ${RUN_NUMBER}" \
+              --notes "JARVIS ${VERSION_NAME} includes the current Android assistant features and improvements. Debug-signed." \
+              --prerelease
+          fi
