@@ -735,7 +735,6 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 require(Regex("""^[a-zA-Z0-9._-]{3,40}$""").matches(username)) { "That Snapchat username is not valid." }
                 executeAction(JarvisAction("snapchat_profile", username, false))
             }
-            "open_random_app" -> executeAction(JarvisAction("open_random_app", "", false))
             "open_phone_dialer" -> {
                 val phoneNumber = args.optString("phone_number").trim().take(40)
                 require(phoneNumber.isBlank() || Regex("""^\+?[0-9 ()-]{3,40}$""").matches(phoneNumber)) {
