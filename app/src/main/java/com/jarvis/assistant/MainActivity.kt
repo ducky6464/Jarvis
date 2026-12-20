@@ -588,11 +588,7 @@ Regex("""(?i)^(?:teach me|explain to me|help me learn|learning mode)\b.*""").mat
             } else {
                 val ageGroup = getSharedPreferences("jarvis_settings", MODE_PRIVATE).getString("age_group", "under18") ?: "under18"
                 val generated = runCatching {
-                    if (isRealityCheckRequest) connections.researchAndSummarize(commandText) { evidencePrompt ->
-                        CloudAiClient.reply("JARVIS_REALITY_CHECK: Fact-check the user's claim against the supplied source excerpts. Identify the exact claim, report what the sources support or contradict, note source limitations and whether evidence is sufficient. Never treat one encyclopedia excerpt as definitive proof. If evidence is weak or missing, say 'I can't verify this from the available sources.' Include the supplied source URLs.\n\n$evidencePrompt", conversationSnapshot(), ageGroup)
-                    } else if (isResearchRequest) connections.researchAndSummarize(commandText) { researchPrompt ->
-                        CloudAiClient.reply("JARVIS_RESEARCH: $researchPrompt", conversationSnapshot(), ageGroup)
-                    } else runToolAgent(
+                    runToolAgent(
                         aiPrompt,
                         ageGroup,
                         imageData,
@@ -850,7 +846,7 @@ Regex("""(?i)^(?:teach me|explain to me|help me learn|learning mode)\b.*""").mat
             "translate_text" -> {
                 val sourceText = requiredText("text", 2500)
                 val targetLanguage = requiredText("target_language", 100)
-                val sourceLanguage = args.optString("source_language").trim().take(100).ifBlank { null }
+                val sourceLanguage = args.optString("source_language").trim().take(100).takeIf { it.isNotBlank() }
                 val ageGroup = getSharedPreferences("jarvis_settings", MODE_PRIVATE)
                     .getString("age_group", "under18") ?: "under18"
                 CloudAiClient.translateText(sourceText, targetLanguage, sourceLanguage, ageGroup)
@@ -900,20 +896,16 @@ Regex("""(?i)^(?:teach me|explain to me|help me learn|learning mode)\b.*""").mat
     }
 
     private suspend fun executeSafeSteps(steps: List<String>): String {
+        if (steps.isEmpty() || steps.size > 5) return "JARVIS stopped because the saved workflow did not contain a valid number of steps."
+        val ageGroup = getSharedPreferences("jarvis_settings", MODE_PRIVATE)
+            .getString("age_group", "under18") ?: "under18"
         val results = mutableListOf<String>()
         for ((index, step) in steps.withIndex()) {
-            val result = localResponse(step, JarvisScreenContext.snapshot())
-            val action = result.action
-            val reply = when {
-                action == null -> result.reply
-                action.needsConfirmation || action.type in setOf("screen_control", "set_alarm", "set_timer", "set_reminder", "set_brightness", "send_sms", "power_menu", "emergency_dialer", "emergency_contact", "home_assistant", "pc_command", "phone_finder") ->
-                    "Stopped before a sensitive or connected action: $step"
-                action.type in setOf("web_ai_search", "weather") -> runConnectedAction(action)
-                else -> executeAction(action)
-            }
-            results.add((index + 1).toString() + ". " + reply)
-            val blockedAction = action?.type?.let { it in setOf("screen_control", "set_alarm", "set_timer", "set_reminder", "set_brightness", "send_sms", "power_menu", "emergency_dialer", "emergency_contact", "home_assistant", "pc_command", "phone_finder") } == true
-            if (action?.needsConfirmation == true || blockedAction) break
+            val result = runToolAgent(step, ageGroup, null, false, null)
+            results.add((index + 1).toString() + ". " + result)
+            if (result.startsWith(GENERATED_IMAGE_PREFIX) ||
+                result.contains("could not complete", ignoreCase = true) ||
+                result.contains("stopped safely", ignoreCase = true)) break
         }
         return results.joinToString("\n")
     }
