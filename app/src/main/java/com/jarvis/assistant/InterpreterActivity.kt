@@ -59,6 +59,7 @@ private data class InterpreterLanguage(
 private data class AutoTranslation(
     val source: InterpreterLanguage,
     val target: InterpreterLanguage,
+    val sourceText: String,
     val text: String
 )
 
@@ -225,13 +226,10 @@ class InterpreterActivity : ComponentActivity() {
                         status("Listening • speak naturally in either language")
                         val wav = JarvisAudioCapture.captureTurn(this@InterpreterActivity) ?: continue
 
-                        status("Recognizing speech and detecting its language…")
-                        val phrase = CloudAiClient.transcribeWav(wav, languageCode = null)
-                        if (phrase.isBlank()) continue
-
-                        status("Identifying language and translating…")
-                        val result = detectAndTranslate(phrase)
-                        onTurn(result.source.name, phrase, result.target.name, result.text)
+                        status("Translating speech…")
+                        val result = detectAndTranslate(wav)
+                        if (result.sourceText.isBlank()) continue
+                        onTurn(result.source.name, result.sourceText, result.target.name, result.text)
 
                         status("Speaking " + result.target.name + "…")
                         try {
@@ -240,13 +238,27 @@ class InterpreterActivity : ComponentActivity() {
                         } catch (cancelled: CancellationException) {
                             throw cancelled
                         } catch (voiceFailure: Exception) {
-                            error("The translation is shown, but this phone could not speak " +
-                                result.target.name + ": " + (voiceFailure.message ?: "no compatible voice is installed") + ".")
+                            JarvisErrorReporter.report(
+                                this@InterpreterActivity,
+                                "Live translator speech output",
+                                voiceFailure,
+                                "Check the cloud voice provider and the Android voice data for the selected language.",
+                                stage = "speech_output"
+                            )
+                            error("Translation is ready, but speech output failed: " +
+                                (voiceFailure.message ?: "no compatible voice is available") + ".")
                             delay(500)
                         }
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (failure: Exception) {
+                        JarvisErrorReporter.report(
+                            this@InterpreterActivity,
+                            "Live translator",
+                            failure,
+                            "Check the live-translation Worker, Whisper, xKiro model access, and network connection.",
+                            stage = "translation_turn"
+                        )
                         error(failure.message ?: "JARVIS could not translate that turn. Please try speaking again.")
                         status("Listening again • no button needed")
                         delay(700)
@@ -263,69 +275,37 @@ class InterpreterActivity : ComponentActivity() {
         }
     }
 
-    private suspend fun detectAndTranslate(phrase: String): AutoTranslation {
+    private suspend fun detectAndTranslate(audioWav: ByteArray): AutoTranslation {
         val currentPartner = partnerLanguage
-        val history = sessionHistory.takeLast(5).joinToString("\n") { turn ->
-            "Earlier source: ${turn.first}\nEarlier translation: ${turn.second}"
-        }
-        val translatePrompt = """
-            You are JARVIS's live translation engine. In ONE response, identify the language of the exact spoken transcript and translate it.
-            Do not infer language from the speaker, accent, location, or conversation partner.
-            Current partner language: ${currentPartner.name} (${currentPartner.whisperCode}).
-            Direction: if the source is English, translate into the current partner language. If the source is any other language, translate into English.
-            Preserve meaning and names. For Afghan Dari or Farsi, use Persian script.
-            Recent context:
-            ${history.ifBlank { "No earlier turns." }}
-            Exact speech transcript:
-            ${phrase}
-            
-            Return exactly one JSON object, with no Markdown or extra text:
-            {"source_language_code":"en","source_language_name":"English","translation":"..."}
-            If the language is genuinely unclear, return {"error":"uncertain_language"}.
-        """.trimIndent()
-        // Combine language detection and translation into one AI request instead of two sequential cloud calls.
-        val combined = CloudAiClient.replyWithTools(
-            message = translatePrompt,
-            history = emptyList(),
-            ageGroup = "under18",
-            toolMessages = JSONArray(),
-            allowTools = false
-        ).reply
-        val data = parseInterpreterJson(combined)
-        if (data.optString("error").isNotBlank()) {
-            throw IllegalStateException("JARVIS could not identify that language clearly. Please say a longer sentence.")
-        }
-
-        val sourceCode = normalizeInterpreterLanguageCode(data.optString("source_language_code"))
+        val translated = CloudAiClient.translateVoiceTurn(audioWav, currentPartner.name)
+        val sourceCode = normalizeInterpreterLanguageCode(translated.sourceLanguageCode)
         if (!Regex("^[a-z]{2,3}$").matches(sourceCode) ||
             !Locale.getISOLanguages().contains(sourceCode)
         ) {
-            throw IllegalStateException("JARVIS could not identify a supported language. Please try again.")
+            throw IllegalStateException("JARVIS could not identify the spoken language. Please try a longer sentence.")
         }
 
-        val sourceName = data.optString("source_language_name").trim()
         val source = if (sourceCode == "fa") {
-            InterpreterLanguage("Persian / Dari", "fa-AF", "fa")
+            currentPartner.takeIf { it.whisperCode == "fa" }
+                ?: InterpreterLanguage("Persian / Dari", "fa-AF", "fa")
         } else {
-            interpreterLanguageForCode(sourceCode, sourceName)
+            interpreterLanguageForCode(sourceCode, translated.sourceLanguageName)
         }
         val target = if (sourceCode == "en") currentPartner else englishLanguage
-        val translation = data.optString("translation").trim()
-
+        val translation = translated.translation.trim()
         if (translation.isBlank() || translation.length > 2_500) {
             throw IllegalStateException("The translation was empty or too long. Please try again.")
         }
         if (target.whisperCode == "fa" && !containsPersianScript(translation)) {
-            throw IllegalStateException("JARVIS received the translation but not in Persian script. Please retry.")
+            throw IllegalStateException("The translation was not returned in Persian script. Please retry.")
         }
 
-        if (sourceCode != "en") partnerLanguage = source
         sessionHistory.add(
-            ("[" + source.name + "] " + phrase) to
+            ("[" + source.name + "] " + translated.sourceText) to
                 ("[" + target.name + "] " + translation)
         )
         while (sessionHistory.size > 12) sessionHistory.removeAt(0)
-        return AutoTranslation(source, target, translation)
+        return AutoTranslation(source, target, translated.sourceText, translation)
     }
 
     private suspend fun speakAndWait(text: String, language: InterpreterLanguage) {
@@ -428,8 +408,6 @@ class InterpreterActivity : ComponentActivity() {
         super.onDestroy()
     }
 }
-
-@Composable
 
 @Composable
 private fun JarvisTranslatorCore(active: Boolean, processing: Boolean, status: String) {
