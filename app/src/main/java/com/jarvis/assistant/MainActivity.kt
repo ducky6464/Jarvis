@@ -851,6 +851,17 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 else if (result.steps.isEmpty()) result.reply
                 else result.reply + "\n" + executeSafeSteps(result.steps)
             }
+            "run_phrase_shortcut" -> {
+                val requestedPhrase = requiredText("request", 180)
+                val command = brain.resolveLearnedPhrase(requestedPhrase)
+                    ?: return "I couldn't find an exact saved phrase shortcut for that request."
+                require(!command.equals(requestedPhrase, ignoreCase = true)) {
+                    "That saved shortcut would call itself, so JARVIS stopped it."
+                }
+                val ageGroup = getSharedPreferences("jarvis_settings", MODE_PRIVATE)
+                    .getString("age_group", "under18") ?: "under18"
+                runToolAgent(command, ageGroup, null, false, null)
+            }
             "run_saved_skill" -> {
                 val name = requiredText("name", 80)
                 val steps = brain.resolveSkill("run skill $name")
