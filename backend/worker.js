@@ -52,6 +52,10 @@ STYLE (IMPORTANT):
 - If the user asks for a detailed explanation, then give more detail in simple words.
 - If the user asks for only an answer, give only the answer.
 - Be natural, respectful, and clear. Avoid robotic disclaimers and repeated apologies.
+- You have real Android tools listed in this request. Choose them yourself whenever the user asks you to perform an action or obtain live/device information. Do not require exact command phrases and do not tell the user to say a particular trigger phrase.
+- A tool call is a request to the Android app, not proof that an action succeeded. Wait for its tool result before reporting success. You may call tools more than once when needed, but stay focused on the user's request.
+- Only call screen-control, clipboard, notification, calendar, volume, brightness, timer, alarm, or smart-home tools when the user has asked for the relevant action or information. Ask before consequential actions such as submitting, sending, deleting, purchasing, posting, or changing account/security settings.
+- The Android app may not have a needed permission or installed app. Report the actual tool result and never pretend that a permission was granted.
 
 `;
 const XKIRO_MODEL = "qwen/qwen3.8-omni-flash:free";
@@ -62,6 +66,52 @@ const XKIRO_SPEECH_MODEL = "xkiro-voice";
 const SPEECH_MODEL = "@cf/openai/whisper-large-v3-turbo";
 const IMAGE_MODEL = "@cf/black-forest-labs/flux-1-schnell";
 const IMAGE_EDIT_MODEL = "@cf/black-forest-labs/flux-2-klein-4b";
+
+const ANDROID_TOOLS = [
+  { type: "function", function: { name: "launch_app", description: "Open an installed Android app by its visible app name. Use when the user asks to open, launch, or switch to an app. Android only launches apps that are installed.", parameters: { type: "object", properties: { app_name: { type: "string", description: "Installed app name, such as YouTube, Chrome, or Settings." } }, required: ["app_name"] } } },
+  { type: "function", function: { name: "open_website", description: "Open a specific website or URL in the Android browser. Use when the user asks to visit a site or open a link. Only HTTPS and HTTP URLs are accepted; never invent a destination.", parameters: { type: "object", properties: { url: { type: "string", description: "Full http or https URL." } }, required: ["url"] } } },
+  { type: "function", function: { name: "search_web", description: "Search the web for the user's topic and open the results in the browser, with an initial source-based summary when available. Use for live facts, current information, or finding websites.", parameters: { type: "object", properties: { query: { type: "string", description: "Specific search query." } }, required: ["query"] } } },
+  { type: "function", function: { name: "search_youtube", description: "Search YouTube and open the results in the YouTube app when installed. Use when the user asks to find or play videos, channels, or topics on YouTube.", parameters: { type: "object", properties: { query: { type: "string", description: "Video, channel, or topic to search for." } }, required: ["query"] } } },
+  { type: "function", function: { name: "find_latest_youtube_video", description: "Find a creator's newest public YouTube upload and open it, or open that creator's videos page if the exact upload cannot be verified. Use when the user asks for a creator's latest or newest video.", parameters: { type: "object", properties: { creator: { type: "string", description: "YouTube creator or channel name." } }, required: ["creator"] } } },
+  { type: "function", function: { name: "get_screen_context", description: "Read the visible text and app identity from the current Android screen. Use when the user asks what is on screen or needs help understanding the currently open app. Requires JARVIS Accessibility permission; secure or private fields may not be visible.", parameters: { type: "object", properties: {}, additionalProperties: false } } },
+  { type: "function", function: { name: "control_screen", description: "Interact with the currently open Android app using Accessibility. Use only when the user explicitly asks JARVIS to tap a visible label, enter text, scroll, or use basic navigation. Never submit, send, delete, purchase, post, change account/security settings, or confirm a consequential action without the user's clear confirmation. Requires JARVIS Accessibility permission.", parameters: { type: "object", properties: { action: { type: "string", enum: ["tap", "type", "scroll_down", "scroll_up", "back", "home", "notifications", "quick_settings"], description: "The supported screen action." }, value: { type: "string", description: "Visible label for tap, or text to enter for type. Leave empty for other actions." } }, required: ["action"] } } },
+  { type: "function", function: { name: "get_device_status", description: "Read a concise snapshot of Android device health and resources. Use when the user asks about battery, memory, storage, or general phone status.", parameters: { type: "object", properties: {}, additionalProperties: false } } },
+  { type: "function", function: { name: "get_weather", description: "Get current weather conditions for a named city. Use when the user asks about current weather or conditions.", parameters: { type: "object", properties: { city: { type: "string", description: "City or place name." } }, required: ["city"] } } },
+  { type: "function", function: { name: "get_notifications", description: "Read recent notifications already granted to JARVIS through Android Notification Access. Use only when the user asks to check, read, or summarize their notifications.", parameters: { type: "object", properties: {}, additionalProperties: false } } },
+  { type: "function", function: { name: "daily_briefing", description: "Prepare a daily briefing with the current date and time, today's calendar events when calendar permission is granted, and recent notifications when notification access is enabled. Use when the user asks for a briefing or what is coming up today.", parameters: { type: "object", properties: {}, additionalProperties: false } } },
+  { type: "function", function: { name: "set_timer", description: "Open Android Clock with a timer prepared. Use when the user explicitly asks to set a timer. The Android clock still presents its own confirmation UI.", parameters: { type: "object", properties: { seconds: { type: "integer", minimum: 1, maximum: 86400, description: "Timer duration in seconds." }, label: { type: "string", description: "Optional timer label." } }, required: ["seconds"] } } },
+  { type: "function", function: { name: "set_alarm", description: "Open Android Clock with an alarm prepared. Use only when the user supplied a clear time. Android Clock presents its own confirmation UI.", parameters: { type: "object", properties: { hour: { type: "integer", minimum: 0, maximum: 23 }, minute: { type: "integer", minimum: 0, maximum: 59 }, label: { type: "string" } }, required: ["hour", "minute"] } } },
+  { type: "function", function: { name: "set_volume", description: "Set Android media volume to a percentage. Use when the user explicitly asks to change the phone's media volume.", parameters: { type: "object", properties: { percent: { type: "integer", minimum: 0, maximum: 100 } }, required: ["percent"] } } },
+  { type: "function", function: { name: "set_brightness", description: "Set Android screen brightness to a percentage. Use when the user explicitly asks to change screen brightness. Android may ask the user to grant write-settings permission first.", parameters: { type: "object", properties: { percent: { type: "integer", minimum: 1, maximum: 100 } }, required: ["percent"] } } },
+  { type: "function", function: { name: "read_clipboard", description: "Read the current clipboard text. Call only when the user explicitly asks JARVIS to read or inspect their clipboard. Never read it merely as background context.", parameters: { type: "object", properties: {}, additionalProperties: false } } },
+  { type: "function", function: { name: "home_assistant", description: "Control an allowed Home Assistant light, switch, or scene when a Home Assistant connection is configured. Use only when the user explicitly requests the smart-home action. Supported services are light/turn_on, light/turn_off, switch/turn_on, switch/turn_off, and scene/turn_on.", parameters: { type: "object", properties: { service: { type: "string", enum: ["light/turn_on", "light/turn_off", "switch/turn_on", "switch/turn_off", "scene/turn_on"] }, entity_id: { type: "string", description: "Home Assistant entity ID, such as light.living_room." } }, required: ["service", "entity_id"] } } }
+];
+const ANDROID_TOOL_NAMES = new Set(ANDROID_TOOLS.map(tool => tool.function.name));
+
+function validateToolMessages(value) {
+  if (value == null) return [];
+  if (!Array.isArray(value) || value.length > 12) throw new Error("Too many tool history messages.");
+  return value.map(message => {
+    if (!message || typeof message !== "object") throw new Error("Invalid tool history message.");
+    if (message.role === "assistant") {
+      if (!Array.isArray(message.tool_calls) || message.tool_calls.length < 1 || message.tool_calls.length > 3) throw new Error("Invalid assistant tool-call history.");
+      const calls = message.tool_calls.map(call => {
+        const id = String(call?.id || "");
+        const name = String(call?.function?.name || "");
+        const args = String(call?.function?.arguments || "{}");
+        if (!/^[A-Za-z0-9_-]{1,100}$/.test(id) || !ANDROID_TOOL_NAMES.has(name) || args.length > 2500) throw new Error("Invalid assistant tool call.");
+        return { id, type: "function", function: { name, arguments: args } };
+      });
+      return { role: "assistant", content: typeof message.content === "string" ? message.content.slice(0, 2000) : null, tool_calls: calls };
+    }
+    if (message.role === "tool") {
+      const id = String(message.tool_call_id || "");
+      if (!/^[A-Za-z0-9_-]{1,100}$/.test(id)) throw new Error("Invalid tool result ID.");
+      return { role: "tool", tool_call_id: id, content: String(message.content || "").slice(0, 3000) };
+    }
+    throw new Error("Unsupported tool history role.");
+  });
+}
 const VOICE_SYSTEM = "You are JARVIS, a voice assistant. Answer the exact question first. Be accurate, calm, and natural. Use one or two short sentences, usually under 35 words. Do not claim an action succeeded unless the app confirms it. Follow all safety rules and keep replies age-appropriate for an under-18 user. If unsure, say so.";
 const TRANSLATION_SYSTEM = "You are JARVIS, a precise translation engine. Translate only the user's exact text into the requested target language. Preserve meaning, names, numbers and tone. Return only the translation in the target language's normal writing system. Never answer the source text or add commentary.";
 const buckets = new Map();
@@ -462,6 +512,8 @@ export default {
         : "Add a message or an image. Messages can be up to 3,000 characters." }, 400);
       const ageGroup = body?.ageGroup === "adult" ? "adult" : "under18";
       const responseMode = String(body?.responseMode || "").trim().toLowerCase();
+      const toolsEnabled = body?.allowTools !== false && responseMode !== "translation" && !image;
+      const toolMessages = toolsEnabled ? validateToolMessages(body?.toolMessages) : [];
       const history = Array.isArray(body?.history)
         ? responseMode === "translation" ? [] : body.history.slice(responseMode === "voice" ? -2 : -6)
         : [];
@@ -516,6 +568,7 @@ export default {
           if (user && assistant) { messages.push({ role: "user", content: user }); messages.push({ role: "assistant", content: assistant }); }
         }
         messages.push({ role: "user", content: message });
+        messages.push(...toolMessages);
         const appBuilderMode = message.startsWith("JARVIS_APP_BUILDER:");
         const advancedMode = /^(JARVIS_MULTI_AGENT:|JARVIS_RESEARCH:|JARVIS_SIMULATION:|JARVIS_CODE_DEBUGGER:|JARVIS_REALITY_CHECK:|JARVIS_DEVELOPER:)/.test(message);
         const complexTask = advancedMode || appBuilderMode;
@@ -525,7 +578,12 @@ export default {
           : responseMode === "voice" ? 96
           : appBuilderMode ? 1400 : advancedMode ? 1800 : 420;
         const temperature = responseMode === "translation" ? 0.1 : responseMode === "voice" ? 0.3 : 0.55;
-        const payload = { model, messages, max_tokens: maxTokens };
+        const payload = { model, messages, max_tokens: toolsEnabled ? Math.max(maxTokens, responseMode === "voice" ? 180 : 700) : maxTokens };
+        if (toolsEnabled) {
+          payload.tools = ANDROID_TOOLS;
+          payload.tool_choice = "auto";
+          payload.parallel_tool_calls = false;
+        }
         if (complexTask) {
           // xKiro documents high as a portable reasoning-effort intent and
           // adapts it to the levels supported by the selected model.
@@ -536,10 +594,37 @@ export default {
         result = await requestXKiro(env, payload);
       }
       const reply = extractReply(result);
+      const assistantMessage = result?.choices?.[0]?.message;
+      const rawToolCalls = Array.isArray(assistantMessage?.tool_calls) ? assistantMessage.tool_calls : [];
+      if (rawToolCalls.length) {
+        const toolCalls = rawToolCalls.slice(0, 3).map(call => ({
+          id: String(call?.id || ""),
+          name: String(call?.function?.name || ""),
+          arguments: String(call?.function?.arguments || "{}")
+        }));
+        const validCalls = toolCalls.every(call =>
+          /^[A-Za-z0-9_-]{1,100}$/.test(call.id) &&
+          ANDROID_TOOL_NAMES.has(call.name) &&
+          call.arguments.length <= 2500
+        );
+        if (!validCalls) return json({ error: "The AI returned an invalid or unsupported Android tool call.", code: "AI_INVALID_TOOL_CALL" }, 502);
+        return json({
+          reply,
+          toolCalls,
+          assistantToolMessage: {
+            role: "assistant",
+            content: typeof assistantMessage.content === "string" ? assistantMessage.content : null,
+            tool_calls: rawToolCalls.slice(0, 3)
+          },
+          provider: "xKiro",
+          model,
+          usage: result?.usage || null
+        });
+      }
       if (!reply) {
         const outputKeys = result && typeof result === "object" ? Object.keys(result).slice(0, 20) : [];
-        console.error("JARVIS AI returned an unsupported/empty output shape", JSON.stringify({ model, outputKeys }));
-        return json({ error: "The AI service returned an empty or unsupported response. The failure details were recorded in JARVIS diagnostics.", code: "AI_EMPTY_RESPONSE", model, outputKeys }, 502);
+        console.error("JARVIS AI returned an unsupported/empty response shape", JSON.stringify({ model, outputKeys }));
+        return json({ error: "The AI service returned an unsupported or empty response. The failure details were recorded in JARVIS diagnostics.", code: "AI_EMPTY_RESPONSE", model, outputKeys }, 502);
       }
       return json({ reply, provider: "xKiro", model, usage: result?.usage || null });
     } catch (error) {
