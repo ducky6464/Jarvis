@@ -253,6 +253,7 @@ test("health reports xKiro and whether its secret is configured without exposing
   assert.equal(data.visionModel, "qwen/qwen3.8-omni-flash:free");
   assert.equal(data.xKiroConfigured, true);
   assert.equal(data.workersAiConfigured, true);
+  assert.equal(data.diagnosticsStorageConfigured, false);
   assert.equal(data.version, "0.30.0");
   assert.equal(data.complexTaskModel, "qwen/qwen3.8-max:free");
   assert.equal(data.toolCallingModel, "qwen/qwen3.8-max:free");
