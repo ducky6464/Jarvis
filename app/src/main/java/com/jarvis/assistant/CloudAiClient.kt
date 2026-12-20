@@ -41,7 +41,7 @@ internal object CloudAiClient {
             languageCode?.takeIf { it.isNotBlank() }?.let { setRequestProperty("X-Jarvis-Language", it.take(8)) }
             if (!dialect.isNullOrBlank()) setRequestProperty("X-Jarvis-Dialect", dialect.take(32))
             setRequestProperty("Accept", "application/json")
-            setRequestProperty("User-Agent", "JARVIS-Android/0.27.1")
+            setRequestProperty("User-Agent", "JARVIS-Android/0.27.2")
         }
         try {
             connection.outputStream.use { it.write(audioWav) }
