@@ -513,7 +513,12 @@ export default {
       const ageGroup = body?.ageGroup === "adult" ? "adult" : "under18";
       const responseMode = String(body?.responseMode || "").trim().toLowerCase();
       const toolsEnabled = body?.allowTools !== false && responseMode !== "translation" && !image;
-      const toolMessages = validateToolMessages(body?.toolMessages);
+      let toolMessages;
+      try {
+        toolMessages = validateToolMessages(body?.toolMessages);
+      } catch (error) {
+        return json({ error: "The Android tool history was invalid: " + String(error?.message || error).slice(0, 160), code: "INVALID_TOOL_HISTORY" }, 400);
+      }
       const history = Array.isArray(body?.history)
         ? responseMode === "translation" ? [] : body.history.slice(responseMode === "voice" ? -2 : -6)
         : [];
@@ -584,10 +589,12 @@ export default {
           payload.tool_choice = "auto";
           payload.parallel_tool_calls = false;
         }
-        if (complexTask) {
-          // xKiro documents high as a portable reasoning-effort intent and
-          // adapts it to the levels supported by the selected model.
-          payload.reasoning_effort = toolsEnabled ? "none" : "high";
+        if (toolsEnabled) {
+          // Qwen tool calls run with thinking disabled so tool-call messages
+          // can be replayed without hidden reasoning state.
+          payload.reasoning_effort = "none";
+        } else if (complexTask) {
+          payload.reasoning_effort = "high";
         } else {
           payload.temperature = temperature;
         }
