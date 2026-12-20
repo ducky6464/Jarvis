@@ -737,6 +737,6 @@ test("tool history rejects unsupported function names and malformed messages", a
       }]
     })
   }), xkiroEnv("This must not run."));
-  assert.equal(response.status, 502);
-  assert.match((await response.json()).error, /xKiro|request/i);
+  assert.equal(response.status, 400);
+  assert.equal((await response.json()).code, "INVALID_TOOL_HISTORY");
 });
