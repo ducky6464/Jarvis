@@ -62,6 +62,10 @@ test("vision requests send the image and short-answer instructions to xKiro", as
   assert.equal(userMessage.content[1].type, "text");
   assert.match(userMessage.content[1].text, /one or two short sentences/);
   assert.match(userMessage.content[1].text, /Android is an operating system/);
+  const tools = received.tools.map(tool => tool.function.name);
+  assert.ok(tools.includes("edit_image"));
+  assert.ok(tools.includes("generate_image"));
+  assert.equal(received.tool_choice, "auto");
 });
 
 test("missing xKiro secret fails clearly without calling the API", async () => {
@@ -249,7 +253,7 @@ test("health reports xKiro and whether its secret is configured without exposing
   assert.equal(data.visionModel, "qwen/qwen3.8-omni-flash:free");
   assert.equal(data.xKiroConfigured, true);
   assert.equal(data.workersAiConfigured, true);
-  assert.equal(data.version, "0.27.2");
+  assert.equal(data.version, "0.28.0");
   assert.equal(data.complexTaskModel, "qwen/qwen3.8-max:free");
   assert.equal(data.toolCallingModel, "qwen/qwen3.8-max:free");
   assert.equal(data.voiceTranscriptionProvider, "cloudflare-workers-ai");
@@ -622,6 +626,12 @@ test("normal chat exposes the real Android function tools to the model", async (
   assert.ok(names.includes("launch_app"));
   assert.ok(names.includes("search_youtube"));
   assert.ok(names.includes("control_screen"));
+  assert.ok(names.includes("generate_image"));
+  assert.ok(names.includes("edit_image"));
+  assert.ok(names.includes("translate_text"));
+  assert.ok(names.includes("run_diagnostics"));
+  assert.ok(names.includes("manage_memory"));
+  assert.ok(names.includes("manage_routines"));
   assert.equal(received.tool_choice, "auto");
   assert.equal(received.parallel_tool_calls, false);
 });
@@ -657,6 +667,59 @@ test("AI tool calls are returned to Android as structured requests", async () =>
   assert.equal(JSON.parse(data.toolCalls[0].arguments).app_name, "YouTube");
   assert.equal(data.assistantToolMessage.role, "assistant");
   assert.equal(data.reply, "");
+});
+
+test("image-generation requests expose the generator as an AI-selected function tool", async () => {
+  let received;
+  const response = await worker.fetch(request("Make me a photo of a dog sitting beside a window."), {
+    XKIRO_API_KEY: "test-secret",
+    XKIRO_FETCH: async (_url, init) => {
+      received = JSON.parse(init.body);
+      return new Response(JSON.stringify({
+        choices: [{
+          message: {
+            role: "assistant",
+            content: null,
+            tool_calls: [{
+              id: "call_generate_image",
+              type: "function",
+              function: { name: "generate_image", arguments: JSON.stringify({ prompt: "A realistic dog sitting beside a sunlit window." }) }
+            }]
+          },
+          finish_reason: "tool_calls"
+        }]
+      }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+  });
+  assert.equal(response.status, 200);
+  assert.ok(received.tools.some(tool => tool.function.name === "generate_image"));
+  const data = await response.json();
+  assert.equal(data.toolCalls[0].name, "generate_image");
+  assert.equal(JSON.parse(data.toolCalls[0].arguments).prompt, "A realistic dog sitting beside a sunlit window.");
+});
+
+test("tool history accepts translation and image capabilities as real function calls", async () => {
+  let received;
+  const toolMessages = [
+    {
+      role: "assistant",
+      content: null,
+      tool_calls: [{
+        id: "call_translate",
+        type: "function",
+        function: { name: "translate_text", arguments: JSON.stringify({ text: "Hello", target_language: "Farsi" }) }
+      }]
+    },
+    { role: "tool", tool_call_id: "call_translate", content: "سلام" }
+  ];
+  const response = await worker.fetch(new Request("https://jarvis.example/command", {
+    method: "POST",
+    headers: { "content-type": "application/json", "CF-Connecting-IP": "tool-translation-round-" + (++requestId) },
+    body: JSON.stringify({ message: "Translate Hello to Farsi.", toolMessages })
+  }), xkiroEnv("سلام", (_url, init) => { received = JSON.parse(init.body); }));
+  assert.equal(response.status, 200);
+  assert.equal(received.messages.at(-2).tool_calls[0].function.name, "translate_text");
+  assert.equal(received.messages.at(-1).content, "سلام");
 });
 
 test("tool results are returned to the model in the next round", async () => {
