@@ -199,10 +199,10 @@ jobs:
           pre-emulator-launch-script: |
             AVD_CONFIG="${ANDROID_AVD_HOME:-$HOME/.android/avd}/test.avd/config.ini"
             test -f "$AVD_CONFIG"
-            sed -i '/^disk\\.dataPartition\\.size=/d' "$AVD_CONFIG"
-            printf 'disk.dataPartition.size=3072M\\n' >> "$AVD_CONFIG"
-            test "$(grep -c '^disk\\.dataPartition\\.size=' "$AVD_CONFIG")" -eq 1
-            grep '^disk\\.dataPartition\\.size=' "$AVD_CONFIG"
+            sed -i '/^disk[.]dataPartition[.]size=/d' "$AVD_CONFIG"
+            printf 'disk.dataPartition.size=3072M\n' >> "$AVD_CONFIG"
+            test "$(grep -c '^disk[.]dataPartition[.]size=' "$AVD_CONFIG")" -eq 1
+            grep '^disk[.]dataPartition[.]size=' "$AVD_CONFIG"
           script: |
             mkdir -p artifacts
             set +e
