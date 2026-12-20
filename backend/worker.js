@@ -342,6 +342,9 @@ export default {
           if (now - value.startedAt >= 60000) diagnosticBuckets.delete(key);
         }
       }
+      if (!env.DIAGNOSTICS_DB || typeof env.DIAGNOSTICS_DB.prepare !== "function") {
+        return json({ error: "Durable diagnostic storage is not configured.", code: "DIAGNOSTICS_STORAGE_UNAVAILABLE" }, 503);
+      }
       try {
         const raw = await request.text();
         if (raw.length > 8192) {
@@ -349,40 +352,78 @@ export default {
         }
         const body = raw ? JSON.parse(raw) : {};
         const clean = (value, max) => String(value ?? "")
-          .replace(/[\r\n\t]+/g, " ")
-          .replace(/data:image\/[^\s]+/gi, "[image data redacted]")
-          .replace(/(bearer\s+)[^\s]+/gi, "$1[redacted]")
-          .replace(/(api[_-]?key|token|password|secret)(\s*[:=]\s*)[^\s,;]+/gi, "$1$2[redacted]")
+          .replace(/[\\r\\n\\t]+/g, " ")
+          .replace(/data:image\\/[^\\s]+/gi, "[image data redacted]")
+          .replace(/(bearer\\s+)[^\\s]+/gi, "$1[redacted]")
+          .replace(/(api[_-]?key|token|password|secret)(\\s*[:=]\\s*)[^\\s,;]+/gi, "$1$2[redacted]")
           .trim()
           .slice(0, max);
         const feature = clean(body?.feature, 80);
+        const stage = clean(body?.stage || "runtime", 60);
         const errorType = clean(body?.errorType, 100);
         const errorCode = clean(body?.errorCode || body?.errorType, 100);
         const errorMessage = clean(body?.errorMessage, 400);
         const suggestedFix = clean(body?.suggestedFix, 300);
-        if (!feature || !errorType || !errorMessage || !suggestedFix) {
-          return json({ error: "A feature, error type, error message, and suggested fix are required.", code: "DIAGNOSTIC_FIELDS_MISSING" }, 400);
+        const installationId = clean(body?.installationId, 64);
+        if (!feature || !errorType || !errorMessage || !suggestedFix ||
+            !/^[a-f0-9-]{16,64}$/i.test(installationId)) {
+          return json({
+            error: "A feature, error type, error message, suggested fix, and valid installation ID are required.",
+            code: "DIAGNOSTIC_FIELDS_MISSING"
+          }, 400);
         }
         const reportId = crypto.randomUUID();
-        const report = {
-          reportId,
-          eventId: clean(body?.eventId, 64),
-          feature,
-          stage: clean(body?.stage || "runtime", 60),
-          errorType,
-          errorCode,
-          errorMessage,
-          suggestedFix,
-          appVersion: clean(body?.appVersion, 32),
-          androidApi: Number.isFinite(Number(body?.androidApi)) ? Number(body.androidApi) : null,
-          deviceModel: clean(body?.deviceModel, 80),
-          receivedAt: new Date().toISOString()
-        };
-        // Never accept or log chat history, prompts, transcripts, images, files or clipboard data.
-        console.error("[JARVIS_DIAGNOSTIC_REPORT]", JSON.stringify(report));
-        return json({ ok: true, reportId });
+        const receivedAt = new Date(now).toISOString();
+        const androidApi = Number.isFinite(Number(body?.androidApi)) ? Number(body.androidApi) : null;
+        try {
+          await env.DIAGNOSTICS_DB.prepare(`
+            INSERT INTO diagnostic_reports (
+              report_id, event_id, installation_id, feature, stage, error_type,
+              error_code, error_message, suggested_fix, app_version, android_api,
+              device_model, received_at, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          `).bind(
+            reportId,
+            clean(body?.eventId, 64),
+            installationId,
+            feature,
+            stage,
+            errorType,
+            errorCode,
+            errorMessage,
+            suggestedFix,
+            clean(body?.appVersion, 32),
+            androidApi,
+            clean(body?.deviceModel, 80),
+            receivedAt,
+            now
+          ).run();
+
+          // Keep diagnostics useful without retaining an unlimited device history.
+          await env.DIAGNOSTICS_DB.prepare(
+            "DELETE FROM diagnostic_reports WHERE created_at < ?"
+          ).bind(now - 90 * 24 * 60 * 60 * 1000).run();
+          await env.DIAGNOSTICS_DB.prepare(`
+            DELETE FROM diagnostic_reports
+            WHERE installation_id = ?
+              AND report_id NOT IN (
+                SELECT report_id FROM diagnostic_reports
+                WHERE installation_id = ?
+                ORDER BY created_at DESC LIMIT 200
+              )
+          `).bind(installationId, installationId).run();
+        } catch (storageError) {
+          console.error("JARVIS diagnostic persistence failed", JSON.stringify({
+            reportId,
+            errorType: storageError?.name || "StorageError"
+          }));
+          return json({ error: "The diagnostic report could not be saved.", code: "DIAGNOSTIC_STORAGE_FAILED" }, 503);
+        }
+
+        // The response is only successful after D1 confirms the insert.
+        return json({ ok: true, stored: true, reportId, receivedAt });
       } catch (error) {
-        console.error("JARVIS diagnostic report rejected", String(error?.message || error).slice(0, 200));
+        console.error("JARVIS diagnostic report rejected", String(error?.message || error).slice(0, 120));
         return json({ error: "The diagnostic report could not be processed.", code: "DIAGNOSTIC_REJECTED" }, 400);
       }
     }
