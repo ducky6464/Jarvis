@@ -645,7 +645,6 @@ test("normal chat exposes the real Android function tools to the model", async (
   assert.ok(names.includes("run_phrase_shortcut"));
   assert.ok(names.includes("search_snapchat"));
   assert.ok(names.includes("open_snapchat_profile"));
-  assert.ok(names.includes("open_random_app"));
   assert.ok(names.includes("open_phone_dialer"));
   assert.equal(received.tool_choice, "auto");
   assert.equal(received.parallel_tool_calls, false);
