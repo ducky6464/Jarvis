@@ -9,8 +9,6 @@ import android.os.Looper
 import android.service.voice.VoiceInteractionService
 import android.service.voice.VoiceInteractionSession
 import android.service.voice.VoiceInteractionSessionService
-import android.view.View
-import android.widget.FrameLayout
 
 /**
  * Android's active default-assistant service. The wake-word listener can ask this
@@ -66,14 +64,15 @@ class JarvisVoiceSessionService : VoiceInteractionSessionService() {
  * underneath visible instead of bringing the normal JARVIS chat screen forward.
  */
 class JarvisVoiceSession(context: Context) : VoiceInteractionSession(context) {
-    override fun onCreateContentView(): View {
+    override fun onPrepareShow(args: Bundle?, showFlags: Int) {
+        super.onPrepareShow(args, showFlags)
+        // This must happen before onShow so Android does not create a second
+        // session window behind the assistant-layer Activity.
         setUiEnabled(false)
-        return FrameLayout(context)
     }
 
     override fun onShow(args: Bundle?, showFlags: Int) {
         super.onShow(args, showFlags)
-        setUiEnabled(false)
 
         val launch = Intent(context, JarvisAssistantOverlayActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
