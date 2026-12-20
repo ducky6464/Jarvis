@@ -220,7 +220,7 @@ class InterpreterActivity : ComponentActivity() {
     private suspend fun detectAndTranslate(phrase: String): AutoTranslation {
         val currentPartner = partnerLanguage
         val history = sessionHistory.takeLast(5).joinToString("\n") { turn ->
-            "Earlier source [${turn.first}]: ${turn.second}\nEarlier translation: ${turn.third}"
+            "Earlier source: ${turn.first}\nEarlier translation: ${turn.second}"
         }
         val detectionPrompt = """
             You are JARVIS's language-identification engine.
@@ -274,9 +274,11 @@ class InterpreterActivity : ComponentActivity() {
         }
 
         if (sourceCode != "en") partnerLanguage = source
-        sessionHistory.add(source.name to phrase)
-        sessionHistory.add(target.name to translation)
-        while (sessionHistory.size > 24) sessionHistory.removeAt(0)
+        sessionHistory.add(
+            ("[" + source.name + "] " + phrase) to
+                ("[" + target.name + "] " + translation)
+        )
+        while (sessionHistory.size > 12) sessionHistory.removeAt(0)
         return AutoTranslation(source, target, translation)
     }
 
