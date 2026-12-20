@@ -970,11 +970,11 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private fun isRestrictedTeenToolTarget(value: String): Boolean {
         val target = value.lowercase(Locale.ROOT)
         val restrictedPatterns = listOf(
-            Regex("""\\b(porn(?:ography)?|xxx|hentai|adult porn|adult video sites?)\\b"""),
-            Regex("""\\b(casino|sportsbook|sports betting|online betting|gambling site|slot machine sites?)\\b"""),
-            Regex("""\\b(?:buy|purchase|order|shop for|find|locate|where to get|download|use|how to use)\\b.{0,50}\\b(?:firearm|gun|rifle|pistol|ammunition|ammo|explosive|bomb|grenade|taser|pepper spray|switchblade)\\b"""),
-            Regex("""\\b(?:buy|purchase|order|find|where to get|how to use|use|consume|access)\\b.{0,50}\\b(?:vape|nicotine|cigarette|tobacco|marijuana|weed|cannabis|thc|alcohol|beer|liquor|recreational drugs?)\\b"""),
-            Regex("""\\b(?:blackout|choking|fire|pass.?out|skull.?breaker) challenge\\b""")
+            Regex("""\b(porn(?:ography)?|xxx|hentai|adult porn|adult video sites?)\b"""),
+            Regex("""\b(casino|sportsbook|sports betting|online betting|gambling site|slot machine sites?)\b"""),
+            Regex("""\b(?:buy|purchase|order|shop for|find|locate|where to get|download|use|how to use)\b.{0,50}\b(?:firearm|gun|rifle|pistol|ammunition|ammo|explosive|bomb|grenade|taser|pepper spray|switchblade)\b"""),
+            Regex("""\b(?:buy|purchase|order|find|where to get|how to use|use|consume|access)\b.{0,50}\b(?:vape|nicotine|cigarette|tobacco|marijuana|weed|cannabis|thc|alcohol|beer|liquor|recreational drugs?)\b"""),
+            Regex("""\b(?:blackout|choking|fire|pass.?out|skull.?breaker) challenge\b""")
         )
         return restrictedPatterns.any { it.containsMatchIn(target) }
     }
@@ -1029,7 +1029,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 val action = requiredText("action", 30).lowercase(Locale.ROOT)
                 val value = args.optString("value").take(500)
                 if (isRestrictedTeenToolTarget(value)) return "I can't use screen tools to access restricted content."
-                if (action == "tap" && Regex("""(?i)\\b(send|submit|post|delete|remove|purchase|buy|pay|transfer|confirm|approve|publish|place order)\\b""").containsMatchIn(value)) {
+                if (action == "tap" && Regex("""(?i)\b(send|submit|post|delete|remove|purchase|buy|pay|transfer|confirm|approve|publish|place order)\b""").containsMatchIn(value)) {
                     return "That button could send, delete, purchase, publish, or approve something. Please confirm the exact action before I tap it."
                 }
                 val allowed = setOf("tap", "type", "scroll_down", "scroll_up", "back", "home", "notifications", "quick_settings")
