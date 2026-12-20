@@ -370,6 +370,8 @@ object JarvisScreenContext {
     fun prepareAssistRefresh(): kotlinx.coroutines.CompletableDeferred<Unit> {
         val waiter = kotlinx.coroutines.CompletableDeferred<Unit>()
         assistRefreshWaiter = waiter
+        // Avoid returning stale text if Android declines or blocks the new assist request.
+        latest = ""
         return waiter
     }
 
