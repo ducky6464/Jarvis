@@ -5,6 +5,8 @@ import android.content.ComponentName
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.view.WindowManager
+import android.view.View
+import android.view.ViewGroup
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -14,6 +16,8 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 @RunWith(AndroidJUnit4::class)
 class JarvisAutonomousSmokeTest {
@@ -23,10 +27,42 @@ class JarvisAutonomousSmokeTest {
     private val targetContext
         get() = instrumentation.targetContext
 
+    /** Wait for first layout rather than global idleness; JARVIS deliberately animates continuously. */
+    private fun <A : android.app.Activity> awaitContentLayout(scenario: ActivityScenario<A>) {
+        val laidOut = CountDownLatch(1)
+        scenario.onActivity { activity ->
+            val content = activity.findViewById<ViewGroup>(android.R.id.content)
+            if (content.isLaidOut && content.width > 0 && content.height > 0) {
+                laidOut.countDown()
+            } else {
+                val listener = object : View.OnLayoutChangeListener {
+                    override fun onLayoutChange(
+                        view: View,
+                        left: Int,
+                        top: Int,
+                        right: Int,
+                        bottom: Int,
+                        oldLeft: Int,
+                        oldTop: Int,
+                        oldRight: Int,
+                        oldBottom: Int
+                    ) {
+                        if (view.width > 0 && view.height > 0) {
+                            view.removeOnLayoutChangeListener(this)
+                            laidOut.countDown()
+                        }
+                    }
+                }
+                content.addOnLayoutChangeListener(listener)
+            }
+        }
+        assertTrue("JARVIS content did not complete its first layout", laidOut.await(10, TimeUnit.SECONDS))
+    }
+
     @Test
     fun launcherActivityActuallyStartsAndRendersAView() {
         ActivityScenario.launch(JarvisLabActivity::class.java).use { scenario ->
-            instrumentation.waitForIdleSync()
+            awaitContentLayout(scenario)
             scenario.onActivity { activity ->
                 assertFalse("JARVIS launcher unexpectedly finished", activity.isFinishing)
                 val content = activity.findViewById<android.view.ViewGroup>(android.R.id.content)
@@ -41,7 +77,7 @@ class JarvisAutonomousSmokeTest {
     @Test
     fun assistantChatActivityActuallyStartsAndRendersAView() {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-            instrumentation.waitForIdleSync()
+            awaitContentLayout(scenario)
             scenario.onActivity { activity ->
                 assertFalse("JARVIS assistant activity unexpectedly finished", activity.isFinishing)
                 val content = activity.findViewById<android.view.ViewGroup>(android.R.id.content)
@@ -56,7 +92,7 @@ class JarvisAutonomousSmokeTest {
     @Test
     fun assistantOverlayIsTransparentAndDoesNotBlockTheUnderlyingApp() {
         ActivityScenario.launch(JarvisAssistantOverlayActivity::class.java).use { scenario ->
-            instrumentation.waitForIdleSync()
+            awaitContentLayout(scenario)
             scenario.onActivity { activity ->
                 val flags = activity.window.attributes.flags
                 assertTrue("Overlay must allow touches to pass through",
