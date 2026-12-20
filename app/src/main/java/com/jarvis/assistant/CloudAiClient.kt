@@ -70,7 +70,7 @@ internal object CloudAiClient {
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json; charset=utf-8")
                 setRequestProperty("Accept", "audio/mpeg, application/json")
-                setRequestProperty("User-Agent", "JARVIS-Android/0.27.1")
+                setRequestProperty("User-Agent", "JARVIS-Android/0.27.2")
             }
             try {
                 // Leave provider-side speed unset so xKiro can send audio chunks as it generates them.
@@ -114,7 +114,7 @@ internal object CloudAiClient {
             doOutput = true
             setRequestProperty("Content-Type", "application/json; charset=utf-8")
             setRequestProperty("Accept", "application/json")
-            setRequestProperty("User-Agent", "JARVIS-Android/0.27.1")
+            setRequestProperty("User-Agent", "JARVIS-Android/0.27.2")
         }
         try {
             val turns = JSONArray()
@@ -161,7 +161,7 @@ internal object CloudAiClient {
             doOutput = true
             setRequestProperty("Content-Type", "application/json; charset=utf-8")
             setRequestProperty("Accept", "application/json")
-            setRequestProperty("User-Agent", "JARVIS-Android/0.27.1")
+            setRequestProperty("User-Agent", "JARVIS-Android/0.27.2")
         }
         try {
             val turns = JSONArray()
@@ -229,7 +229,7 @@ internal object CloudAiClient {
             doOutput = true
             setRequestProperty("Content-Type", "application/json; charset=utf-8")
             setRequestProperty("Accept", "image/jpeg, application/json")
-            setRequestProperty("User-Agent", "JARVIS-Android/0.27.1")
+            setRequestProperty("User-Agent", "JARVIS-Android/0.27.2")
         }
         try {
             val payload = JSONObject().put("prompt", prompt.trim())
