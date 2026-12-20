@@ -54,6 +54,7 @@ class JarvisWakeWordService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        updateWakeStatus("Starting wake-word detector")
         createNotificationChannel()
         val stopIntent = PendingIntent.getService(
             this, 7402,
@@ -72,6 +73,7 @@ class JarvisWakeWordService : Service() {
 
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             getSharedPreferences("jarvis_settings", MODE_PRIVATE).edit().putBoolean("wake_enabled", false).apply()
+            updateWakeStatus("Stopped: microphone permission is missing")
             android.util.Log.e("JARVIS_WAKE", "Wake listening stopped because microphone permission is missing.")
             stopSelf()
             return
@@ -134,6 +136,7 @@ class JarvisWakeWordService : Service() {
                     return@post
                 }
                 spotter = created
+                updateWakeStatus("Wake-word model loaded")
                 startCaptureWhenReady()
             }
         }
@@ -143,17 +146,20 @@ class JarvisWakeWordService : Service() {
         when (intent?.action) {
             ACTION_STOP -> {
                 getSharedPreferences("jarvis_settings", MODE_PRIVATE).edit().putBoolean("wake_enabled", false).apply()
+                updateWakeStatus("Off")
                 stopSelf()
                 return START_NOT_STICKY
             }
             ACTION_PAUSE -> {
                 commandInProgress = true
                 stopCapture()
+                updateWakeStatus("Paused for an active voice session")
             }
             ACTION_RESUME -> {
                 commandInProgress = false
                 handler.removeCallbacks(wakeHandoffTimeout)
                 getSystemService(NotificationManager::class.java).cancel(RESULT_NOTIFICATION_ID)
+                updateWakeStatus("Restarting wake-word listener")
                 startCaptureWhenReady()
             }
         }
@@ -212,6 +218,7 @@ class JarvisWakeWordService : Service() {
         recorder = audio
         stream = keywordStream
         listening = true
+        updateWakeStatus("Listening for Hey JARVIS")
         recordingThread = thread(name = "jarvis-keyword-listener") {
             var wakeDetected = false
             var wakeAudioPath: String? = null
@@ -484,7 +491,15 @@ class JarvisWakeWordService : Service() {
         handler.postDelayed(wakeHandoffTimeout, WAKE_HANDOFF_TIMEOUT_MS)
     }
 
+    private fun updateWakeStatus(status: String) {
+        getSharedPreferences("jarvis_settings", MODE_PRIVATE).edit()
+            .putString("wake_status", status)
+            .putLong("wake_status_updated_at", System.currentTimeMillis())
+            .apply()
+    }
+
     private fun failWakeListener(message: String, error: Throwable? = null) {
+        updateWakeStatus("Error: " + message.take(180))
         if (error != null) android.util.Log.e("JARVIS_WAKE", message, error)
         else android.util.Log.e("JARVIS_WAKE", message)
         JarvisErrorReporter.report(
