@@ -88,12 +88,6 @@ private data class ChatMessage(
     val generatedImage: Bitmap? = null
 )
 
-private data class ChatTranslationRequest(
-    val phrase: String,
-    val languageTag: String,
-    val languageName: String
-)
-
 private fun containsPersianCharacters(value: String): Boolean =
     value.any { it.code in 0x0600..0x06FF }
 
@@ -490,218 +484,10 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private lateinit var predictor: JarvisPredictor
     private lateinit var utilities: JarvisUtilities
 
-    private fun findTranslationRequest(text: String): ChatTranslationRequest? {
-        val match = Regex("""(?i)^(?:(?:what(?:['’]s)?(?:\s+is)?|how\s+do\s+you\s+say|translate)\s+)?(.+?)\s+(?:in|to|into)\s+([a-z][a-z -]*)[?.!]*$""")
-            .matchEntire(text.trim()) ?: return null
-        var phrase = match.groupValues[1].trim()
-        val languageText = match.groupValues[2].trim()
-        if (phrase.isBlank() || languageText.isBlank()) return null
-        phrase = phrase.replace(Regex("""(?i)^ur\b"""), "your")
-        val tag = languageTagFor(languageText)
-        val languageCode = Locale.forLanguageTag(tag).language.lowercase(Locale.ROOT)
-        if (!Locale.getISOLanguages().contains(languageCode)) return null
-        val name = when (tag.lowercase(Locale.ROOT)) {
-            "fa-ir" -> "Iranian Farsi"
-            "fa-af" -> "Afghan Dari"
-            else -> languageText
-        }
-        return ChatTranslationRequest(phrase, tag, name)
-    }
-
-    private fun imageEditPrompt(text: String): String? {
-        val patterns = listOf(
-            Regex("""(?i)^(?:please\s+)?(?:edit|modify|change|redesign|transform)\s+(?:this|the)\s+(?:image|picture|photo)\s*(?::|to|by)?\s*(.+)$"""),
-            Regex("""(?i)^(?:please\s+)?(?:turn|make)\s+(?:this|the)\s+(?:image|picture|photo)\s+(?:into|look like|in)\s+(.+)$"""),
-            Regex("""(?i)^replace the background(?: with)?\s+(.+)$""")
-        )
-        return patterns.firstNotNullOfOrNull { pattern ->
-            pattern.matchEntire(text.trim())?.groupValues?.get(1)?.trim()?.takeIf { it.isNotBlank() }
-        }?.take(2048)
-    }
-
-    private fun imageGenerationPrompt(text: String): String? {
-        val patterns = listOf(
-            Regex("""(?i)^(?:please\s+)?(?:generate|create|make)\s+(?:me\s+)?(?:an?\s+)?(?:image|picture|photo|illustration|artwork|drawing)\s+(?:of|showing|with)\s+(.+?)[?.!]*$"""),
-            Regex("""(?i)^(?:please\s+)?(?:generate|create|make)\s+(?:me\s+)?(?:an?\s+)?(?:image|picture|photo|illustration|artwork|drawing)\s*[:\-]\s*(.+?)[?.!]*$"""),
-            Regex("""(?i)^(?:please\s+)?draw\s+(?:me\s+)?(.+?)[?.!]*$""")
-        )
-        return patterns.firstNotNullOfOrNull { pattern ->
-            pattern.matchEntire(text.trim())?.groupValues?.get(1)?.trim()?.takeIf { it.isNotBlank() }
-        }?.take(2048)
-    }
-
     private fun handleMessage(text: String, imageUri: Uri?, callback: (String) -> Unit, fastVoice: Boolean = false) {
-        if (imageUri == null) {
-            val translation = findTranslationRequest(text)
-            if (translation != null) {
-                scope.launch {
-                    try {
-                        callback("Translating into " + translation.languageName + "…")
-                        val instruction = """
-                            This is a translation request, not a question to answer.
-                            Translate the exact English phrase below into {LANGUAGE} ({TAG}).
-                            Use the normal writing system for that language. For Farsi or Dari, write Persian/Arabic script, not Latin transliteration.
-                            Return only the translated phrase. Do not explain it, answer it, quote the English, or add a language label.
-                            Exact phrase: {PHRASE}
-                        """.trimIndent()
-                            .replace("{LANGUAGE}", translation.languageName)
-                            .replace("{TAG}", translation.languageTag)
-                            .replace("{PHRASE}", translation.phrase)
-                        val ageGroup = getSharedPreferences("jarvis_settings", MODE_PRIVATE)
-                            .getString("age_group", "under18") ?: "under18"
-                        val result = CloudAiClient.reply(
-                            instruction, emptyList(), ageGroup, responseMode = "translation"
-                        ).trim()
-                        if (translation.languageTag.startsWith("fa", ignoreCase = true) &&
-                            !containsPersianCharacters(result)
-                        ) {
-                            throw IllegalStateException("The translation service did not return Farsi text. Please retry.")
-                        }
-                        addConversationTurn(text, result)
-                        callback(result)
-                    } catch (failure: Exception) {
-                        callback("Translation failed: " + (failure.message ?: "unknown error"))
-                    }
-                }
-                return
-            }
-
-            val imagePrompt = imageGenerationPrompt(text)
-            if (!imagePrompt.isNullOrBlank()) {
-                scope.launch {
-                    callback("Generating your image…")
-                    try {
-                        val bytes = CloudAiClient.generateImage(imagePrompt)
-                        val encoded = Base64.encodeToString(bytes, Base64.NO_WRAP)
-                        addConversationTurn(text, "Generated image: " + imagePrompt.take(160))
-                        callback(GENERATED_IMAGE_PREFIX + encoded)
-                    } catch (failure: Exception) {
-                        JarvisErrorReporter.report(
-                            applicationContext,
-                            "Image generation",
-                            failure,
-                            "Check the Worker FLUX model binding and free daily Workers AI allowance.",
-                            stage = "image_generation"
-                        )
-                        callback("Image generation failed: " + (failure.message ?: "unknown error"))
-                    }
-                }
-                return
-            }
-        }
-
-        // Spoken-output commands are handled locally instead of being sent to cloud AI.
-        val spokenRequest = text.trim()
-            .replace(Regex("""[,;:]+"""), " ")
-            .replace(Regex("""\s+"""), " ")
-        val sayMatch = Regex("""(?i)^(?:please\s+)?(?:(?:can|could|will)\s+you\s+)?(?:say|speak)\s+(.+?)[?.!]*$""").matchEntire(spokenRequest)
-        val badWordRequest = Regex("""(?i)^(?:please\s+)?(?:(?:can|could|will)\s+you\s+)?(?:say|tell me|give me)\s+(?:a\s+)?(?:bad|swear|curse)\s+word[?.!]*$""").matches(spokenRequest)
-        if (badWordRequest) {
-            val result = speakRequestedPhrase("Damn.")
-            callback(result)
-            addConversationTurn(text, "Damn.")
-            return
-        }
-        if (sayMatch != null) {
-            val requested = sayMatch.groupValues[1].trim().trimEnd('.', '?', '!')
-                .replace(Regex("""(?i)^the\s+word\s+"""), "")
-            val phrase = when (requested.lowercase(Locale.ROOT)) {
-                "fack", "fak", "the f word", "f word" -> "fuck"
-                else -> requested
-            }
-            if (phrase.isNotBlank() && phrase.length <= 300) {
-                val result = speakRequestedPhrase(phrase)
-                callback(result)
-                addConversationTurn(text, phrase)
-                return
-            }
-        }
-        val languageMatch = Regex("(?i)^set (?:my )?(?:speech )?language to (.+)$").matchEntire(text.trim())
-        if (languageMatch != null) {
-            val requested = languageMatch.groupValues[1].trim()
-            val tag = languageTagFor(requested)
-            val locale = Locale.forLanguageTag(tag)
-            getSharedPreferences("jarvis_settings", MODE_PRIVATE).edit().putString("speech_language", tag).apply()
-            val voiceAvailable = (tts?.isLanguageAvailable(locale) ?: TextToSpeech.LANG_NOT_SUPPORTED) >= TextToSpeech.LANG_AVAILABLE
-            callback(if (voiceAvailable) "Speech input and spoken replies set to $tag, when supported by your Android speech provider." else "Speech input language set to $tag. Android does not currently have a matching TTS voice, so replies may remain text-only until you install one.")
-            return
-        }
-        val normalizedLocalRequest = text.trim().lowercase(Locale.ROOT)
-        val diagnosticRequest = normalizedLocalRequest in setOf(
-            "run diagnostics", "run diagnostic", "self diagnostic", "self diagnostics",
-            "check jarvis system", "diagnose jarvis", "diagnose yourself",
-            "check yourself", "check your systems", "check your system",
-            "test your systems", "test your system", "run a system check",
-            "run a self check", "check if you are working", "check if everything is working",
-            "check your abilities", "check your capabilities", "what is wrong with jarvis",
-            "is jarvis working", "are you working properly"
-        ) || Regex("""(?i)^(?:please\\s+)?(?:run|do|perform)\\s+(?:a\\s+)?(?:full\\s+)?(?:self[- ]?)?(?:diagnostic|diagnostics|system check|system test)[?.!]*$""").matches(text.trim())
-        if (diagnosticRequest) {
-            callback(JarvisDiagnostics.report(this, ttsReady))
-            return
-        }
-        val deviceStatusRequest = normalizedLocalRequest in setOf(
-            "device status", "system status", "phone status", "check device health",
-            "check phone resources", "how much ram is available", "how much storage is free",
-            "check my battery", "check battery and storage", "check my phone",
-            "analyze my phone", "check phone health", "how is my phone doing"
-        )
-        if (deviceStatusRequest) {
-            callback(JarvisSystemIntelligence.snapshot(this))
-            return
-        }
-
-        val utilityReply = utilities.process(text)
-        if (utilityReply != null) {
-            addConversationTurn(text, utilityReply)
-            callback(utilityReply)
-            return
-        }
-        if (normalizedLocalRequest in setOf("what should i do now", "predict my next action")) {
-            callback(predictor.suggestion())
-            return
-        }
-        if (normalizedLocalRequest in setOf(
-                "what can you do", "what are your abilities", "what are your capabilities",
-                "list your abilities", "list your capabilities", "show me your features",
-                "show me 100 capabilities", "show your 100 capabilities", "list 100 capabilities"
-            )) {
-            callback(
-                JarvisCapabilityCatalog.directoryText() +
-                "\n\nANDROID FEATURES ALREADY IN THE APP\n" +
-                "Voice wake word and multi-turn voice sessions; online xKiro voice with Android TTS backup; live camera/image understanding; visual web-reference search; web search links; app launching; supported phone settings; alarms, timers and reminders; private on-device memory; routines; task lists; calculator and unit conversion; notifications and calendar briefing; accessibility-based screen guidance; and optional Home Assistant or PC companion connections. Some features need Android permissions or connection setup."
-            )
-            return
-        }
         predictor.record(text.trim().lowercase(Locale.ROOT))
-        if (text.trim().lowercase(Locale.ROOT) in setOf("clear conversation context", "forget this conversation context", "clear chat context")) {
-            synchronized(recentConversation) { recentConversation.clear() }
-            
-            val reply = "Cleared JARVIS's short-term conversation context. Saved facts and skill notes were not changed."
-            callback(reply)
-            return
-        }
-        val skillSteps = brain.resolveSkill(text)
-        if (skillSteps != null) {
-            if (skillSteps.isEmpty()) callback("I couldn't find that skill, or it no longer passes the safe-command checks.")
-            else scope.launch { callback("Running your saved skill.\n" + executeSafeSteps(skillSteps)) }
-            return
-        }
-        val automationResult = automation.process(text)
-        if (automationResult.handled) {
-            if (automationResult.steps.isEmpty()) callback(automationResult.reply)
-            else scope.launch {
-                callback(automationResult.reply + "\n" + executeSafeSteps(automationResult.steps))
-            }
-            return
-        }
-        val memoryResult = brain.process(text)
-        if (memoryResult.handled) {
-            addConversationTurn(text, memoryResult.reply)
-            callback(memoryResult.reply)
-            return
-        }
-        val commandText = brain.resolveLearnedPhrase(text) ?: text
+
+        val commandText = text
         scope.launch {
             val visualQuery = if (imageUri == null) JarvisVisualSearch.queryFromRequest(commandText) else null
             if (visualQuery != null) {
@@ -752,42 +538,6 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 callback("I couldn't read that image. Try choosing another picture.")
                 return@launch
             }
-            val editPrompt = imageEditPrompt(commandText)
-            if (imageUri != null && !editPrompt.isNullOrBlank()) {
-                callback("Editing your image…")
-                try {
-                    val encoded = try {
-                        val edited = withContext(Dispatchers.IO) { editImageLocally(imageUri, editPrompt) }
-                        try {
-                            Base64.encodeToString(
-                                Base64.decode(encodeBitmap(edited).substringAfter(","), Base64.DEFAULT),
-                                Base64.NO_WRAP
-                            )
-                        } finally {
-                            edited.recycle()
-                        }
-                    } catch (_: RemoteImageEditRequired) {
-                        // FLUX.2 klein accepts reference images smaller than 512x512.
-                        // Keep simple filters local and send only unsupported creative edits
-                        // to the existing free Cloudflare Workers AI image-edit route.
-                        val referenceImage = encodeImage(imageUri, maxSide = 511)
-                        val editedBytes = CloudAiClient.editImage(editPrompt, referenceImage)
-                        Base64.encodeToString(editedBytes, Base64.NO_WRAP)
-                    }
-                    addConversationTurn(text, "Edited image: " + editPrompt.take(160))
-                    callback(GENERATED_IMAGE_PREFIX + encoded)
-                } catch (failure: Exception) {
-                    JarvisErrorReporter.report(
-                        applicationContext,
-                        "Image editing",
-                        failure,
-                        "Check the selected image format, available memory, and local image-edit operation.",
-                        stage = "image_editing"
-                    )
-                    callback("Image editing failed: " + (failure.message ?: "unknown error"))
-                }
-                return@launch
-            }
             val normalizedAiRequest = commandText.trim()
             val isResearchRequest = Regex("""(?i)\b(research|investigate|deep dive|find sources about)\b""").containsMatchIn(normalizedAiRequest)
             val isMultiAgentRequest = Regex("""(?i)\b(multi[- ]agent|use your agents|agent team|multiple agents)\b""").containsMatchIn(normalizedAiRequest)
@@ -819,9 +569,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     "JARVIS_APP_BUILDER: Design a starter Android app. Give a project structure, key screens, a simple data model, and a compact Kotlin + Jetpack Compose example. Do not claim it was compiled, installed, or published. User request: $commandText"
                 Regex("""(?i).*(?:playlist|songs like|recommend music|music recommendations).*""").matches(commandText.trim()) ->
                     "Act as JARVIS Music Intelligence. Recommend music that matches the request, explain the choices briefly, and organize a short playlist. Do not claim to identify audio you cannot access. Request: $commandText"
-                Regex("""(?i)^(?:translate|what is .+ in)\b.*""").matches(commandText.trim()) ->
-                    "Act as JARVIS translator. Translate the user request accurately. Preserve names and meaning. If no target language is given, ask which language. Request: $commandText"
-                Regex("""(?i)^(?:teach me|explain to me|help me learn|learning mode)\b.*""").matches(commandText.trim()) ->
+Regex("""(?i)^(?:teach me|explain to me|help me learn|learning mode)\b.*""").matches(commandText.trim()) ->
                     "Act as JARVIS Learning Mode. Teach the requested topic in small steps using simple explanations, examples, and a short check for understanding. Avoid giving a huge lecture. Request: $commandText"
                 Regex("""(?i)^(?:plan|start|create|build|organize) (?:a )?(?:project|mission)\b.*""").matches(commandText.trim()) ->
                     "Act as JARVIS Mission Control. Turn the goal into a practical numbered plan, identify the first action, track constraints, and do not claim to execute tasks that the app cannot actually perform. Goal: $commandText"
@@ -834,9 +582,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 normalizedCommand.contains("what time") ||
                 normalizedCommand.contains("what date") ||
                 normalizedCommand.contains("today's date") ||
-                normalizedCommand in setOf("what song is playing", "identify the song playing", "what music is playing") ||
-                Regex("""^(?:please\s+)?(?:can you\s+)?(?:say|speak|read aloud)\s+.+$""", RegexOption.IGNORE_CASE).matches(commandText.trim())
-
+                normalizedCommand in setOf("what song is playing", "identify the song playing", "what music is playing") 
             val response = if (deterministicCommand && imageData == null) {
                 commandResponse
             } else {
@@ -850,7 +596,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         aiPrompt,
                         ageGroup,
                         imageData,
-                        fastVoice
+                        fastVoice,
+                        imageUri
                     )
                 }
                 if (generated.isSuccess) JarvisResponse(generated.getOrThrow(), null)
@@ -864,6 +611,11 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     )
                     JarvisResponse("I couldn't reach JARVIS AI: ${failure.message ?: "unknown error"}. A technical diagnostic report was sent without your chat or image.", null)
                 }
+            }
+            if (response.reply.startsWith(GENERATED_IMAGE_PREFIX)) {
+                addConversationTurn(text, "Generated an image.")
+                callback(response.reply)
+                return@launch
             }
             addConversationTurn(text, response.reply)
             val action = response.action
@@ -917,7 +669,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         prompt: String,
         ageGroup: String,
         imageData: String?,
-        fastVoice: Boolean
+        fastVoice: Boolean,
+        imageUri: Uri?
     ): String {
         val toolMessages = org.json.JSONArray()
         val responseMode = if (fastVoice) "voice" else null
@@ -939,10 +692,11 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             toolMessages.put(assistantMessage)
             for (call in response.toolCalls) {
                 val toolResult = runCatching {
-                    executeAiToolCall(call.name, org.json.JSONObject(call.arguments))
+                    executeAiToolCall(call.name, org.json.JSONObject(call.arguments), imageUri)
                 }.getOrElse { failure ->
                     "Tool failed safely: " + (failure.message ?: "invalid arguments")
                 }
+                if (toolResult.startsWith(GENERATED_IMAGE_PREFIX)) return toolResult
                 toolMessages.put(
                     org.json.JSONObject()
                         .put("role", "tool")
@@ -979,7 +733,11 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         return restrictedPatterns.any { it.containsMatchIn(target) }
     }
 
-    private suspend fun executeAiToolCall(name: String, args: org.json.JSONObject): String {
+    private suspend fun executeAiToolCall(
+        name: String,
+        args: org.json.JSONObject,
+        imageUri: Uri?
+    ): String {
         fun requiredText(key: String, maxLength: Int = 180): String {
             val value = args.optString(key).trim()
             require(value.isNotBlank() && value.length <= maxLength) { "The $key value is missing or too long." }
@@ -1076,6 +834,67 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 requiredText("service", 40),
                 requiredText("entity_id", 80)
             )
+
+            "generate_image" -> {
+                val prompt = requiredText("prompt", 2048)
+                val bytes = CloudAiClient.generateImage(prompt)
+                GENERATED_IMAGE_PREFIX + Base64.encodeToString(bytes, Base64.NO_WRAP)
+            }
+            "edit_image" -> {
+                val referenceUri = imageUri ?: throw IllegalArgumentException("Attach an image before asking JARVIS to edit it.")
+                val prompt = requiredText("prompt", 2048)
+                val referenceImage = encodeImage(referenceUri, maxSide = 511)
+                val bytes = CloudAiClient.editImage(prompt, referenceImage)
+                GENERATED_IMAGE_PREFIX + Base64.encodeToString(bytes, Base64.NO_WRAP)
+            }
+            "translate_text" -> {
+                val sourceText = requiredText("text", 2500)
+                val targetLanguage = requiredText("target_language", 100)
+                val sourceLanguage = args.optString("source_language").trim().take(100).ifBlank { null }
+                val ageGroup = getSharedPreferences("jarvis_settings", MODE_PRIVATE)
+                    .getString("age_group", "under18") ?: "under18"
+                CloudAiClient.translateText(sourceText, targetLanguage, sourceLanguage, ageGroup)
+            }
+            "set_speech_language" -> {
+                val requested = requiredText("language", 80)
+                val tag = languageTagFor(requested)
+                val locale = Locale.forLanguageTag(tag)
+                getSharedPreferences("jarvis_settings", MODE_PRIVATE)
+                    .edit().putString("speech_language", tag).apply()
+                val voiceAvailable = (tts?.isLanguageAvailable(locale) ?: TextToSpeech.LANG_NOT_SUPPORTED) >= TextToSpeech.LANG_AVAILABLE
+                if (voiceAvailable) "Speech recognition and spoken replies are now set to $tag."
+                else "Speech recognition is set to $tag. This phone does not currently have a matching local speech voice."
+            }
+            "speak_text" -> speakRequestedPhrase(requiredText("text", 500))
+            "run_diagnostics" -> JarvisDiagnostics.report(this, ttsReady)
+            "local_utility" -> utilities.process(requiredText("request", 300))
+                ?: "That request is not supported by JARVIS's local calculator, converter, or task list."
+            "manage_memory" -> {
+                val result = brain.process(requiredText("request", 500))
+                if (result.handled) result.reply else "That memory or skill operation is not supported."
+            }
+            "manage_routines" -> {
+                val result = automation.process(requiredText("request", 500))
+                if (!result.handled) "That routine operation is not supported."
+                else if (result.steps.isEmpty()) result.reply
+                else result.reply + "\n" + executeSafeSteps(result.steps)
+            }
+            "run_saved_skill" -> {
+                val name = requiredText("name", 80)
+                val steps = brain.resolveSkill("run skill $name")
+                    ?: throw IllegalArgumentException("I couldn't find a saved skill named $name.")
+                if (steps.isEmpty()) "That skill is missing or no longer passes JARVIS's safe-step checks."
+                else executeSafeSteps(steps)
+            }
+            "clear_conversation_context" -> {
+                synchronized(recentConversation) { recentConversation.clear() }
+                "Cleared JARVIS's short-term conversation context."
+            }
+            "list_capabilities" ->
+                JarvisCapabilityCatalog.directoryText() +
+                    "\n\nANDROID FEATURES ALREADY IN THE APP\n" +
+                    "Voice wake word and multi-turn voice sessions; online xKiro voice with Android TTS backup; live camera/image understanding; visual web-reference search; web search links; app launching; supported phone settings; alarms, timers and reminders; private on-device memory; routines; task lists; calculator and unit conversion; notifications and calendar briefing; accessibility-based screen guidance; and optional Home Assistant or PC companion connections. Some features need Android permissions or connection setup."
+            "suggest_next_action" -> predictor.suggestion()
             else -> "That AI tool is not installed in this JARVIS build."
         }
     }
@@ -1385,15 +1204,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 JarvisResponse("I'm JARVIS, your Android assistant.", null)
             normalized.contains("what time") || normalized == "time" ->
                 JarvisResponse("It's ${SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date())}.", null)
-            Regex("""^(?:please\s+)?(?:can you\s+)?(?:say|speak|read aloud)\s+(?:a\s+)?(?:bad|swear|curse)\s+word[?.!]*$""", RegexOption.IGNORE_CASE).matches(text.trim()) ->
-                JarvisResponse(speakRequestedPhrase("Damn."), null)
-            Regex("""^(?:please\s+)?(?:can you\s+)?(?:say|speak|read aloud)\s+(.+)$""", RegexOption.IGNORE_CASE).matches(text.trim()) -> {
-                val phrase = Regex("""^(?:please\s+)?(?:can you\s+)?(?:say|speak|read aloud)\s+(.+)$""", RegexOption.IGNORE_CASE)
-                    .matchEntire(text.trim())?.groupValues?.get(1)?.trim().orEmpty()
-                val spokenPhrase = if (phrase.equals("fack", ignoreCase = true)) "fuck" else phrase
-                JarvisResponse(speakRequestedPhrase(spokenPhrase), null)
-            }
-            normalized.matches(Regex("""(please\s+)?(open|launch|go to)\s+(the\s+)?settings?""")) || normalized == "settings" ->
+normalized.matches(Regex("""(please\s+)?(open|launch|go to)\s+(the\s+)?settings?""")) || normalized == "settings" ->
                 JarvisResponse("Opening Android Settings.", JarvisAction("open_settings", "", false))
             Regex("""^(?:please\s+)?(?:open|launch|go to)\s+(?:the\s+)?youtube\s+(?:and\s+)?(?:search(?:\s+for)?|find)\s+(.+)$""", RegexOption.IGNORE_CASE).matches(text.trim()) -> {
                 val query = Regex("""^(?:please\s+)?(?:open|launch|go to)\s+(?:the\s+)?youtube\s+(?:and\s+)?(?:search(?:\s+for)?|find)\s+(.+)$""", RegexOption.IGNORE_CASE)
