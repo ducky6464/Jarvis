@@ -111,7 +111,7 @@ class JarvisVoiceSession(context: Context) : VoiceInteractionSession(context) {
         startAssistantActivity(launch)
     }
 
-    override fun onHandleAssist(state: AssistState) {
+    override fun onHandleAssist(state: VoiceInteractionSession.AssistState) {
         super.onHandleAssist(state)
         if (!state.isFocused) return
         val structure = state.assistStructure
@@ -188,7 +188,7 @@ class JarvisVoiceSession(context: Context) : VoiceInteractionSession(context) {
                 if (activeSession === session) {
                     runCatching {
                         session.show(Bundle().apply { putBoolean(EXTRA_ASSIST_REFRESH, true) },
-                            SHOW_WITH_ASSIST or SHOW_WITH_SCREENSHOT)
+                            VoiceInteractionSession.SHOW_WITH_ASSIST or VoiceInteractionSession.SHOW_WITH_SCREENSHOT)
                     }.onFailure {
                         android.util.Log.w("JARVIS_ASSISTANT", "Could not refresh app screen context.", it)
                     }
