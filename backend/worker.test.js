@@ -678,6 +678,7 @@ test("tool results are returned to the model in the next round", async () => {
     body: JSON.stringify({ message: "Open YouTube.", toolMessages })
   }), xkiroEnv("YouTube is open.", (_url, init) => { received = JSON.parse(init.body); }));
   assert.equal(response.status, 200);
+  assert.equal(received.model, "qwen/qwen3.8-max:free");
   assert.equal(received.messages.at(-2).role, "assistant");
   assert.equal(received.messages.at(-2).tool_calls[0].id, "call_open_youtube");
   assert.equal(received.messages.at(-1).role, "tool");
