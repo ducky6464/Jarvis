@@ -60,6 +60,7 @@ jobs:
               data.model !== "qwen/qwen3.8-omni-flash:free" ||
               data.visionModel !== "qwen/qwen3.8-omni-flash:free" ||
               (deployed && data.complexTaskModel !== "qwen/qwen3.8-max:free") ||
+              (deployed && data.toolCallingModel !== "qwen/qwen3.8-max:free") ||
               data.imageGenerationProvider !== "cloudflare-workers-ai" ||
               data.imageGenerationModel !== "@cf/black-forest-labs/flux-1-schnell" ||
               data.imageEditingProvider !== "cloudflare-workers-ai" ||
@@ -76,8 +77,9 @@ jobs:
               xKiroConfigured: data.xKiroConfigured
             })}`);
           }
-          console.log("JARVIS normal chat and vision use xKiro Qwen 3.8 Omni Flash (free).");
-          console.log("JARVIS complex reasoning and Android tool decisions use xKiro Qwen 3.8 Max (free).");
+          console.log("JARVIS text chat and voice tool selection use xKiro Qwen 3.8 Max (free).");
+          console.log("JARVIS image/vision reasoning and translation-only requests use xKiro Qwen 3.8 Omni Flash (free).");
+          console.log("JARVIS complex coding and reasoning use xKiro Qwen 3.8 Max (free).");
           console.log("Voice transcription remains on Cloudflare Workers AI Whisper.");
           console.log("Image creation and editing use Cloudflare Workers AI FLUX models.");
           NODE
