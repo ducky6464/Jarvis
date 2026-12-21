@@ -863,8 +863,10 @@ open class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 }
                 delay(250)
                 val submitResult = JarvisAccessibilityService.execute("submit_search")
-                if (!submitResult.startsWith("Submitted", ignoreCase = true)) {
-                    return "Entered the query in $appName, but couldn't submit the search. $submitResult"
+                if (!submitResult.startsWith("Submitted", ignoreCase = true) &&
+                    !submitResult.startsWith("The search text was entered", ignoreCase = true)
+                ) {
+                    return "Entered the query in $appName, but couldn't submit or read its live search results. $submitResult"
                 }
                 delay(1_100)
                 val visible = JarvisScreenContext.snapshot().take(4_500)
