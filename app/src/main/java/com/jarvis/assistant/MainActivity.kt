@@ -1598,6 +1598,9 @@ private fun JarvisScreen(
     var wakeStatus by remember {
         mutableStateOf(agePrefs.getString("wake_status", "Listener has not started") ?: "Listener has not started")
     }
+    var ageGroup by remember { mutableStateOf(agePrefs.getString("age_group", "under18") ?: "under18") }
+    var ageMenuExpanded by remember { mutableStateOf(false) }
+    var settingsSection by remember { mutableStateOf("General") }
     LaunchedEffect(showSettings, settingsSection) {
         if (showSettings && settingsSection == "Android") {
             while (true) {
@@ -1607,9 +1610,6 @@ private fun JarvisScreen(
             }
         }
     }
-    var ageGroup by remember { mutableStateOf(agePrefs.getString("age_group", "under18") ?: "under18") }
-    var ageMenuExpanded by remember { mutableStateOf(false) }
-    var settingsSection by remember { mutableStateOf("General") }
     var accentColorName by remember { mutableStateOf(agePrefs.getString("accent_color", "Cyan") ?: "Cyan") }
     var backgroundThemeName by remember { mutableStateOf(agePrefs.getString("background_theme", "Midnight") ?: "Midnight") }
     val accentColor = when (accentColorName) {
