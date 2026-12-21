@@ -76,7 +76,7 @@ private typealias InterpreterTurnCallback = (String, String, String, String) -> 
 private typealias InterpreterStatusCallback = (String) -> Unit
 private typealias InterpreterErrorCallback = (String) -> Unit
 
-private val englishLanguage = InterpreterLanguage("English", "en-US", "en")
+private val englishLanguage = InterpreterLanguage("English", "en-GB", "en")
 private val defaultPartnerLanguage = InterpreterLanguage("Afghan Dari", "fa-AF", "fa")
 
 private fun normalizeInterpreterLanguageCode(value: String): String {
