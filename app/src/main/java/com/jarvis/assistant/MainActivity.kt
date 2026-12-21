@@ -70,6 +70,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.*
@@ -84,6 +85,7 @@ import kotlinx.coroutines.*
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.UUID
 import java.net.HttpURLConnection
 import java.net.URL
 
@@ -123,6 +125,112 @@ private fun assistantMessage(reply: String): ChatMessage {
     val visual = JarvisVisualSearch.decode(reply)
     return if (visual == null) ChatMessage(reply, false)
     else ChatMessage(visual.summary, false, visual)
+}
+
+private data class JarvisSavedChat(
+    val id: String,
+    val title: String,
+    val updatedAt: Long,
+    val messages: List<ChatMessage>
+)
+
+/** Private on-device chat history. Message text is stored locally; transient image bitmaps are not. */
+private object JarvisChatHistoryStore {
+    private const val PREFS = "jarvis_chat_history"
+    private const val KEY_SESSIONS = "sessions_json"
+    private const val MAX_SESSIONS = 40
+    private const val MAX_MESSAGES_PER_SESSION = 160
+
+    fun load(context: android.content.Context): List<JarvisSavedChat> = runCatching {
+        val raw = context.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE)
+            .getString(KEY_SESSIONS, null) ?: return emptyList()
+        val root = org.json.JSONArray(raw)
+        buildList {
+            for (i in 0 until root.length()) {
+                val item = root.optJSONObject(i) ?: continue
+                val id = item.optString("id")
+                if (id.isBlank()) continue
+                val storedMessages = item.optJSONArray("messages") ?: org.json.JSONArray()
+                val messages = buildList {
+                    for (j in 0 until storedMessages.length()) {
+                        val message = storedMessages.optJSONObject(j) ?: continue
+                        val text = message.optString("text").take(6000)
+                        if (text.isNotBlank()) add(ChatMessage(text, message.optBoolean("fromUser")))
+                    }
+                }
+                if (messages.isNotEmpty()) {
+                    add(
+                        JarvisSavedChat(
+                            id = id,
+                            title = item.optString("title", "New chat").take(64),
+                            updatedAt = item.optLong("updatedAt", 0L),
+                            messages = messages
+                        )
+                    )
+                }
+            }
+        }.sortedByDescending { it.updatedAt }.take(MAX_SESSIONS)
+    }.getOrDefault(emptyList())
+
+    fun save(
+        context: android.content.Context,
+        id: String,
+        messages: List<ChatMessage>
+    ): List<JarvisSavedChat> {
+        val stableMessages = messages
+            .filter { it.text.isNotBlank() && it.text != "Thinking…" && it.text != "Reading file…" }
+            .takeLast(MAX_MESSAGES_PER_SESSION)
+        if (stableMessages.none { it.fromUser }) return load(context)
+
+        val title = stableMessages.firstOrNull { it.fromUser }?.text
+            ?.replace(Regex("\\s+"), " ")
+            ?.trim()
+            ?.take(64)
+            ?.ifBlank { "New chat" } ?: "New chat"
+        val updated = JarvisSavedChat(id, title, System.currentTimeMillis(), stableMessages)
+        val sessions = (load(context).filterNot { it.id == id } + updated)
+            .sortedByDescending { it.updatedAt }
+            .take(MAX_SESSIONS)
+
+        val root = org.json.JSONArray()
+        sessions.forEach { session ->
+            val jsonMessages = org.json.JSONArray()
+            session.messages.forEach { message ->
+                jsonMessages.put(
+                    org.json.JSONObject()
+                        .put("text", message.text.take(6000))
+                        .put("fromUser", message.fromUser)
+                )
+            }
+            root.put(
+                org.json.JSONObject()
+                    .put("id", session.id)
+                    .put("title", session.title)
+                    .put("updatedAt", session.updatedAt)
+                    .put("messages", jsonMessages)
+            )
+        }
+        context.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE)
+            .edit().putString(KEY_SESSIONS, root.toString()).apply()
+        return sessions
+    }
+}
+
+private fun conversationPairsFromChat(messages: List<ChatMessage>): List<Pair<String, String>> {
+    val pairs = mutableListOf<Pair<String, String>>()
+    var pendingUser: String? = null
+    messages.forEach { message ->
+        if (message.fromUser) {
+            pendingUser = message.text
+        } else {
+            val user = pendingUser
+            if (!user.isNullOrBlank() && message.text != "Thinking…" && message.text != "Reading file…") {
+                pairs += user.take(1200) to message.text.take(1600)
+                pendingUser = null
+            }
+        }
+    }
+    return pairs.takeLast(8)
 }
 private data class JarvisAction(val type: String, val value: String, val needsConfirmation: Boolean)
 private data class JarvisResponse(val reply: String, val action: JarvisAction?)
@@ -237,6 +345,12 @@ open class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 onVisualModeConsumed = { pendingVisualMode = false },
                 pendingAction = pendingAction,
                 onSend = { text, imageUri, fastVoice, callback -> handleMessage(text, imageUri, callback, fastVoice) },
+                onConversationLoaded = { turns ->
+                    synchronized(recentConversation) {
+                        recentConversation.clear()
+                        recentConversation.addAll(turns.takeLast(8))
+                    }
+                },
                 onFileSelected = { uri, callback -> summarizeDocument(uri, callback) },
                 onImportChatGPT = { uri, callback ->
                     scope.launch {
@@ -1518,6 +1632,7 @@ private fun JarvisScreen(
     onVisualModeConsumed: () -> Unit,
     pendingAction: JarvisAction?,
     onSend: (String, Uri?, Boolean, (String) -> Unit) -> Unit,
+    onConversationLoaded: (List<Pair<String, String>>) -> Unit,
     onFileSelected: (Uri, (String) -> Unit) -> Unit,
     onImportChatGPT: (Uri, (String) -> Unit) -> Unit,
     onSpeak: (String) -> Unit,
@@ -1552,7 +1667,50 @@ private fun JarvisScreen(
     var input by remember { mutableStateOf("") }
     var selectedImage by remember { mutableStateOf<Uri?>(null) }
     val appContext = LocalContext.current
-    val messages = remember { mutableStateListOf(ChatMessage("JARVIS is online. Ask me anything.", false)) }
+    val loadedChatSessions = remember { JarvisChatHistoryStore.load(appContext) }
+    val savedChats = remember {
+        mutableStateListOf<JarvisSavedChat>().apply { addAll(loadedChatSessions) }
+    }
+    val initialChat = remember { loadedChatSessions.firstOrNull() }
+    var activeChatId by remember { mutableStateOf(initialChat?.id ?: UUID.randomUUID().toString()) }
+    val messages = remember {
+        mutableStateListOf<ChatMessage>().apply {
+            addAll(initialChat?.messages ?: listOf(ChatMessage("JARVIS is online. Ask me anything.", false)))
+        }
+    }
+    val historyFingerprint = messages.joinToString("\\u001F") {
+        (if (it.fromUser) "U:" else "J:") + it.text
+    }
+    LaunchedEffect(activeChatId, historyFingerprint) {
+        val updatedSessions = JarvisChatHistoryStore.save(appContext, activeChatId, messages.toList())
+        savedChats.clear()
+        savedChats.addAll(updatedSessions)
+    }
+    LaunchedEffect(Unit) {
+        onConversationLoaded(conversationPairsFromChat(messages.toList()))
+    }
+    val drawerState = rememberDrawerState(DrawerValue.Closed)
+    val drawerScope = rememberCoroutineScope()
+    var drawerOpen by remember { mutableStateOf(false) }
+    fun startNewChat() {
+        activeChatId = UUID.randomUUID().toString()
+        messages.clear()
+        messages.add(ChatMessage("JARVIS is online. Ask me anything.", false))
+        input = ""
+        selectedImage = null
+        onConversationLoaded(emptyList())
+    }
+
+    fun openSavedChat(chat: JarvisSavedChat) {
+        activeChatId = chat.id
+        messages.clear()
+        messages.addAll(chat.messages)
+        input = ""
+        selectedImage = null
+        onConversationLoaded(conversationPairsFromChat(chat.messages))
+        drawerScope.launch { drawerState.close() }
+    }
+
     val messageListState = rememberLazyListState()
     LaunchedEffect(messages.size) {
         if (messages.isNotEmpty()) messageListState.animateScrollToItem(messages.lastIndex)
@@ -1833,9 +1991,87 @@ private fun JarvisScreen(
                 onEnd = { stopVoiceSession() }
             )
         } else {
+        ModalNavigationDrawer(
+            drawerState = drawerState,
+            gesturesEnabled = !voiceOnlyMode,
+            drawerContent = {
+                ModalDrawerSheet(
+                    drawerContainerColor = Color(0xFF09131D),
+                    drawerContentColor = Color(0xFFE8F4F8)
+                ) {
+                    Column(Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 14.dp)) {
+                        Text("J.A.R.V.I.S", color = Color(0xFF83E8BB),
+                            style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold,
+                            letterSpacing = 2.sp, modifier = Modifier.padding(start = 8.dp, top = 8.dp))
+                        Text("YOUR ASSISTANT", color = Color(0xFF7895A7),
+                            style = MaterialTheme.typography.labelSmall, letterSpacing = 1.5.sp,
+                            modifier = Modifier.padding(start = 8.dp, bottom = 16.dp))
+                        NavigationDrawerItem(
+                            label = { Text("＋  New chat", fontWeight = FontWeight.SemiBold) },
+                            selected = false,
+                            onClick = {
+                                startNewChat()
+                                drawerScope.launch { drawerState.close() }
+                            },
+                            colors = NavigationDrawerItemDefaults.colors(
+                                unselectedContainerColor = Color(0xFF10271F),
+                                unselectedTextColor = Color(0xFF9BEBC0)
+                            )
+                        )
+                        HorizontalDivider(color = Color(0xFF203746), modifier = Modifier.padding(vertical = 12.dp))
+                        Text("HISTORY", color = Color(0xFF7895A7),
+                            style = MaterialTheme.typography.labelSmall, letterSpacing = 1.4.sp,
+                            modifier = Modifier.padding(start = 12.dp, bottom = 8.dp))
+                        if (savedChats.isEmpty()) {
+                            Text("Your chats will appear here.",
+                                color = Color(0xFF8AA0AE), style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp))
+                        } else {
+                            LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
+                                items(savedChats, key = { it.id }) { chat ->
+                                    NavigationDrawerItem(
+                                        label = {
+                                            Text(chat.title, maxLines = 2,
+                                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                                        },
+                                        selected = chat.id == activeChatId,
+                                        onClick = { openSavedChat(chat) },
+                                        colors = NavigationDrawerItemDefaults.colors(
+                                            selectedContainerColor = Color(0xFF17372D),
+                                            selectedTextColor = Color(0xFF9DEBC0),
+                                            unselectedTextColor = Color(0xFFD6E2E8)
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                        HorizontalDivider(color = Color(0xFF203746), modifier = Modifier.padding(vertical = 10.dp))
+                        NavigationDrawerItem(
+                            label = { Text("Settings") },
+                            selected = false,
+                            onClick = {
+                                showSettings = true
+                                drawerScope.launch { drawerState.close() }
+                            },
+                            colors = NavigationDrawerItemDefaults.colors(
+                                unselectedTextColor = Color(0xFFD6E2E8)
+                            )
+                        )
+                    }
+                }
+            }
+        ) {
         Scaffold(
             topBar = {
                 TopAppBar(
+                    navigationIcon = {
+                        if (!voiceOnlyMode) {
+                            IconButton(onClick = { drawerScope.launch { drawerState.open() } }) {
+                                Icon(Icons.Default.Menu, contentDescription = "Open history and settings",
+                                    tint = accentColor)
+                            }
+                        }
+                    },
                     title = {
                         Column {
                             Text("J.A.R.V.I.S", color = accentColor, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
@@ -1856,7 +2092,6 @@ private fun JarvisScreen(
                         if (voiceSessionActive) {
                             TextButton(onClick = { stopVoiceSession() }) { Text("End session") }
                         }
-                        if (!voiceOnlyMode) TextButton(onClick = { showSettings = true }) { Text("Settings") }
                     },
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = screenBackground)
                 )
@@ -2115,6 +2350,7 @@ private fun JarvisScreen(
             }
         }
 
+        }
         if (showSettings) {
             androidx.compose.ui.window.Dialog(onDismissRequest = { showSettings = false }) {
                 Surface(
