@@ -20,6 +20,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -151,7 +152,9 @@ private fun containsPersianScript(text: String): Boolean =
 class InterpreterActivity : ComponentActivity() {
     private val activityScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var captureJob: Job? = null
-    private val cloudSpeechPlayer by lazy(LazyThreadSafetyMode.NONE) { JarvisCloudSpeechPlayer(this) }
+    private var dictationJob: Job? = null
+    private var pendingDictation: (() -> Unit)? = null
+    private var pendingDictationFailure: ((String) -> Unit)? = null
     private var tts: TextToSpeech? = null
     private var ttsReady = false
     private var interpreterGeneration = 0
@@ -173,10 +176,12 @@ class InterpreterActivity : ComponentActivity() {
                 background = InterpreterDark,
                 surface = InterpreterPanel
             )) {
-                InterpreterScreen(
-                    onStart = { partnerLanguageName, onTurn, status, error ->
-                        startAutomaticConversation(partnerLanguageName, onTurn, status, error)
+                SelectionContainer {
+                    InterpreterScreen(
+                    onStart = { partnerLanguageName, speakTranslations, onTurn, status, error ->
+                        startAutomaticConversation(partnerLanguageName, speakTranslations, onTurn, status, error)
                     },
+                    onDictate = { success, failure -> beginQuickDictation(success, failure) },
                     onTranslateText = { text, targetLanguage, onSuccess, onFailure ->
                         activityScope.launch {
                             try {
@@ -189,13 +194,15 @@ class InterpreterActivity : ComponentActivity() {
                         }
                     },
                     onStop = { stopAudio() }
-                )
+                    )
+                }
             }
         }
     }
 
     private fun startAutomaticConversation(
         partnerLanguageName: String,
+        speakTranslations: Boolean,
         onTurn: InterpreterTurnCallback,
         status: InterpreterStatusCallback,
         error: InterpreterErrorCallback
@@ -232,23 +239,20 @@ class InterpreterActivity : ComponentActivity() {
                         if (result.sourceText.isBlank()) continue
                         onTurn(result.source.name, result.sourceText, result.target.name, result.text)
 
-                        status("Speaking " + result.target.name + "…")
-                        try {
-                            speakAndWait(result.text, result.target)
-                            delay(300)
-                        } catch (cancelled: CancellationException) {
-                            throw cancelled
-                        } catch (voiceFailure: Exception) {
-                            JarvisErrorReporter.report(
-                                this@InterpreterActivity,
-                                "Live translator speech output",
-                                voiceFailure,
-                                "Check the cloud voice provider and the Android voice data for the selected language.",
-                                stage = "speech_output"
-                            )
-                            error("Translation ready • speech output unavailable. See JARVIS diagnostics for the cause.")
-                            delay(500)
+                        if (speakTranslations) {
+                            status("Translation ready • speaking " + result.target.name)
+                            try {
+                                speakWithAndroidVoiceAndWait(result.text, result.target)
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (voiceFailure: Exception) {
+                                android.util.Log.w("JARVIS_TRANSLATOR", "Local speech is unavailable for " + result.target.name, voiceFailure)
+                                error("The translation is shown on screen, but this phone does not have a working " + result.target.name + " voice. Turn off spoken translations to keep using text.")
+                            }
+                        } else {
+                            status("Translation ready • read the text below")
                         }
+                        delay(300)
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (failure: Exception) {
@@ -308,25 +312,6 @@ class InterpreterActivity : ComponentActivity() {
         return AutoTranslation(source, target, translated.sourceText, translation)
     }
 
-    private suspend fun speakAndWait(text: String, language: InterpreterLanguage) {
-        try {
-            val audio = CloudAiClient.synthesizeSpeech(text)
-            if (cloudSpeechPlayer.play(audio, speed = 1.15f)) return
-            android.util.Log.w("JARVIS_TRANSLATOR", "Cloud voice playback failed; trying Android TTS.")
-        } catch (cloudFailure: Exception) {
-            if (cloudFailure is CancellationException) throw cloudFailure
-            JarvisErrorReporter.report(
-                this@InterpreterActivity,
-                "Live translator cloud speech",
-                cloudFailure,
-                "Check the xKiro speech endpoint, its free voice allowance, and the Worker configuration. JARVIS will try Android TTS as a fallback.",
-                stage = "cloud_speech"
-            )
-            android.util.Log.w("JARVIS_TRANSLATOR", "Cloud voice generation failed; trying Android TTS.", cloudFailure)
-        }
-        speakWithAndroidVoiceAndWait(text, language)
-    }
-
     private suspend fun speakWithAndroidVoiceAndWait(text: String, language: InterpreterLanguage) {
         val engine = tts ?: throw IllegalStateException("The Android speech service is not ready.")
         var waitMs = 0
@@ -336,11 +321,18 @@ class InterpreterActivity : ComponentActivity() {
         }
         if (!ttsReady) throw IllegalStateException("The Android speech service is still loading.")
 
-        val locale = Locale.forLanguageTag(language.tag)
-        if (engine.isLanguageAvailable(locale) < TextToSpeech.LANG_AVAILABLE ||
-            engine.setLanguage(locale) < TextToSpeech.LANG_AVAILABLE) {
-            throw IllegalStateException("No installed " + language.name + " voice is available on this phone.")
+        val locale = listOf(
+            Locale.forLanguageTag(language.tag),
+            Locale.forLanguageTag(language.whisperCode)
+        ).distinct().firstOrNull { candidate ->
+            candidate.language.isNotBlank() &&
+                engine.isLanguageAvailable(candidate) >= TextToSpeech.LANG_AVAILABLE
+        } ?: throw IllegalStateException("No installed " + language.name + " voice is available on this phone.")
+        if (engine.setLanguage(locale) < TextToSpeech.LANG_AVAILABLE) {
+            throw IllegalStateException("The installed " + language.name + " voice could not be selected.")
         }
+        engine.setSpeechRate(0.95f)
+        engine.setPitch(1.0f)
 
         val utteranceId = "jarvis-interpreter-" + System.nanoTime()
         suspendCancellableCoroutine<Unit> { continuation ->
@@ -378,12 +370,41 @@ class InterpreterActivity : ComponentActivity() {
         }
     }
 
+    private fun beginQuickDictation(onSuccess: (String) -> Unit, onFailure: (String) -> Unit) {
+        if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            pendingDictationFailure = onFailure
+            pendingDictation = { beginQuickDictation(onSuccess, onFailure) }
+            requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), 7301)
+            return
+        }
+
+        dictationJob?.cancel()
+        dictationJob = activityScope.launch {
+            try {
+                val wav = JarvisAudioCapture.captureTurn(this@InterpreterActivity)
+                    ?: throw IllegalStateException("I didn't hear speech. Tap Speak to type and try again.")
+                // No language is forced here. Whisper detects spoken English, Farsi/Dari,
+                // and other supported languages automatically, including varied accents.
+                val transcript = CloudAiClient.transcribeWav(wav, languageCode = null).trim()
+                if (transcript.isBlank()) throw IllegalStateException("No words were recognized. Please speak a full sentence.")
+                onSuccess(transcript)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                onFailure(failure.message ?: "Voice typing failed. Please try again.")
+            } finally {
+                dictationJob = null
+            }
+        }
+    }
+
     private fun stopAudio(notify: Boolean = true) {
         interpreterGeneration++
         pendingConversationStart = null
         captureJob?.cancel()
         captureJob = null
-        cloudSpeechPlayer.stop()
+        dictationJob?.cancel()
+        dictationJob = null
         tts?.stop()
         if (notify) onStatus?.invoke("Stopped")
     }
@@ -396,19 +417,31 @@ class InterpreterActivity : ComponentActivity() {
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode != 7301) return
+        val pendingDictationAction = pendingDictation
+        val pendingDictationError = pendingDictationFailure
+        pendingDictation = null
+        pendingDictationFailure = null
         val pending = pendingConversationStart
         pendingConversationStart = null
         if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
-            pending?.invoke()
+            when {
+                pendingDictationAction != null -> pendingDictationAction.invoke()
+                else -> pending?.invoke()
+            }
         } else {
-            onError?.invoke("Microphone permission is required for live translation.")
-            onStatus?.invoke("Ready")
+            pendingDictationError?.invoke("Microphone permission is required for voice typing.")
+            if (pendingDictationAction == null) {
+                onError?.invoke("Microphone permission is required for live translation.")
+                onStatus?.invoke("Ready")
+            }
         }
     }
 
     override fun onDestroy() {
         stopAudio()
-        cloudSpeechPlayer.stop()
+        dictationJob?.cancel()
+        pendingDictation = null
+        pendingDictationFailure = null
         tts?.shutdown()
         tts = null
         activityScope.cancel()
@@ -528,7 +561,8 @@ private fun JarvisTranslatorCore(active: Boolean, processing: Boolean, status: S
 
 @Composable
 private fun InterpreterScreen(
-    onStart: (String, InterpreterTurnCallback, InterpreterStatusCallback, InterpreterErrorCallback) -> Unit,
+    onStart: (String, Boolean, InterpreterTurnCallback, InterpreterStatusCallback, InterpreterErrorCallback) -> Unit,
+    onDictate: ((String) -> Unit, (String) -> Unit) -> Unit,
     onTranslateText: (String, String, (String) -> Unit, (String) -> Unit) -> Unit,
     onStop: () -> Unit
 ) {
@@ -542,6 +576,8 @@ private fun InterpreterScreen(
     var saveTranscript by remember { mutableStateOf(false) }
     var selectedPartnerLanguage by remember { mutableStateOf("Afghan Dari") }
     var showPartnerLanguageMenu by remember { mutableStateOf(false) }
+    var speakTranslations by remember { mutableStateOf(false) }
+    var quickDictating by remember { mutableStateOf(false) }
     var quickSourceText by remember { mutableStateOf("") }
     var quickTargetLanguage by remember { mutableStateOf("Afghan Dari") }
     var quickTranslation by remember { mutableStateOf("") }
@@ -633,12 +669,24 @@ private fun InterpreterScreen(
                         }
                     }
                 }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Speak translations aloud", color = Color.White, fontSize = 13.sp)
+                        Text("Off by default. Read every translation on screen.", color = Color(0xFF9CB3C3), fontSize = 10.sp)
+                    }
+                    Switch(checked = speakTranslations, onCheckedChange = { speakTranslations = it })
+                }
                 Button(
                     onClick = {
                         error = ""
                         running = true
                         onStart(
                             selectedPartnerLanguage,
+                            speakTranslations,
                             { fromLanguage, heard, toLanguage, translated ->
                                 sourceLanguage = fromLanguage
                                 sourceText = heard
@@ -694,7 +742,7 @@ private fun InterpreterScreen(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text("QUICK TEXT TRANSLATION", color = InterpreterCyan, fontSize = 11.sp, letterSpacing = 1.5.sp, fontWeight = FontWeight.Bold)
-                Text("Translate typed text without starting the microphone.", color = Color(0xFFB3C4D0), fontSize = 12.sp)
+                Text("Type or speak the words you want translated. Voice typing detects the spoken language automatically.", color = Color(0xFFB3C4D0), fontSize = 12.sp)
                 OutlinedTextField(
                     value = quickSourceText,
                     onValueChange = { quickSourceText = it.take(2500) },
@@ -703,6 +751,27 @@ private fun InterpreterScreen(
                     minLines = 3,
                     maxLines = 6
                 )
+                OutlinedButton(
+                    onClick = {
+                        quickDictating = true
+                        quickTranslationError = ""
+                        onDictate(
+                            { words ->
+                                quickSourceText = if (quickSourceText.isBlank()) words else quickSourceText.trimEnd() + " " + words
+                                quickDictating = false
+                            },
+                            { message ->
+                                quickTranslationError = message
+                                quickDictating = false
+                            }
+                        )
+                    },
+                    enabled = !quickDictating,
+                    modifier = Modifier.fillMaxWidth().height(46.dp),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Text(if (quickDictating) "LISTENING • SPEAK NOW" else "SPEAK TO TYPE")
+                }
                 OutlinedTextField(
                     value = quickTargetLanguage,
                     onValueChange = { quickTargetLanguage = it.take(100) },
@@ -755,7 +824,7 @@ private fun InterpreterScreen(
                 Text(sourceText.ifBlank { "JARVIS will show the recognized speech here." }, color = Color.White, fontSize = 15.sp)
                 HorizontalDivider(color = Color(0xFF2B4355))
                 Text("TRANSLATION • " + targetLanguage, color = InterpreterCyan, fontSize = 10.sp)
-                Text(targetText.ifBlank { "The translation will appear here and play aloud automatically." }, color = Color.White, fontSize = 17.sp)
+                Text(targetText.ifBlank { "The translation will appear here as readable text." }, color = Color.White, fontSize = 17.sp)
             }
         }
 
