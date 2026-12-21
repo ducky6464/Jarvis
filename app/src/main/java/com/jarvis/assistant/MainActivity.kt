@@ -1752,8 +1752,8 @@ private fun JarvisScreen(
         }
     }
 
-    startVoiceSession = { initialCommand ->
-        if (voiceSessionActive) return
+    startVoiceSession = session@{ initialCommand ->
+        if (voiceSessionActive) return@session
         voiceOnlyMode = true
         voiceSessionActive = true
         JarvisVoiceSessionState.active = true
