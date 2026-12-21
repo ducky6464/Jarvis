@@ -840,6 +840,39 @@ open class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 if (isRestrictedTeenToolTarget(appName)) "I can't use app tools to access restricted content."
                 else executeAction(JarvisAction("open_app", appName, false))
             }
+            "search_in_app" -> {
+                val appName = requiredText("app_name", 80)
+                val query = requiredText("query", 160)
+                if (isRestrictedTeenToolTarget(appName) || isRestrictedTeenToolTarget(query)) {
+                    return "I can't use app tools to access restricted content."
+                }
+                val launchResult = executeAction(JarvisAction("open_app", appName, false))
+                if (launchResult != "Action completed.") return launchResult
+                if (!JarvisAccessibilityService.isEnabled()) {
+                    return "Opened $appName, but JARVIS needs its Accessibility service enabled to search the app's visible screen. Enable JARVIS under Android Accessibility settings and try again."
+                }
+                delay(1_200)
+                val searchTap = JarvisAccessibilityService.execute("tap_search")
+                if (!searchTap.startsWith("Tapped", ignoreCase = true)) {
+                    return "Opened $appName, but couldn't reach its search control. $searchTap"
+                }
+                delay(450)
+                val typeResult = JarvisAccessibilityService.execute("type", query)
+                if (!typeResult.startsWith("Entered", ignoreCase = true)) {
+                    return "Opened $appName and reached search, but couldn't enter the query. $typeResult"
+                }
+                delay(250)
+                val submitResult = JarvisAccessibilityService.execute("submit_search")
+                if (!submitResult.startsWith("Submitted", ignoreCase = true)) {
+                    return "Entered the query in $appName, but couldn't submit the search. $submitResult"
+                }
+                delay(1_100)
+                val visible = JarvisScreenContext.snapshot().take(4_500)
+                if (visible.isBlank()) {
+                    return "Searched for '$query' in $appName. Android has not exposed the results text yet, so I cannot safely choose a profile."
+                }
+                "Searched for '$query' in $appName. These are the visible results for me to inspect: $visible"
+            }
             "open_website" -> {
                 val address = requiredText("url", 2048)
                 if (isRestrictedTeenToolTarget(address)) return "I can't use browser tools to access restricted content."
