@@ -622,7 +622,7 @@ open class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         val toolMessages = org.json.JSONArray()
         val responseMode = if (fastVoice) "voice" else null
         var nextRoundImageData: String? = null
-        for (step in 0 until 4) {
+        for (step in 0 until 8) {
             val imageForRound = if (step == 0) imageData else nextRoundImageData
             nextRoundImageData = null
             val response = CloudAiClient.replyWithTools(
@@ -776,24 +776,7 @@ open class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 require(action in allowed) { "That screen action is not supported." }
                 if (action in setOf("tap", "type")) require(value.isNotBlank()) { "The screen action needs a visible label or text." }
                 JarvisAccessibilityService.execute(action, value)
-            }
-            "search_snapchat" -> {
-                val query = requiredText("query", 120)
-                if (isRestrictedTeenToolTarget(query)) return "I can't search for restricted content."
-                val contentType = args.optString("content_type").trim().lowercase(Locale.ROOT)
-                val actionType = when (contentType) {
-                    "account" -> "snapchat_account_search"
-                    "story" -> "snapchat_story_search"
-                    else -> throw IllegalArgumentException("Choose account or story search.")
-                }
-                executeAction(JarvisAction(actionType, query, false))
-            }
-            "open_snapchat_profile" -> {
-                val username = requiredText("username", 40).removePrefix("@")
-                require(Regex("""^[a-zA-Z0-9._-]{3,40}$""").matches(username)) { "That Snapchat username is not valid." }
-                executeAction(JarvisAction("snapchat_profile", username, false))
-            }
-            "open_phone_dialer" -> {
+            }            "open_phone_dialer" -> {
                 val phoneNumber = args.optString("phone_number").trim().take(40)
                 require(phoneNumber.isBlank() || Regex("""^\+?[0-9 ()-]{3,40}$""").matches(phoneNumber)) {
                     "That phone number is not valid."
@@ -1149,27 +1132,7 @@ open class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     val uri = Uri.parse("https://www.google.com/maps/dir/?api=1&destination=" + Uri.encode(action.value))
                     startActivity(Intent(Intent.ACTION_VIEW, uri))
                 }
-                "open_accessibility_settings" -> startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-                "snapchat_story_search" -> {
-                    if (!JarvisAccessibilityService.isEnabled()) {
-                        startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-                        return "Enable JARVIS screen control in Android Accessibility settings, then repeat: search Snapchat Stories for \${action.value}."
-                    }
-                    return JarvisAccessibilityService.execute("snapchat_story_search", action.value)
-                }
-                "snapchat_account_search" -> {
-                    if (!JarvisAccessibilityService.isEnabled()) {
-                        startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-                        return "Enable JARVIS screen control in Android Accessibility settings, then repeat: search Snapchat for ${action.value}."
-                    }
-                    return JarvisAccessibilityService.execute("snapchat_account_search", action.value)
-                }
-                "snapchat_profile" -> {
-                    val username = action.value.removePrefix("@")
-                    if (!username.matches(Regex("""[a-zA-Z0-9._-]{3,40}"""))) return "That Snapchat username is invalid."
-                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.snapchat.com/add/$username")))
-                }
-                "screen_control" -> {
+                "open_accessibility_settings" -> startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))                "screen_control" -> {
                     if (!JarvisAccessibilityService.isEnabled()) {
                         startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
                         return "Enable JARVIS screen control in Accessibility settings, then repeat your command."
