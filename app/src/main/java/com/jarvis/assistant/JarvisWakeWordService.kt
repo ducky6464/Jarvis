@@ -616,6 +616,28 @@ class JarvisWakeWordService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     companion object {
+        fun restoreAfterVoiceSession(context: android.content.Context, reason: String) {
+            val prefs = context.getSharedPreferences("jarvis_settings", MODE_PRIVATE)
+            if (!prefs.getBoolean("wake_enabled", false)) return
+            val intent = Intent(context, JarvisWakeWordService::class.java).setAction(ACTION_RESUME)
+            runCatching {
+                ContextCompat.startForegroundService(context.applicationContext, intent)
+            }.onFailure { error ->
+                android.util.Log.e("JARVIS_WAKE", "Could not restore wake listener after $reason", error)
+                prefs.edit()
+                    .putString("wake_status", "Error: could not restore wake listener after voice session (${error.javaClass.simpleName})")
+                    .putLong("wake_status_updated_at", System.currentTimeMillis())
+                    .apply()
+                JarvisErrorReporter.report(
+                    context.applicationContext,
+                    "Wake listener recovery",
+                    error,
+                    "Check microphone permission and Android foreground microphone access.",
+                    stage = "voice_session_recovery"
+                )
+            }
+        }
+
         const val ACTION_STOP = "com.jarvis.assistant.STOP_WAKE_LISTENING"
         const val ACTION_PAUSE = "com.jarvis.assistant.PAUSE_WAKE_LISTENING"
         const val ACTION_RESUME = "com.jarvis.assistant.RESUME_WAKE_LISTENING"
