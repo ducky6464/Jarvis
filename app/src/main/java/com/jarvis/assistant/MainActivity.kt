@@ -1595,6 +1595,18 @@ private fun JarvisScreen(
     var showSettings by remember { mutableStateOf(false) }
     var showWakeInfo by remember { mutableStateOf(false) }
     val agePrefs = remember { appContext.getSharedPreferences("jarvis_settings", android.content.Context.MODE_PRIVATE) }
+    var wakeStatus by remember {
+        mutableStateOf(agePrefs.getString("wake_status", "Listener has not started") ?: "Listener has not started")
+    }
+    LaunchedEffect(showSettings, settingsSection) {
+        if (showSettings && settingsSection == "Android") {
+            while (true) {
+                wakeStatus = agePrefs.getString("wake_status", "Listener has not started")
+                    ?: "Listener has not started"
+                delay(750L)
+            }
+        }
+    }
     var ageGroup by remember { mutableStateOf(agePrefs.getString("age_group", "under18") ?: "under18") }
     var ageMenuExpanded by remember { mutableStateOf(false) }
     var settingsSection by remember { mutableStateOf("General") }
@@ -2328,7 +2340,8 @@ private fun JarvisScreen(
                         OutlinedButton(onClick = onAssistantRole, modifier = Modifier.fillMaxWidth()) { Text("Set as default assistant") }
                         OutlinedButton(onClick = onWakeStart, modifier = Modifier.fillMaxWidth()) { Text("Start Hey JARVIS listening") }
                         OutlinedButton(onClick = onWakeStop, modifier = Modifier.fillMaxWidth()) { Text("Stop Hey JARVIS listening") }
-                        Text("Hey JARVIS uses an on-device English wake-word model. It listens for the word JARVIS, then captures your spoken command and sends it for multilingual transcription. It pauses while JARVIS is handling a request or media is playing. Keep the ongoing JARVIS microphone notification visible. Android shows its microphone privacy indicator while listening; this cannot be hidden. Continuous listening uses battery.", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
+                        Text("Wake listener status: $wakeStatus", color = if (wakeStatus.startsWith("Error", true)) Color(0xFFFF9B9B) else Color(0xFF83E8BB), style = MaterialTheme.typography.bodySmall)
+                        Text("Hey JARVIS uses an on-device English keyword model to detect the exact phrase “Hey JARVIS”. Only after detection does JARVIS record the following command and send it for multilingual transcription. It pauses during an active JARVIS request. Keep the ongoing microphone notification visible. The microphone privacy indicator appears while Android is actively providing microphone input. Continuous listening uses battery.", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
                         OutlinedButton(onClick = { showWakeInfo = true; showSettings = false }, modifier = Modifier.fillMaxWidth()) { Text("Hey JARVIS information") }
 
                         
@@ -2365,7 +2378,7 @@ private fun JarvisScreen(
             AlertDialog(
                 onDismissRequest = { showWakeInfo = false },
                 title = { Text("Hey JARVIS") },
-                text = { Text("Start hands-free listening in Settings. JARVIS keeps a visible microphone notification while listening. Say “Hey JARVIS” followed by a command. Listening can use battery and depends on the speech recognition service installed on your phone. You can stop it from Settings or the notification.") },
+                text = { Text("Start hands-free listening in Settings. JARVIS uses an on-device English keyword model to detect “Hey JARVIS”. After detection, it records your command and sends it for multilingual transcription. The ongoing notification and Settings status show the listener state. You can stop listening from Settings or the notification.") },
                 confirmButton = { TextButton(onClick = { showWakeInfo = false }) { Text("OK") } }
             )
         }
