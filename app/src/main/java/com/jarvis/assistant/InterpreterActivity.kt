@@ -212,7 +212,7 @@ class InterpreterActivity : ComponentActivity() {
 
         if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             pendingConversationStart = {
-                startAutomaticConversation(partnerLanguageName, onTurn, status, error)
+                startAutomaticConversation(partnerLanguageName, speakTranslations, onTurn, status, error)
             }
             status("Allow microphone access to start the live translator.")
             requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), 7301)
