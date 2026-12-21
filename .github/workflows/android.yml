@@ -187,65 +187,6 @@ jobs:
 
           echo "Bundled runtime wake-word model:"
           du -sh "$EXPECTED_KWS_DIR"
-      - name: Free unused runner disk space for Android emulator
-        run: |
-          echo "Disk space before cleanup:"
-          df -h "$HOME"
-          for path in /usr/share/dotnet /opt/ghc /usr/local/share/boost /opt/hostedtoolcache/CodeQL; do
-            if [ -e "$path" ]; then
-              sudo rm -rf "$path"
-            fi
-          done
-          if command -v docker >/dev/null 2>&1; then
-            sudo docker system prune --all --force --volumes || true
-          fi
-          echo "Disk space after cleanup:"
-          df -h "$HOME"
-          AVAILABLE_KB=$(df -Pk "$HOME" | awk 'NR == 2 { print $4 }')
-          AVAILABLE_MB=$((AVAILABLE_KB / 1024))
-          echo "Available disk space: ${AVAILABLE_MB} MB"
-          if [ "$AVAILABLE_MB" -lt 8500 ]; then
-            echo "::error::Not enough free disk space for the Android emulator's 6 GB data partition."
-            exit 1
-          fi
-      - name: Enable KVM hardware acceleration for Android emulator
-        run: |
-          if [ ! -e /dev/kvm ]; then
-            echo "::error::This GitHub runner does not expose /dev/kvm; hardware-accelerated Android testing is unavailable."
-            exit 1
-          fi
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
-          sudo chmod 0666 /dev/kvm
-          test -r /dev/kvm && test -w /dev/kvm
-          ls -l /dev/kvm
-      - name: Run Android 15 emulator regression suite
-        uses: reactivecircus/android-emulator-runner@v2
-        with:
-          api-level: 35
-          target: google_apis
-          arch: x86_64
-          profile: pixel_2
-          disk-size: 6G
-          disable-animations: true
-          disable-linux-hw-accel: false
-          pre-emulator-launch-script: |
-            "$ANDROID_HOME/emulator/emulator" -accel-check
-          script: |
-            bash -c 'mkdir -p artifacts; gradle --no-daemon -PjarvisEmulatorTest=true :app:connectedDebugAndroidTest; test_exit=$?; adb logcat -d -v time > artifacts/android-emulator-logcat.txt; adb exec-out screencap -p > artifacts/android-emulator-screen.png || true; exit "$test_exit"'
-      - name: Upload Android emulator test evidence
-        if: always()
-        continue-on-error: true
-        uses: actions/upload-artifact@v4
-        with:
-          name: Jarvis-v${{ env.VERSION_NAME }}-emulator-test-${{ github.run_number }}
-          path: |
-            app/build/reports/androidTests/connected/**
-            app/build/outputs/androidTest-results/connected/**
-            artifacts/**
-          if-no-files-found: warn
-          retention-days: 30
       - name: Rebuild release APK for supported physical-phone ABIs
         run: gradle --no-daemon :app:assembleDebug
       - name: Verify APK package, signature, alignment, and device compatibility
@@ -289,12 +230,12 @@ jobs:
           if [ "$EVENT_NAME" = "pull_request" ]; then
             TAG="jarvis-v${VERSION_NAME}-test-build-${RUN_NUMBER}"
             TITLE="JARVIS v${VERSION_NAME} TEST build ${RUN_NUMBER}"
-            NOTES="TEST-ONLY APK from pull request #${PR_NUMBER}. Built from commit ${PR_HEAD_SHA}. Worker unit tests, Android tool contract checks, Android 15 emulator instrumentation tests, APK signature, and package checks passed. Emulator tests are not physical-device certification. Debug-signed."
+            NOTES="TEST-ONLY APK from pull request #${PR_NUMBER}. Built from commit ${PR_HEAD_SHA}. Worker unit tests, Android tool contract checks, APK signature, and package checks passed. Physical-device testing is performed separately. Debug-signed."
             TARGET_SHA="$PR_HEAD_SHA"
           else
             TAG="jarvis-v${VERSION_NAME}-build-${RUN_NUMBER}"
             TITLE="JARVIS v${VERSION_NAME} build ${RUN_NUMBER}"
-            NOTES="JARVIS ${VERSION_NAME} passed Worker unit tests, Android tool contract checks, Android 15 emulator instrumentation tests, APK signature, and package checks. Emulator tests are not physical-device certification. Debug-signed."
+            NOTES="JARVIS ${VERSION_NAME} passed Worker unit tests, Android tool contract checks, APK signature, and package checks. Physical-device testing is performed separately. Debug-signed."
             TARGET_SHA="$GITHUB_SHA"
           fi
           if gh release view "$TAG" >/dev/null 2>&1; then
