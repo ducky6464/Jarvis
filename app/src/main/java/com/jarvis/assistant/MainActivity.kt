@@ -1525,43 +1525,26 @@ open class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private fun speakWithCallback(text: String, onComplete: () -> Unit) {
         val generation = ++speechGeneration
         activeSpeechJob?.cancel()
+        activeSpeechJob = null
         cloudSpeechPlayer.stop()
-        activeSpeechJob = scope.launch {
-            if (generation != speechGeneration) return@launch
-            val voicePrefs = getSharedPreferences("jarvis_settings", MODE_PRIVATE)
-            val speed = voicePrefs.getFloat("speech_rate", 1.1f)
-            val cloudSpoken = try {
-                val audio = CloudAiClient.synthesizeSpeech(text)
-                if (generation != speechGeneration) return@launch
-                cloudSpeechPlayer.play(audio, speed)
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (error: Exception) {
-                android.util.Log.w("JARVIS", "xKiro voice failed; using Android speech fallback.", error)
-                false
-            }
-            if (generation != speechGeneration) return@launch
-            if (cloudSpoken) {
-                onComplete()
-                return@launch
-            }
 
-            // Android's installed speech engine remains available if the online voice fails.
-            val guardedCompletion = { if (generation == speechGeneration) onComplete() }
-            val utteranceId = "jarvis-voice-fallback-" + (++speechUtteranceSequence)
-            if (!ttsReady && !ttsFailed) {
-                pendingSpeech = text
-                pendingSpeechUtteranceId = utteranceId
-                pendingSpeechCallbacks[utteranceId] = guardedCompletion
-            } else if (ttsReady) {
-                pendingSpeechCallbacks[utteranceId] = guardedCompletion
-                if (speakNow(text, utteranceId) != TextToSpeech.SUCCESS) {
-                    pendingSpeechCallbacks.remove(utteranceId)
-                    guardedCompletion()
-                }
-            } else {
+        // Use Android's installed English voice directly. The previous cloud voice
+        // had no documented voice-selection option and was overriding the UK TTS
+        // preference, so users heard an unpredictable accent instead.
+        val guardedCompletion = { if (generation == speechGeneration) onComplete() }
+        val utteranceId = "jarvis-local-voice-" + (++speechUtteranceSequence)
+        if (!ttsReady && !ttsFailed) {
+            pendingSpeech = text
+            pendingSpeechUtteranceId = utteranceId
+            pendingSpeechCallbacks[utteranceId] = guardedCompletion
+        } else if (ttsReady) {
+            pendingSpeechCallbacks[utteranceId] = guardedCompletion
+            if (speakNow(text, utteranceId) != TextToSpeech.SUCCESS) {
+                pendingSpeechCallbacks.remove(utteranceId)
                 guardedCompletion()
             }
+        } else {
+            guardedCompletion()
         }
     }
 
@@ -1580,24 +1563,25 @@ open class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         return "Speaking: $text"
     }
 
-    private fun applyBritishVoiceIfAvailable() {
+    private fun applyStandardEnglishVoiceIfAvailable() {
         val engine = tts ?: return
-        val britishVoice = engine.voices
-            ?.filter { it.locale.language == "en" && it.locale.country == "GB" }
+        val englishVoice = engine.voices
+            ?.filter { it.locale.language == "en" && it.locale.country == "US" && !it.isNetworkConnectionRequired }
             ?.maxByOrNull { it.quality }
-        if (britishVoice != null) engine.voice = britishVoice
+            ?: engine.voices
+                ?.filter { it.locale.language == "en" && it.locale.country == "US" }
+                ?.maxByOrNull { it.quality }
+        if (englishVoice != null) engine.voice = englishVoice
     }
 
     private fun speakNow(text: String, utteranceId: String = "jarvis-reply"): Int {
         val engine = tts ?: return TextToSpeech.ERROR
         val voicePrefs = getSharedPreferences("jarvis_settings", MODE_PRIVATE)
-        engine.setSpeechRate(voicePrefs.getFloat("speech_rate", 1.1f))
-        engine.setPitch(voicePrefs.getFloat("speech_pitch", 0.95f))
-        val tag = if (containsPersianCharacters(text)) "fa-IR"
-            else voicePrefs.getString("speech_language", "en-GB") ?: "en-GB"
-        val locale = Locale.forLanguageTag(tag)
+        engine.setSpeechRate(voicePrefs.getFloat("speech_rate", 1.0f))
+        engine.setPitch(voicePrefs.getFloat("speech_pitch", 1.0f))
+        val locale = if (containsPersianCharacters(text)) Locale.forLanguageTag("fa-IR") else Locale.US
         if (engine.isLanguageAvailable(locale) >= TextToSpeech.LANG_AVAILABLE) engine.language = locale
-        if (locale.language == "en") applyBritishVoiceIfAvailable()
+        if (locale.language == "en") applyStandardEnglishVoiceIfAvailable()
         val volume = Bundle().apply { putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1.0f) }
         return engine.speak(text.take(3000), TextToSpeech.QUEUE_FLUSH, volume, utteranceId)
     }
