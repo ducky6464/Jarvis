@@ -695,8 +695,11 @@ test("normal chat exposes the real Android function tools to the model", async (
   assert.ok(names.includes("compose_sms"));
   assert.ok(names.includes("open_file_picker"));
   assert.ok(names.includes("run_phrase_shortcut"));
-  assert.ok(names.includes("search_snapchat"));
-  assert.ok(names.includes("open_snapchat_profile"));
+  assert.ok(!names.includes("search_snapchat"));
+  assert.ok(!names.includes("open_snapchat_profile"));
+  assert.ok(names.includes("launch_app"));
+  assert.ok(names.includes("get_screen_context"));
+  assert.ok(names.includes("control_screen"));
   assert.ok(names.includes("open_phone_dialer"));
   assert.ok(names.includes("open_android_settings"));
   assert.ok(names.includes("control_connected_pc"));
