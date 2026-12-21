@@ -237,8 +237,6 @@ class JarvisAccessibilityService : AccessibilityService() {
         }
         "tap" -> tapText(value)
         "type" -> enterText(value)
-        "snapchat_story_search" -> searchSnapchatStories(value)
-        "snapchat_account_search" -> searchSnapchatAccounts(value)
         "scroll_up" -> scroll(false)
         "scroll_down" -> scroll(true)
         else -> "That screen-control command is not supported."
@@ -246,54 +244,6 @@ class JarvisAccessibilityService : AccessibilityService() {
 
     private fun global(action: Int, success: String) =
         if (performGlobalAction(action)) success else "Android did not allow that system action."
-
-    private fun searchSnapchatAccounts(query: String): String {
-        val search = query.trim()
-        if (search.isBlank()) return "Tell me the Snapchat username or friend's name to search for."
-        if (search.length > 80) return "That Snapchat search is too long."
-        val launch = packageManager.getLaunchIntentForPackage("com.snapchat.android")
-            ?: return "Snapchat isn't installed."
-        launch.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-        startActivity(launch)
-        Handler(Looper.getMainLooper()).postDelayed({
-            val openedSearch = tapAnyText(listOf("Search", "Search friends", "Find friends", "Add friends"))
-            Handler(Looper.getMainLooper()).postDelayed({
-                if (!openedSearch) tapAnyText(listOf("Search"))
-                Handler(Looper.getMainLooper()).postDelayed({
-                    val result = enterText(search)
-                    if (result.startsWith("I couldn't find a text field")) {
-                        tapAnyText(listOf("Search", "Search friends", "Find friends"))
-                        Handler(Looper.getMainLooper()).postDelayed({ enterText(search) }, 700)
-                    }
-                }, 650)
-            }, 700)
-        }, 1300)
-        return "Opened Snapchat and I'm trying to search for '$search'. Check the results and choose the right friend or account."
-    }
-
-    private fun searchSnapchatStories(query: String): String {
-        val search = query.trim()
-        if (search.isBlank()) return "Tell me what to search for in Snapchat Stories."
-        if (search.length > 120) return "That search is too long."
-        val launch = packageManager.getLaunchIntentForPackage("com.snapchat.android")
-            ?: return "Snapchat isn't installed."
-        launch.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-        startActivity(launch)
-        Handler(Looper.getMainLooper()).postDelayed({
-            tapAnyText(listOf("Stories", "Discover"))
-            Handler(Looper.getMainLooper()).postDelayed({
-                tapAnyText(listOf("Search", "Search stories", "Search for anything"))
-                Handler(Looper.getMainLooper()).postDelayed({
-                    val result = enterText(search)
-                    if (result.startsWith("I couldn't find a text field")) {
-                        tapAnyText(listOf("Search"))
-                        Handler(Looper.getMainLooper()).postDelayed({ enterText(search) }, 700)
-                    }
-                }, 700)
-            }, 900)
-        }, 1400)
-        return "Opened Snapchat. I'm navigating to Stories and trying to search for '$search'. If Snapchat's layout has changed, you may need to finish the search."
-    }
 
     /**
      * The assistant HUD can be the top accessibility window while remaining
@@ -341,12 +291,35 @@ class JarvisAccessibilityService : AccessibilityService() {
         val target = query.trim()
         if (target.isBlank()) return "Tell me which visible button or text to tap."
         val root = targetAppRoot() ?: return "No external app screen is available to JARVIS."
-        val node = root.findAccessibilityNodeInfosByText(target).firstOrNull { it.isVisibleToUser && it.isEnabled }
-            ?: return "I couldn't find '$target' on the current screen."
+
+        // Search both visible text and accessibility descriptions. Many apps expose
+        // their search icon as a content description rather than a text label.
+        val textNode = root.findAccessibilityNodeInfosByText(target)
+            .firstOrNull { it.isVisibleToUser && it.isEnabled }
+        val node = textNode ?: findVisibleNodeByContentDescription(root, target, 0)
+            ?: return "I couldn't find the visible control '$target'. The app may not expose it to Android Accessibility."
+
         var clickable: AccessibilityNodeInfo? = node
         while (clickable != null && !clickable.isClickable) clickable = clickable.parent
         return if ((clickable ?: node).performAction(AccessibilityNodeInfo.ACTION_CLICK)) "Tapped '$target'."
         else "Android couldn't tap '$target'."
+    }
+
+    private fun findVisibleNodeByContentDescription(
+        node: AccessibilityNodeInfo,
+        target: String,
+        depth: Int
+    ): AccessibilityNodeInfo? {
+        if (depth > 20) return null
+        if (node.isVisibleToUser && node.isEnabled &&
+            node.contentDescription?.toString()?.trim()?.equals(target, ignoreCase = true) == true
+        ) return node
+        for (index in 0 until node.childCount) {
+            val child = node.getChild(index) ?: continue
+            val match = findVisibleNodeByContentDescription(child, target, depth + 1)
+            if (match != null) return match
+        }
+        return null
     }
 
     private fun enterText(value: String): String {
@@ -355,8 +328,12 @@ class JarvisAccessibilityService : AccessibilityService() {
         val root = targetAppRoot() ?: return "No external app screen is available to JARVIS."
         val fields = mutableListOf<AccessibilityNodeInfo>()
         collectEditable(root, fields)
-        val field = fields.firstOrNull { it.isFocused } ?: fields.firstOrNull()
-            ?: return "I couldn't find a text field on the current screen."
+        val field = fields.firstOrNull { it.isFocused } ?: fields.singleOrNull()
+            ?: return if (fields.isEmpty()) {
+                "I couldn't find a text field on the current screen."
+            } else {
+                "I found multiple text fields. Tap the intended search field first, then ask me to enter the query."
+            }
         val args = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, value) }
         return if (field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) "Entered the text."
         else "Android wouldn't allow text entry in that field."
