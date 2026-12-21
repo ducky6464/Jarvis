@@ -1657,6 +1657,7 @@ private fun JarvisScreen(
     var emergencyNumber by remember { mutableStateOf(JarvisConnections(appContext).emergencyNumber() ?: "") }
 
     lateinit var startSessionListening: () -> Unit
+    lateinit var startVoiceSession: (String?) -> Unit
 
     fun stopVoiceSession() {
         if (!voiceSessionActive) return
@@ -1692,7 +1693,7 @@ private fun JarvisScreen(
                 thinking = false
                 speaking = false
                 if (voiceSessionActive) startSessionListening()
-                else startVoiceSession()
+                else startVoiceSession(null)
                 return@onSend
             }
             val assistant = assistantMessage(reply)
@@ -1751,7 +1752,7 @@ private fun JarvisScreen(
         }
     }
 
-    fun startVoiceSession(initialCommand: String? = null) {
+    startVoiceSession = { initialCommand ->
         if (voiceSessionActive) return
         voiceOnlyMode = true
         voiceSessionActive = true
@@ -1793,7 +1794,7 @@ private fun JarvisScreen(
 
     LaunchedEffect(voiceSessionStart) {
         if (voiceSessionStart) {
-            startVoiceSession()
+            startVoiceSession(null)
             onVoiceSessionConsumed()
         }
     }
@@ -1806,7 +1807,7 @@ private fun JarvisScreen(
                 if (command.isNotBlank()) {
                     startVoiceSession(command)
                 } else if (assistantOverlay) {
-                    startVoiceSession()
+                    startVoiceSession(null)
                 } else {
                     messages.add(ChatMessage("I heard the wake word, but missed the command. Listening again.", false))
                     startVoiceInput()
@@ -1821,7 +1822,7 @@ private fun JarvisScreen(
             if (assistantOverlay) {
                 startVoiceSession(command.takeIf { it.isNotBlank() })
             } else if (command.isBlank()) {
-                startVoiceSession()
+                startVoiceSession(null)
             } else {
                 messages.add(ChatMessage(command, true))
                 val responseIndex = messages.size
@@ -1868,7 +1869,7 @@ private fun JarvisScreen(
                                 Text(if (visualMode) "Chat" else "Visual")
                             }
                             TextButton(onClick = {
-                                if (voiceSessionActive) voiceOnlyMode = true else startVoiceSession()
+                                if (voiceSessionActive) voiceOnlyMode = true else startVoiceSession(null)
                             }) { Text("Voice Chat") }
                         } else {
                             TextButton(onClick = { voiceOnlyMode = false; visualMode = false }) { Text("Chat") }
