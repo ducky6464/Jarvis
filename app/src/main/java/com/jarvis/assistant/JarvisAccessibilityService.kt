@@ -348,15 +348,12 @@ class JarvisAccessibilityService : AccessibilityService() {
 
     private fun submitSearch(): String {
         val root = targetAppRoot() ?: return "No external app screen is available to JARVIS."
-        val fields = mutableListOf<AccessibilityNodeInfo>()
-        collectEditable(root, fields)
-        val field = fields.firstOrNull { it.isFocused } ?: fields.singleOrNull()
-            ?: return if (fields.isEmpty()) "I couldn't find the search text field."
-                else "I found multiple text fields and cannot safely choose which one to submit."
-        return if (field.performAction(AccessibilityNodeInfo.ACTION_IME_ENTER)) {
+        return if (tapAnyText(listOf("Search", "Go", "Done", "Search users", "Search accounts"))) {
             "Submitted the visible app search."
         } else {
-            "The app's search field did not accept the keyboard Search action."
+            // TikTok and other apps can show live suggestions as text is entered.
+            // Do not fail solely because the app exposes no separate submit button.
+            "The search text was entered. The app did not expose a separate submit button, so inspect its live results."
         }
     }
 
