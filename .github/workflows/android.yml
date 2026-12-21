@@ -233,16 +233,10 @@ jobs:
           pre-emulator-launch-script: |
             "$ANDROID_HOME/emulator/emulator" -accel-check
           script: |
-            mkdir -p artifacts
-            set +e
-            gradle --no-daemon -PjarvisEmulatorTest=true :app:connectedDebugAndroidTest
-            TEST_EXIT=$?
-            set -e
-            adb logcat -d -v time > artifacts/android-emulator-logcat.txt
-            adb exec-out screencap -p > artifacts/android-emulator-screen.png || true
-            exit "$TEST_EXIT"
+            bash -c 'mkdir -p artifacts; gradle --no-daemon -PjarvisEmulatorTest=true :app:connectedDebugAndroidTest; test_exit=$?; adb logcat -d -v time > artifacts/android-emulator-logcat.txt; adb exec-out screencap -p > artifacts/android-emulator-screen.png || true; exit "$test_exit"'
       - name: Upload Android emulator test evidence
         if: always()
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: Jarvis-v${{ env.VERSION_NAME }}-emulator-test-${{ github.run_number }}
