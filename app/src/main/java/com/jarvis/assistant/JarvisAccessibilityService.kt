@@ -236,7 +236,12 @@ class JarvisAccessibilityService : AccessibilityService() {
             "Capturing the current screen. JARVIS will confirm when the image is saved."
         }
         "tap" -> tapText(value)
+        "tap_search" -> if (tapAnyText(listOf(
+            "Search", "Search TikTok", "Search Snapchat", "Search accounts",
+            "Search friends", "Search users", "Explore"
+        ))) "Tapped the visible search control." else "I couldn't find a visible search control in this app."
         "type" -> enterText(value)
+        "submit_search" -> submitSearch()
         "scroll_up" -> scroll(false)
         "scroll_down" -> scroll(true)
         else -> "That screen-control command is not supported."
@@ -279,7 +284,9 @@ class JarvisAccessibilityService : AccessibilityService() {
         val root = targetAppRoot() ?: return false
         for (label in labels) {
             val node = root.findAccessibilityNodeInfosByText(label)
-                .firstOrNull { it.isVisibleToUser && it.isEnabled } ?: continue
+                .firstOrNull { it.isVisibleToUser && it.isEnabled }
+                ?: findVisibleNodeByContentDescription(root, label, 0)
+                ?: continue
             var clickable: AccessibilityNodeInfo? = node
             while (clickable != null && !clickable.isClickable) clickable = clickable.parent
             if ((clickable ?: node).performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true
@@ -337,6 +344,20 @@ class JarvisAccessibilityService : AccessibilityService() {
         val args = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, value) }
         return if (field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) "Entered the text."
         else "Android wouldn't allow text entry in that field."
+    }
+
+    private fun submitSearch(): String {
+        val root = targetAppRoot() ?: return "No external app screen is available to JARVIS."
+        val fields = mutableListOf<AccessibilityNodeInfo>()
+        collectEditable(root, fields)
+        val field = fields.firstOrNull { it.isFocused } ?: fields.singleOrNull()
+            ?: return if (fields.isEmpty()) "I couldn't find the search text field."
+                else "I found multiple text fields and cannot safely choose which one to submit."
+        return if (field.performAction(AccessibilityNodeInfo.ACTION_IME_ENTER)) {
+            "Submitted the visible app search."
+        } else {
+            "The app's search field did not accept the keyboard Search action."
+        }
     }
 
     private fun collectEditable(node: AccessibilityNodeInfo, output: MutableList<AccessibilityNodeInfo>) {
