@@ -226,6 +226,9 @@ class InterpreterActivity : ComponentActivity() {
         sessionHistory.clear()
         partnerLanguage = interpreterLanguageForName(partnerLanguageName)
         val generation = interpreterGeneration
+        // If the selected partner language has no installed TTS voice, keep translating
+        // as text and automatically stop retrying speech on every turn.
+        var canSpeakTranslations = speakTranslations
 
         captureJob = activityScope.launch {
             try {
@@ -239,15 +242,16 @@ class InterpreterActivity : ComponentActivity() {
                         if (result.sourceText.isBlank()) continue
                         onTurn(result.source.name, result.sourceText, result.target.name, result.text)
 
-                        if (speakTranslations) {
+                        if (canSpeakTranslations) {
                             status("Translation ready • speaking " + result.target.name)
                             try {
                                 speakWithAndroidVoiceAndWait(result.text, result.target)
                             } catch (cancelled: CancellationException) {
                                 throw cancelled
                             } catch (voiceFailure: Exception) {
-                                android.util.Log.w("JARVIS_TRANSLATOR", "Local speech is unavailable for " + result.target.name, voiceFailure)
-                                error("The translation is shown on screen, but this phone does not have a working " + result.target.name + " voice. Turn off spoken translations to keep using text.")
+                                canSpeakTranslations = false
+                                android.util.Log.w("JARVIS_TRANSLATOR", "Local speech is unavailable for " + result.target.name + "; continuing with text only", voiceFailure)
+                                status("Translation ready • text only (no installed " + result.target.name + " voice)")
                             }
                         } else {
                             status("Translation ready • read the text below")
