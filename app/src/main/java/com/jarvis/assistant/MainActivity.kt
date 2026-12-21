@@ -2482,16 +2482,18 @@ private fun JarvisVisualModePanel(
                 }
             } else {
                 Column(
-                    Modifier.fillMaxWidth().padding(top = 2.dp, bottom = 6.dp),
+                    Modifier.fillMaxWidth().padding(top = 0.dp, bottom = 2.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    JarvisLivingCore(Modifier.size(222.dp), active = isThinking, compact = false)
+                    // Keep the living core above the conversation without consuming
+                    // most of the available height on smaller phone displays.
+                    JarvisLivingCore(Modifier.size(138.dp), active = isThinking, compact = false)
                     Text(status, color = if (isThinking) Color(0xFF9AF5C5) else Color(0xFF74D7A7),
                         style = MaterialTheme.typography.labelMedium, letterSpacing = 1.7.sp,
-                        modifier = Modifier.padding(top = 2.dp))
-                    Text(if (isThinking) "Processing your request…" else "Ready when you are.",
-                        color = Color(0xFF7C96A5), style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.padding(top = 3.dp))
+                        modifier = Modifier.padding(top = 1.dp))
+                    Text(if (isThinking) "Processing…" else "Ready.",
+                        color = Color(0xFF7C96A5), style = MaterialTheme.typography.labelSmall,
+                        modifier = Modifier.padding(top = 1.dp))
                 }
             }
         }
