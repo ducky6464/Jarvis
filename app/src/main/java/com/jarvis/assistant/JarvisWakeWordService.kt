@@ -51,25 +51,17 @@ class JarvisWakeWordService : Service() {
     @Volatile private var recorder: AudioRecord? = null
     @Volatile private var recordingThread: Thread? = null
     @Volatile private var destroyed = false
+    @Volatile private var foregroundStarted = false
 
     override fun onCreate() {
         super.onCreate()
         updateWakeStatus("Starting wake-word detector")
         createNotificationChannel()
-        val stopIntent = PendingIntent.getService(
-            this, 7402,
-            Intent(this, JarvisWakeWordService::class.java).setAction(ACTION_STOP),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        startForeground(
+            NOTIFICATION_ID,
+            buildWakeNotification("Starting the on-device wake-word detector.")
         )
-        val notification = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_jarvis)
-            .setContentTitle("JARVIS is on standby")
-            .setContentText("Say “Hey JARVIS” to start a voice conversation.")
-            .addAction(R.drawable.ic_jarvis, "Stop", stopIntent)
-            .setOngoing(true)
-            .setCategory(NotificationCompat.CATEGORY_SERVICE)
-            .build()
-        startForeground(NOTIFICATION_ID, notification)
+        foregroundStarted = true
 
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             getSharedPreferences("jarvis_settings", MODE_PRIVATE).edit().putBoolean("wake_enabled", false).apply()
@@ -113,7 +105,13 @@ class JarvisWakeWordService : Service() {
                     config = KeywordSpotterConfig(
                         featConfig = getFeatureConfig(sampleRate = SAMPLE_RATE, featureDim = 80),
                         modelConfig = modelConfig,
-                        keywordsFile = keywordFile
+                        keywordsFile = keywordFile,
+                        keywordsScore = 1.5f,
+                        // A lower acoustic threshold makes the phrase easier to trigger.
+                        // Keep this conservative enough to reduce accidental activations.
+                        keywordsThreshold = 0.15f,
+                        maxActivePaths = 4,
+                        numTrailingBlanks = 2
                     )
                 )
             }.onFailure { failure ->
@@ -183,7 +181,8 @@ class JarvisWakeWordService : Service() {
         }
         val audio = runCatching {
             AudioRecord(
-                MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                // Match sherpa-onnx's Android keyword-spotting sample input source.
+                MediaRecorder.AudioSource.MIC,
                 SAMPLE_RATE,
                 AudioFormat.CHANNEL_IN_MONO,
                 AudioFormat.ENCODING_PCM_16BIT,
@@ -223,6 +222,9 @@ class JarvisWakeWordService : Service() {
             var wakeDetected = false
             var wakeAudioPath: String? = null
             var lastHeartbeatAt = System.currentTimeMillis()
+            var rmsFrameTotal = 0.0
+            var rmsFrameCount = 0
+            var rmsPeak = 0.0
             val workerThread = Thread.currentThread()
             val buffer = ShortArray(FRAME_SAMPLES)
             val recentFrames = ArrayDeque<ShortArray>()
@@ -238,11 +240,32 @@ class JarvisWakeWordService : Service() {
                     if (count == 0) continue
                     val now = System.currentTimeMillis()
                     if (now - lastHeartbeatAt >= 10_000L) {
-                        getSharedPreferences("jarvis_settings", MODE_PRIVATE).edit()
-                            .putLong("wake_status_updated_at", now)
-                            .apply()
+                        val averageRms = if (rmsFrameCount > 0) {
+                            (rmsFrameTotal / rmsFrameCount).toInt()
+                        } else 0
+                        val peakRms = rmsPeak.toInt()
+                        android.util.Log.i(
+                            "JARVIS_WAKE",
+                            "Microphone heartbeat: average frame RMS=$averageRms, peak frame RMS=$peakRms"
+                        )
+                        updateWakeStatus(
+                            "Listening for Hey JARVIS · mic average $averageRms, peak $peakRms"
+                        )
+                        rmsFrameTotal = 0.0
+                        rmsFrameCount = 0
+                        rmsPeak = 0.0
                         lastHeartbeatAt = now
                     }
+                    var sumSquares = 0.0
+                    for (index in 0 until count) {
+                        val sample = buffer[index].toDouble()
+                        sumSquares += sample * sample
+                    }
+                    val frameRms = sqrt(sumSquares / count)
+                    rmsFrameTotal += frameRms
+                    rmsFrameCount += 1
+                    rmsPeak = maxOf(rmsPeak, frameRms)
+
                     val frame = buffer.copyOf(count)
                     recentFrames.addLast(frame)
                     while (recentFrames.size > 18) recentFrames.removeFirst()
@@ -504,11 +527,35 @@ class JarvisWakeWordService : Service() {
         handler.postDelayed(wakeHandoffTimeout, WAKE_HANDOFF_TIMEOUT_MS)
     }
 
+    private fun buildWakeNotification(status: String): android.app.Notification {
+        val stopIntent = PendingIntent.getService(
+            this, 7402,
+            Intent(this, JarvisWakeWordService::class.java).setAction(ACTION_STOP),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_jarvis)
+            .setContentTitle("JARVIS wake-word listener")
+            .setContentText(status.take(110))
+            .addAction(R.drawable.ic_jarvis, "Stop", stopIntent)
+            .setOngoing(true)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .build()
+    }
+
     private fun updateWakeStatus(status: String) {
         getSharedPreferences("jarvis_settings", MODE_PRIVATE).edit()
             .putString("wake_status", status)
             .putLong("wake_status_updated_at", System.currentTimeMillis())
             .apply()
+        if (foregroundStarted && !destroyed) {
+            runCatching {
+                getSystemService(NotificationManager::class.java)
+                    .notify(NOTIFICATION_ID, buildWakeNotification(status))
+            }.onFailure {
+                android.util.Log.w("JARVIS_WAKE", "Could not update wake-listener notification", it)
+            }
+        }
     }
 
     private fun failWakeListener(message: String, error: Throwable? = null) {
