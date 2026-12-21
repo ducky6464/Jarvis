@@ -1600,21 +1600,26 @@ open class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
 
     private fun applyStandardEnglishVoiceIfAvailable() {
         val engine = tts ?: return
-        val englishVoice = engine.voices
-            ?.filter { it.locale.language == "en" && it.locale.country == "US" && !it.isNetworkConnectionRequired }
+        val britishVoice = engine.voices
+            ?.filter { it.locale.language == "en" && it.locale.country == "GB" && !it.isNetworkConnectionRequired }
             ?.maxByOrNull { it.quality }
             ?: engine.voices
-                ?.filter { it.locale.language == "en" && it.locale.country == "US" }
+                ?.filter { it.locale.language == "en" && it.locale.country == "GB" }
                 ?.maxByOrNull { it.quality }
-        if (englishVoice != null) engine.voice = englishVoice
+        if (britishVoice != null) {
+            engine.voice = britishVoice
+        } else {
+            // Keep the requested UK locale even when this engine exposes only its default voice.
+            engine.language = Locale.UK
+        }
     }
 
     private fun speakNow(text: String, utteranceId: String = "jarvis-reply"): Int {
         val engine = tts ?: return TextToSpeech.ERROR
         val voicePrefs = getSharedPreferences("jarvis_settings", MODE_PRIVATE)
-        engine.setSpeechRate(voicePrefs.getFloat("speech_rate", 1.0f))
+        engine.setSpeechRate(voicePrefs.getFloat("speech_rate", 0.92f))
         engine.setPitch(voicePrefs.getFloat("speech_pitch", 1.0f))
-        val locale = if (containsPersianCharacters(text)) Locale.forLanguageTag("fa-IR") else Locale.US
+        val locale = if (containsPersianCharacters(text)) Locale.forLanguageTag("fa-IR") else Locale.UK
         if (engine.isLanguageAvailable(locale) >= TextToSpeech.LANG_AVAILABLE) engine.language = locale
         if (locale.language == "en") applyStandardEnglishVoiceIfAvailable()
         val volume = Bundle().apply { putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1.0f) }
