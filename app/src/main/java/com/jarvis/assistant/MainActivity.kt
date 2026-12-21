@@ -776,7 +776,8 @@ open class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 require(action in allowed) { "That screen action is not supported." }
                 if (action in setOf("tap", "type")) require(value.isNotBlank()) { "The screen action needs a visible label or text." }
                 JarvisAccessibilityService.execute(action, value)
-            }            "open_phone_dialer" -> {
+            }
+            "open_phone_dialer" -> {
                 val phoneNumber = args.optString("phone_number").trim().take(40)
                 require(phoneNumber.isBlank() || Regex("""^\+?[0-9 ()-]{3,40}$""").matches(phoneNumber)) {
                     "That phone number is not valid."
