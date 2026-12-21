@@ -62,6 +62,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -2519,16 +2520,14 @@ private fun JarvisVisualModePanel(
                             Text(if (message.fromUser) "YOU" else "J.A.R.V.I.S",
                                 color = if (message.fromUser) Color(0xFF9BD9B7) else Color(0xFF7CE5AE),
                                 style = MaterialTheme.typography.labelSmall, letterSpacing = 1.2.sp)
-                            Text(message.text, color = Color(0xFFE9F2ED), style = MaterialTheme.typography.bodyMedium,
-                                modifier = Modifier.padding(top = 4.dp))
-                            TextButton(
-                                onClick = {
-                                    val clipboard = appContext.getSystemService(android.content.ClipboardManager::class.java)
-                                    clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("JARVIS message", message.text))
-                                    Toast.makeText(appContext, "Text copied", Toast.LENGTH_SHORT).show()
-                                },
-                                modifier = Modifier.align(Alignment.End)
-                            ) { Text("Copy", color = Color(0xFF8CE7B1), style = MaterialTheme.typography.labelSmall) }
+                            SelectionContainer {
+                                Text(
+                                    message.text,
+                                    color = Color(0xFFE9F2ED),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    modifier = Modifier.padding(top = 4.dp)
+                                )
+                            }
                             message.generatedImage?.let { bitmap ->
                                 Image(
                                     bitmap = bitmap.asImageBitmap(),
