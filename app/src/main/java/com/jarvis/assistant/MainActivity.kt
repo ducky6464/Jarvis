@@ -230,7 +230,8 @@ open class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         utilities = JarvisUtilities(applicationContext)
         refreshNotifications()
         setContent {
-            JarvisScreen(
+            SelectionContainer {
+                JarvisScreen(
                 notifications = notificationLines,
                 visualModeStart = pendingVisualMode,
                 onVisualModeConsumed = { pendingVisualMode = false },
@@ -297,7 +298,8 @@ open class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 onWakeStart = { startWakeListening() },
                 onWakeStop = { stopWakeListening() },
                 assistantOverlay = assistantOverlayMode
-            )
+                )
+            }
         }
     }
 
@@ -2520,14 +2522,12 @@ private fun JarvisVisualModePanel(
                             Text(if (message.fromUser) "YOU" else "J.A.R.V.I.S",
                                 color = if (message.fromUser) Color(0xFF9BD9B7) else Color(0xFF7CE5AE),
                                 style = MaterialTheme.typography.labelSmall, letterSpacing = 1.2.sp)
-                            SelectionContainer {
-                                Text(
-                                    message.text,
-                                    color = Color(0xFFE9F2ED),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    modifier = Modifier.padding(top = 4.dp)
-                                )
-                            }
+                            Text(
+                                message.text,
+                                color = Color(0xFFE9F2ED),
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.padding(top = 4.dp)
+                            )
                             message.generatedImage?.let { bitmap ->
                                 Image(
                                     bitmap = bitmap.asImageBitmap(),
