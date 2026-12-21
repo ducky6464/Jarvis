@@ -1,3 +1,8 @@
+> [!IMPORTANT]
+> **PROPRIETARY SOFTWARE - ALL RIGHTS RESERVED**
+>
+> This repository is published publicly for viewing. Public access does **not** grant permission to copy, modify, use, redistribute, sublicense, or create derivative works from JARVIS. These activities require prior written permission from the copyright holder. See [LICENSE](LICENSE).
+
 # JARVIS Android v0.27.0
 
 JARVIS is a Kotlin + Jetpack Compose Android assistant with a lightweight chat app, a futuristic home dashboard, local phone commands, on-device memory, speech input, and optional spoken replies.
