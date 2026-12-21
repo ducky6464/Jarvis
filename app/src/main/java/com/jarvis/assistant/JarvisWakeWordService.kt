@@ -47,6 +47,7 @@ class JarvisWakeWordService : Service() {
     @Volatile private var commandInProgress = false
     @Volatile private var initializing = false
     private var spotter: KeywordSpotter? = null
+    @Volatile private var verifierSpotter: KeywordSpotter? = null
     @Volatile private var stream: OnlineStream? = null
     @Volatile private var recorder: AudioRecord? = null
     @Volatile private var recordingThread: Thread? = null
@@ -83,45 +84,24 @@ class JarvisWakeWordService : Service() {
         thread(name = "jarvis-kws-init") {
             var loadFailure: Throwable? = null
             val created = runCatching {
-                val type = 1 // English GigaSpeech keyword-spotting model
-                val modelDir = "sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01"
-                val modelConfig = getKwsModelConfig(type = type)!!
-                // The mobile archive uses quantized encoder and joiner files,
-                // while its decoder remains the regular ONNX file. The generic
-                // helper points at the non-mobile joiner name, which is absent.
-                modelConfig.transducer.encoder = "$modelDir/encoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx"
-                modelConfig.transducer.decoder = "$modelDir/decoder-epoch-12-avg-2-chunk-16-left-64.onnx"
-                modelConfig.transducer.joiner = "$modelDir/joiner-epoch-12-avg-2-chunk-16-left-64.int8.onnx"
-                val keywordFile = "$modelDir/jarvis-keywords.txt"
-                listOf(
-                    "encoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx",
-                    "decoder-epoch-12-avg-2-chunk-16-left-64.onnx",
-                    "joiner-epoch-12-avg-2-chunk-16-left-64.int8.onnx",
-                    "tokens.txt",
-                    "jarvis-keywords.txt"
-                ).forEach { fileName -> assets.open("$modelDir/$fileName").use { } }
-                KeywordSpotter(
-                    assetManager = assets,
-                    config = KeywordSpotterConfig(
-                        featConfig = getFeatureConfig(sampleRate = SAMPLE_RATE, featureDim = 80),
-                        modelConfig = modelConfig,
-                        keywordsFile = keywordFile,
-                        keywordsScore = 1.5f,
-                        // A lower acoustic threshold makes the phrase easier to trigger.
-                        // Keep this conservative enough to reduce accidental activations.
-                        keywordsThreshold = 0.15f,
-                        maxActivePaths = 4,
-                        numTrailingBlanks = 2
-                    )
-                )
+                val firstStage = createKeywordSpotter(0.15f)
+                try {
+                    // A second, stricter local pass verifies the same buffered wake audio.
+                    // It is only run after stage one fires, so it adds little standby work.
+                    firstStage to createKeywordSpotter(0.30f)
+                } catch (failure: Throwable) {
+                    firstStage.release()
+                    throw failure
+                }
             }.onFailure { failure ->
                 loadFailure = failure
-                android.util.Log.e("JARVIS_WAKE", "Offline wake-word model initialization failed", failure)
+                android.util.Log.e("JARVIS_WAKE", "Offline wake-word detector initialization failed", failure)
             }.getOrNull()
             handler.post {
                 initializing = false
                 if (destroyed) {
-                    runCatching { created?.release() }
+                    runCatching { created?.first?.release() }
+                    runCatching { created?.second?.release() }
                     return@post
                 }
                 if (created == null) {
@@ -133,11 +113,41 @@ class JarvisWakeWordService : Service() {
                     )
                     return@post
                 }
-                spotter = created
-                updateWakeStatus("Wake-word model loaded")
+                spotter = created.first
+                verifierSpotter = created.second
+                updateWakeStatus("Two-stage on-device wake detector ready")
                 startCaptureWhenReady()
             }
         }
+    }
+
+    private fun createKeywordSpotter(threshold: Float): KeywordSpotter {
+        val modelDir = "sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01"
+        val modelConfig = getKwsModelConfig(type = 1)!!
+        // The mobile archive uses quantized encoder and joiner files, while its decoder remains regular ONNX.
+        modelConfig.transducer.encoder = "$modelDir/encoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx"
+        modelConfig.transducer.decoder = "$modelDir/decoder-epoch-12-avg-2-chunk-16-left-64.onnx"
+        modelConfig.transducer.joiner = "$modelDir/joiner-epoch-12-avg-2-chunk-16-left-64.int8.onnx"
+        val keywordFile = "$modelDir/jarvis-keywords.txt"
+        listOf(
+            "encoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx",
+            "decoder-epoch-12-avg-2-chunk-16-left-64.onnx",
+            "joiner-epoch-12-avg-2-chunk-16-left-64.int8.onnx",
+            "tokens.txt",
+            "jarvis-keywords.txt"
+        ).forEach { fileName -> assets.open("$modelDir/$fileName").use { } }
+        return KeywordSpotter(
+            assetManager = assets,
+            config = KeywordSpotterConfig(
+                featConfig = getFeatureConfig(sampleRate = SAMPLE_RATE, featureDim = 80),
+                modelConfig = modelConfig,
+                keywordsFile = keywordFile,
+                keywordsScore = 1.5f,
+                keywordsThreshold = threshold,
+                maxActivePaths = 4,
+                numTrailingBlanks = 2
+            )
+        )
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -275,7 +285,37 @@ class JarvisWakeWordService : Service() {
                         model.decode(keywordStream)
                         val result = model.getResult(keywordStream).keyword
                         if (result.isNotBlank()) {
+                            // Stage two replays the short, in-memory audio window through a
+                            // stricter local detector. No standby audio is saved or uploaded.
+                            val verifier = verifierSpotter
+                            val confirmed = if (verifier == null) {
+                                false
+                            } else {
+                                val verificationStream = runCatching { verifier.createStream() }.getOrNull()
+                                if (verificationStream == null) {
+                                    false
+                                } else {
+                                    try {
+                                        recentFrames.forEach { recentFrame ->
+                                            val replay = FloatArray(recentFrame.size) { index -> recentFrame[index] / 32768.0f }
+                                            verificationStream.acceptWaveform(replay, sampleRate = SAMPLE_RATE)
+                                            while (verifier.isReady(verificationStream)) verifier.decode(verificationStream)
+                                        }
+                                        verifier.getResult(verificationStream).keyword.isNotBlank()
+                                    } catch (verificationError: Exception) {
+                                        android.util.Log.w("JARVIS_WAKE", "Second-stage wake verification failed", verificationError)
+                                        false
+                                    } finally {
+                                        runCatching { verificationStream.release() }
+                                    }
+                                }
+                            }
+                            if (!confirmed) {
+                                android.util.Log.i("JARVIS_WAKE", "Stage one candidate rejected by stricter local verification.")
+                                break
+                            }
                             commandInProgress = true
+                            android.util.Log.i("JARVIS_WAKE", "Both wake-word detection stages confirmed Hey JARVIS.")
                             // Preserve the rolling audio because the command may have
                             // started before the detector finished confirming "JARVIS".
                             wakeAudioPath = runCatching {
@@ -316,6 +356,8 @@ class JarvisWakeWordService : Service() {
                 if (destroyed) {
                     runCatching { spotter?.release() }
                     spotter = null
+                    runCatching { verifierSpotter?.release() }
+                    verifierSpotter = null
                 }
                 handler.post {
                     if (destroyed) return@post
@@ -609,6 +651,8 @@ class JarvisWakeWordService : Service() {
         if (recordingThread?.isAlive != true) {
             runCatching { spotter?.release() }
             spotter = null
+            runCatching { verifierSpotter?.release() }
+            verifierSpotter = null
         }
         super.onDestroy()
     }
