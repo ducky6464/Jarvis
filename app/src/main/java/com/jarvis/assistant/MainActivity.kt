@@ -522,7 +522,7 @@ open class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         ttsReady = status == TextToSpeech.SUCCESS
         ttsFailed = !ttsReady
         if (ttsReady) {
-            applyBritishVoiceIfAvailable()
+            applyStandardEnglishVoiceIfAvailable()
             tts?.setOnUtteranceProgressListener(object : android.speech.tts.UtteranceProgressListener() {
                 private fun complete(utteranceId: String?) {
                     android.os.Handler(android.os.Looper.getMainLooper()).post {
