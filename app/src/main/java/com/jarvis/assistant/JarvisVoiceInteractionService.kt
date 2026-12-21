@@ -135,6 +135,11 @@ class JarvisVoiceSession(context: Context) : VoiceInteractionSession(context) {
     override fun onHide() {
         super.onHide()
         if (activeSession === this) activeSession = null
+        // Restore hands-free standby even if Android dismisses the voice UI
+        // without the app's normal End voice chat callback running.
+        Handler(Looper.getMainLooper()).postDelayed({
+            JarvisWakeWordService.restoreAfterVoiceSession(context, "assistant session hidden")
+        }, 350L)
     }
 
     override fun onHandleAssist(state: VoiceInteractionSession.AssistState) {
