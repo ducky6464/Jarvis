@@ -118,6 +118,8 @@ jobs:
           python-version: "3.11"
       - name: Verify AI tool declarations have Android implementations
         run: python scripts/verify_android_tool_contract.py
+      - name: Verify complete Hey JARVIS wake-word contract
+        run: python scripts/verify_wakeword_contract.py
       - name: Download JARVIS wake-word model
         run: |
           mkdir -p app/libs app/src/main/assets
