@@ -161,7 +161,12 @@ jobs:
             echo "Failed to generate the Hey JARVIS keyword tokens."
             exit 1
           }
-          grep -Eq ' :2\.0 #0\.2
+          grep -Fq ':2.0 #0.2' "$EXPECTED_KWS_DIR/jarvis-keywords.txt" || {
+            echo "Hey JARVIS keyword tokens are missing the required :2.0 boost and #0.2 trigger threshold."
+            cat "$EXPECTED_KWS_DIR/jarvis-keywords.txt"
+            exit 1
+          }
+          echo "Generated Hey JARVIS keyword tokens with boost=2.0 and threshold=0.2:"
           cat "$EXPECTED_KWS_DIR/jarvis-keywords.txt"
 
           # Keep only files used by JarvisWakeWordService. The full-precision
@@ -252,9 +257,6 @@ jobs:
               --notes "$NOTES" \
               --prerelease
           fi
- "$EXPECTED_KWS_DIR/jarvis-keywords.txt" || {
-            echo "Hey JARVIS keyword tokens are missing the required :2.0 boost and #0.2 trigger threshold."
-            cat "$EXPECTED_KWS_DIR/jarvis-keywords.txt"
             exit 1
           }
           echo "Generated Hey JARVIS keyword tokens with boost=2.0 and threshold=0.2:"
