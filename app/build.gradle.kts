@@ -17,8 +17,8 @@ android {
             }
         }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        versionCode = 66
-        versionName = "0.30.0"
+        versionCode = 67
+        versionName = "0.31.0"
     }
     buildFeatures { compose = true }
     compileOptions {
