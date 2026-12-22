@@ -1,4 +1,4 @@
-# JARVIS Android v0.27.0
+# JARVIS Android v0.31.0
 
 JARVIS is a Kotlin + Jetpack Compose Android assistant with a lightweight chat app, a futuristic home dashboard, local phone commands, on-device memory, speech input, and optional spoken replies.
 
@@ -26,6 +26,14 @@ Internet is required for cloud AI features. Local phone commands and saved on-de
 - Settings panel with AI provider status, app-connection information, Android assistant options, voice speed/pitch controls, and privacy notes.
 - ChatGPT account/subscription linking is not implemented. A ChatGPT subscription is separate from OpenAI API access.
 - YouTube can be opened and searched through supported Android commands. Local Android calendar events can be read after permission is granted; Gmail and Spotify account linking are not implemented.
+
+## Hey JARVIS wake-word engine (v0.31.0)
+
+- Runs an English Zipformer keyword-spotting model locally on the phone. Standby microphone audio is not uploaded.
+- Uses the documented per-keyword boosting score and trigger threshold for the exact "HEY JARVIS" phrase. CI verifies those values survive tokenization.
+- Resets the streaming keyword detector immediately after each recognized phrase, as required by the Sherpa-ONNX streaming KWS API.
+- Holds a partial CPU wake lock while the foreground wake-listener service is active so screen-off listening is less likely to be suspended. This uses additional battery; Android still controls microphone access and foreground-service behavior.
+- A successful build verifies compilation and packaging, not recognition accuracy on every voice or physical phone. The wake phrase still requires real-device testing in quiet and noisy conditions.
 
 ## Android assistant features
 
