@@ -5,3 +5,9 @@ workers_dev = true
 
 [ai]
 binding = "AI"
+
+[[d1_databases]]
+binding = "DIAGNOSTICS_DB"
+database_name = "jarvis-diagnostics"
+database_id = "e26bb421-3645-42a6-9cd9-c2300558a9c0"
+migrations_dir = "migrations"

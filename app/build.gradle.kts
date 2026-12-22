@@ -10,9 +10,15 @@ android {
         applicationId = "com.jarvis.assistant"
         minSdk = 30
         targetSdk = 35
-        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
-        versionCode = 61
-        versionName = "0.27.2"
+        ndk {
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+            if (providers.gradleProperty("jarvisEmulatorTest").orNull == "true") {
+                abiFilters += "x86_64"
+            }
+        }
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        versionCode = 67
+        versionName = "0.31.0"
     }
     buildFeatures { compose = true }
     compileOptions {
@@ -41,4 +47,8 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("com.tom-roush:pdfbox-android:2.0.27.0")
     debugImplementation("androidx.compose.ui:ui-tooling")
+    androidTestImplementation("androidx.test:core:1.7.0")
+    androidTestImplementation("androidx.test:runner:1.7.0")
+    androidTestImplementation("androidx.test:rules:1.7.0")
+    androidTestImplementation("androidx.test.ext:junit:1.3.0")
 }

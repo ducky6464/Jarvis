@@ -62,6 +62,10 @@ test("vision requests send the image and short-answer instructions to xKiro", as
   assert.equal(userMessage.content[1].type, "text");
   assert.match(userMessage.content[1].text, /one or two short sentences/);
   assert.match(userMessage.content[1].text, /Android is an operating system/);
+  const tools = received.tools.map(tool => tool.function.name);
+  assert.ok(tools.includes("edit_image"));
+  assert.ok(tools.includes("generate_image"));
+  assert.equal(received.tool_choice, "auto");
 });
 
 test("missing xKiro secret fails clearly without calling the API", async () => {
@@ -249,7 +253,8 @@ test("health reports xKiro and whether its secret is configured without exposing
   assert.equal(data.visionModel, "qwen/qwen3.8-omni-flash:free");
   assert.equal(data.xKiroConfigured, true);
   assert.equal(data.workersAiConfigured, true);
-  assert.equal(data.version, "0.27.2");
+  assert.equal(data.diagnosticsStorageConfigured, false);
+  assert.equal(data.version, "0.30.0");
   assert.equal(data.complexTaskModel, "qwen/qwen3.8-max:free");
   assert.equal(data.toolCallingModel, "qwen/qwen3.8-max:free");
   assert.equal(data.voiceTranscriptionProvider, "cloudflare-workers-ai");
@@ -318,43 +323,91 @@ test("empty model output is rejected with a diagnostic code", async () => {
   assert.equal((await response.json()).code, "AI_EMPTY_RESPONSE");
 });
 
-test("privacy-safe diagnostic reports are accepted without chat or image fields", async () => {
-  const originalError = console.error;
-  let logged = "";
-  console.error = (...args) => { logged = args.join(" "); };
-  try {
-    const response = await worker.fetch(new Request("https://jarvis.example/report", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        feature: "Live Vision",
-        stage: "visual_analysis",
-        errorType: "IllegalStateException",
-        errorCode: "AI_EMPTY_RESPONSE",
-        errorMessage: "AI_EMPTY_RESPONSE token=do-not-log-this",
-        suggestedFix: "Check the xKiro model response.",
-        appVersion: "0.21.0",
-        androidApi: 31,
-        deviceModel: "Test Device"
-      })
-    }), {});
-    assert.equal(response.status, 200);
-    const data = await response.json();
-    assert.equal(data.ok, true);
-    assert.ok(data.reportId);
-    assert.match(logged, /JARVIS_DIAGNOSTIC_REPORT/);
-    assert.match(logged, /visual_analysis/);
-    assert.match(logged, /AI_EMPTY_RESPONSE/);
-    assert.doesNotMatch(logged, /conversation|imageData|clipboardContents|do-not-log-this/);
-  } finally {
-    console.error = originalError;
-  }
+function fakeDiagnosticsDb(options = {}) {
+  const calls = [];
+  return {
+    calls,
+    prepare(sql) {
+      return {
+        bind(...params) {
+          return {
+            async run() {
+              calls.push({ sql, params });
+              if (options.failInsert && sql.includes("INSERT INTO diagnostic_reports")) {
+                throw new Error("simulated D1 write failure");
+              }
+              return { success: true };
+            }
+          };
+        }
+      };
+    }
+  };
+}
+
+const diagnosticBody = {
+  eventId: "event-123456789",
+  installationId: "01234567-89ab-cdef-0123-456789abcdef",
+  feature: "Live Vision",
+  stage: "visual_analysis",
+  errorType: "IllegalStateException",
+  errorCode: "AI_EMPTY_RESPONSE",
+  errorMessage: "AI_EMPTY_RESPONSE token=do-not-log-this",
+  suggestedFix: "Check the xKiro model response.",
+  appVersion: "0.30.0",
+  androidApi: 31,
+  deviceModel: "Test Device"
+};
+
+test("diagnostic reports are stored in D1 and secrets are scrubbed", async () => {
+  const db = fakeDiagnosticsDb();
+  const response = await worker.fetch(new Request("https://jarvis.example/report", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(diagnosticBody)
+  }), { DIAGNOSTICS_DB: db });
+
+  assert.equal(response.status, 200);
+  const data = await response.json();
+  assert.equal(data.ok, true);
+  assert.equal(data.stored, true);
+  assert.ok(data.reportId);
+  assert.ok(data.receivedAt);
+  assert.equal(db.calls.length, 3);
+  assert.match(db.calls[0].sql, /INSERT INTO diagnostic_reports/);
+  assert.equal(db.calls[0].params[0], data.reportId);
+  assert.equal(db.calls[0].params[2], diagnosticBody.installationId);
+  assert.equal(db.calls[0].params[3], "Live Vision");
+  assert.match(db.calls[0].params[7], /token=\[redacted\]/);
+  assert.doesNotMatch(JSON.stringify(db.calls), /do-not-log-this/);
 });
 
+test("diagnostics never claim success when durable storage is missing", async () => {
+  const response = await worker.fetch(new Request("https://jarvis.example/report", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(diagnosticBody)
+  }), {});
+  assert.equal(response.status, 503);
+  assert.equal((await response.json()).code, "DIAGNOSTICS_STORAGE_UNAVAILABLE");
+});
+
+test("diagnostics report storage failures instead of false success", async () => {
+  const db = fakeDiagnosticsDb({ failInsert: true });
+  const response = await worker.fetch(new Request("https://jarvis.example/report", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(diagnosticBody)
+  }), { DIAGNOSTICS_DB: db });
+  assert.equal(response.status, 503);
+  assert.equal((await response.json()).code, "DIAGNOSTIC_STORAGE_FAILED");
+});
 
 test("diagnostic reports are rate-limited per client", async () => {
+  const db = fakeDiagnosticsDb();
   const headers = { "content-type": "application/json", "CF-Connecting-IP": "diagnostic-limit-" + (++requestId) };
   const body = JSON.stringify({
+    ...diagnosticBody,
     feature: "Voice",
     errorType: "IllegalStateException",
     errorMessage: "VOICE_EMPTY_TRANSCRIPT",
@@ -366,7 +419,7 @@ test("diagnostic reports are rate-limited per client", async () => {
       method: "POST",
       headers,
       body
-    }), {});
+    }), { DIAGNOSTICS_DB: db });
   }
   assert.equal(last.status, 429);
   assert.equal((await last.json()).code, "DIAGNOSTIC_RATE_LIMITED");
@@ -622,6 +675,36 @@ test("normal chat exposes the real Android function tools to the model", async (
   assert.ok(names.includes("launch_app"));
   assert.ok(names.includes("search_youtube"));
   assert.ok(names.includes("control_screen"));
+  assert.ok(names.includes("generate_image"));
+  assert.ok(names.includes("edit_image"));
+  assert.ok(names.includes("dismiss_image"));
+  assert.ok(names.includes("translate_text"));
+  assert.ok(names.includes("run_diagnostics"));
+  assert.ok(names.includes("start_voice_session"));
+  assert.ok(names.includes("end_voice_session"));
+  assert.ok(names.includes("manage_memory"));
+  assert.ok(names.includes("manage_routines"));
+  assert.ok(names.includes("visual_search"));
+  assert.ok(names.includes("get_local_time"));
+  assert.ok(names.includes("identify_playing_media"));
+  assert.ok(names.includes("set_speech_language"));
+  assert.ok(names.includes("local_utility"));
+  assert.ok(names.includes("maps_directions"));
+  assert.ok(names.includes("phone_finder"));
+  assert.ok(names.includes("set_reminder"));
+  assert.ok(names.includes("compose_sms"));
+  assert.ok(names.includes("open_file_picker"));
+  assert.ok(names.includes("run_phrase_shortcut"));
+  assert.ok(!names.includes("search_snapchat"));
+  assert.ok(!names.includes("open_snapchat_profile"));
+  assert.ok(names.includes("launch_app"));
+  assert.ok(names.includes("get_screen_context"));
+  assert.ok(names.includes("control_screen"));
+  assert.ok(names.includes("open_phone_dialer"));
+  assert.ok(names.includes("open_android_settings"));
+  assert.ok(names.includes("control_connected_pc"));
+  assert.ok(names.includes("open_emergency_dialer"));
+  assert.ok(names.includes("open_saved_emergency_contact"));
   assert.equal(received.tool_choice, "auto");
   assert.equal(received.parallel_tool_calls, false);
 });
@@ -657,6 +740,119 @@ test("AI tool calls are returned to Android as structured requests", async () =>
   assert.equal(JSON.parse(data.toolCalls[0].arguments).app_name, "YouTube");
   assert.equal(data.assistantToolMessage.role, "assistant");
   assert.equal(data.reply, "");
+});
+
+test("image-edit requests can return an AI-selected edit_image tool call", async () => {
+  const image = "data:image/jpeg;base64,ZmFrZQ==";
+  const response = await worker.fetch(new Request("https://jarvis.example/command", {
+    method: "POST",
+    headers: { "content-type": "application/json", "CF-Connecting-IP": "vision-edit-tool-" + (++requestId) },
+    body: JSON.stringify({ message: "Please make this photo look like a watercolor painting.", image })
+  }), {
+    XKIRO_API_KEY: "test-secret",
+    XKIRO_FETCH: async (_url, init) => {
+      const payload = JSON.parse(init.body);
+      assert.ok(payload.tools.some(tool => tool.function.name === "edit_image"));
+      assert.equal(payload.tool_choice, "auto");
+      return new Response(JSON.stringify({
+        choices: [{
+          message: {
+            role: "assistant",
+            content: null,
+            tool_calls: [{
+              id: "call_edit_image",
+              type: "function",
+              function: { name: "edit_image", arguments: JSON.stringify({ prompt: "Restyle the attached photograph as a watercolor painting." }) }
+            }]
+          }
+        }]
+      }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+  });
+  assert.equal(response.status, 200);
+  const data = await response.json();
+  assert.equal(data.toolCalls[0].name, "edit_image");
+  assert.equal(JSON.parse(data.toolCalls[0].arguments).prompt, "Restyle the attached photograph as a watercolor painting.");
+});
+
+test("image-generation requests expose the generator as an AI-selected function tool", async () => {
+  let received;
+  const response = await worker.fetch(request("Make me a photo of a dog sitting beside a window."), {
+    XKIRO_API_KEY: "test-secret",
+    XKIRO_FETCH: async (_url, init) => {
+      received = JSON.parse(init.body);
+      return new Response(JSON.stringify({
+        choices: [{
+          message: {
+            role: "assistant",
+            content: null,
+            tool_calls: [{
+              id: "call_generate_image",
+              type: "function",
+              function: { name: "generate_image", arguments: JSON.stringify({ prompt: "A realistic dog sitting beside a sunlit window." }) }
+            }]
+          },
+          finish_reason: "tool_calls"
+        }]
+      }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+  });
+  assert.equal(response.status, 200);
+  assert.ok(received.tools.some(tool => tool.function.name === "generate_image"));
+  const data = await response.json();
+  assert.equal(data.toolCalls[0].name, "generate_image");
+  assert.equal(JSON.parse(data.toolCalls[0].arguments).prompt, "A realistic dog sitting beside a sunlit window.");
+});
+
+test("AI can select the dismiss_image tool for a natural image-dismissal request", async () => {
+  const response = await worker.fetch(request("Please remove the image from the screen."), {
+    XKIRO_API_KEY: "test-secret",
+    XKIRO_FETCH: async (_url, init) => {
+      const payload = JSON.parse(init.body);
+      assert.ok(payload.tools.some(tool => tool.function.name === "dismiss_image"));
+      return new Response(JSON.stringify({
+        choices: [{
+          message: {
+            role: "assistant",
+            content: null,
+            tool_calls: [{
+              id: "call_dismiss_image",
+              type: "function",
+              function: { name: "dismiss_image", arguments: "{}" }
+            }]
+          }
+        }]
+      }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+  });
+  assert.equal(response.status, 200);
+  const data = await response.json();
+  assert.equal(data.toolCalls[0].name, "dismiss_image");
+  assert.equal(data.toolCalls[0].id, "call_dismiss_image");
+});
+
+test("tool history accepts translation and image capabilities as real function calls", async () => {
+  let received;
+  const toolMessages = [
+    {
+      role: "assistant",
+      content: null,
+      tool_calls: [{
+        id: "call_translate",
+        type: "function",
+        function: { name: "translate_text", arguments: JSON.stringify({ text: "Hello", target_language: "Farsi" }) }
+      }]
+    },
+    { role: "tool", tool_call_id: "call_translate", content: "سلام" }
+  ];
+  const response = await worker.fetch(new Request("https://jarvis.example/command", {
+    method: "POST",
+    headers: { "content-type": "application/json", "CF-Connecting-IP": "tool-translation-round-" + (++requestId) },
+    body: JSON.stringify({ message: "Translate Hello to Farsi.", toolMessages })
+  }), xkiroEnv("سلام", (_url, init) => { received = JSON.parse(init.body); }));
+  assert.equal(response.status, 200);
+  assert.equal(received.messages.at(-2).tool_calls[0].function.name, "translate_text");
+  assert.equal(received.messages.at(-1).content, "سلام");
 });
 
 test("tool results are returned to the model in the next round", async () => {
@@ -743,3 +939,75 @@ test("tool history rejects unsupported function names and malformed messages", a
   assert.equal(response.status, 400);
   assert.equal((await response.json()).code, "INVALID_TOOL_HISTORY");
 });
+
+
+test("live translation transcribes and translates a voice turn in one app request", async () => {
+  let receivedModel = "";
+  let receivedPayload;
+  let whisperCalled = false;
+  const audio = new Uint8Array(256).fill(7);
+  const response = await worker.fetch(new Request("https://jarvis.example/voice/translate", {
+    method: "POST",
+    headers: {
+      "content-type": "audio/wav",
+      "X-Jarvis-Partner-Language": "Afghan Dari",
+      "CF-Connecting-IP": "live-translation-" + (++requestId)
+    },
+    body: audio
+  }), {
+    AI: {
+      async run(model, input) {
+        whisperCalled = true;
+        assert.equal(model, "@cf/openai/whisper-large-v3-turbo");
+        assert.equal(input.task, "transcribe");
+        return {
+          text: "Hello, how are you?",
+          transcription_info: { language: "english" }
+        };
+      }
+    },
+    XKIRO_API_KEY: "test-secret",
+    XKIRO_FETCH: async (_url, init) => {
+      receivedPayload = JSON.parse(init.body);
+      receivedModel = receivedPayload.model;
+      return new Response(JSON.stringify({
+        choices: [{
+          message: {
+            role: "assistant",
+            content: JSON.stringify({
+              source_language_code: "eng",
+              source_language_name: "English",
+              translation: "سلام، چطور هستی؟"
+            })
+          }
+        }]
+      }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+  });
+  assert.equal(response.status, 200);
+  const data = await response.json();
+  assert.equal(whisperCalled, true);
+  assert.equal(receivedModel, "qwen/qwen3.8-omni-flash:free");
+  assert.equal(data.source_text, "Hello, how are you?");
+  assert.equal(data.source_language_code, "en");
+  assert.equal(data.target_language, "Afghan Dari");
+  assert.equal(data.translation, "سلام، چطور هستی؟");
+  assert.match(receivedPayload.messages[1].content, /Selected partner language: Afghan Dari/);
+  assert.match(receivedPayload.messages[1].content, /Exact transcript/);
+});
+
+test("live translation rejects unsupported payloads before calling models", async () => {
+  let called = false;
+  const response = await worker.fetch(new Request("https://jarvis.example/voice/translate", {
+    method: "POST",
+    headers: { "content-type": "text/plain", "CF-Connecting-IP": "live-translation-invalid-" + (++requestId) },
+    body: "not audio"
+  }), {
+    AI: { async run() { called = true; } },
+    XKIRO_API_KEY: "test-secret",
+    XKIRO_FETCH: async () => { called = true; throw new Error("should not run"); }
+  });
+  assert.equal(response.status, 415);
+  assert.equal(called, false);
+});
+

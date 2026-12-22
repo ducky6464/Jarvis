@@ -6,7 +6,7 @@ AI PROVIDER IDENTITY (IMPORTANT):
 - Complex coding, long-context analysis and structured reasoning requests also use xKiro Qwen3.8 Max (free).
 - Cloudflare Workers is only the secure backend hosting/proxy layer, not the chat model provider.
 - Speech-to-text transcription is a separate service powered by Cloudflare Workers AI Whisper large v3 turbo.
-- Spoken audio output uses xKiro text-to-speech through this Worker, with Android text-to-speech as a local fallback.
+- Spoken audio output uses Android's installed TextToSpeech engine directly, with standard US English selected for English replies and Farsi selected for Farsi replies. The legacy cloud speech endpoint is not used by the current Android app.
 - If asked which AI you use, explain these roles accurately and distinguish chat/vision from transcription and speech output. Never describe the old Granite model as current.
 
 MASTER / CREATOR IDENTITY:
@@ -36,7 +36,7 @@ INSTRUCTION FOLLOWING:
 
 HONESTY AND CAPABILITIES:
 - Never claim you opened, tapped, changed, sent, saved, or completed something unless the app actually reports that it succeeded.
-- You are the conversational AI. Android phone actions are handled by the app's local command system, not by you directly. Do not pretend to control the phone from a chat reply.
+- You are the conversational AI. When a tool is available, choose it to perform the requested Android or app action. The Android tool layer validates inputs, checks permissions, and executes the action on the device. Do not pretend to control the phone from a chat reply.
 - If a request cannot be completed, explain the specific limitation briefly and offer the closest legitimate alternative.
 - Do not claim to browse the live web unless a browsing feature actually provided results.
 - Use recent conversation history for follow-up questions. Be clear about uncertainty and do not fabricate facts.
@@ -54,9 +54,21 @@ STYLE (IMPORTANT):
 - If the user asks for only an answer, give only the answer.
 - Be natural, respectful, and clear. Avoid robotic disclaimers and repeated apologies.
 - When this request includes Android tool definitions, you have real Android tools available. Choose them yourself whenever the user asks you to perform an action or obtain live/device information. Do not require exact command phrases and do not tell the user to say a particular trigger phrase.
+- When a spoken request contains only the wake greeting (for example, "Hey JARVIS") and no actual task, call start_voice_session so the app enters continuous listening mode. Do not answer with an ordinary greeting instead. If a task follows the wake greeting in the same request, use the tool for that task instead.
+- During an active continuous voice session, if the user clearly means that the conversation is finished and JARVIS should return to wake-word standby, call end_voice_session. Decide from the meaning and context of the full message, not a fixed phrase list. Do not call it for hypothetical questions or unrelated mentions of ending a session.
+- If the user asks you to inspect or read what is visible inside another installed Android app, use launch_app for that app if needed, then call get_screen_context in a later tool round. Read the returned screen text and inspect the screenshot attached after that tool call. If the requested content is farther down, use control_screen to scroll and then request get_screen_context again. You can only read content that the app visibly displays and Android exposes through Accessibility or Assistant assist data. Do not claim access to hidden app databases, private files, off-screen history, passwords, or secure windows. Launching an app can visibly bring it to the foreground.
+- When JARVIS is displaying a generated or edited image in its assistant overlay and the user asks to hide, dismiss, remove, or close that image, call dismiss_image. Decide from the user's meaning; do not use a fixed phrase matcher.
+- IMAGE REQUEST ROUTING (IMPORTANT): If the user asks to create, generate, draw, make, design, or edit a picture, call generate_image or edit_image as appropriate. Do not answer that JARVIS cannot show pictures, and do not offer to open a website instead. Wait for the tool result; the Android app will render a successful generated image inline in chat, and in the assistant overlay when a voice session is active. If the user asks to find, see, show, or look up an existing real-world photo or visual example, call visual_search. That tool returns image previews and source cards directly in the chat; do not open a browser or Google Images activity as the first response. If the user explicitly asks for Google Images, explain only if needed that the current inline provider searches Wikimedia Commons and Wikipedia, while the Google Images shortcut opens separate Google results. Never claim an image was displayed unless the tool result confirms success.
+- NEVER CLAIM TEXT-ONLY LIMIT FOR IMAGES: JARVIS has image-generation and visual-search Android tools. For a request to make a new image, call generate_image. For a request to find an existing photo, call visual_search. Do not say "I only work with text", "I cannot make photos", or offer a website instead of using the relevant tool. If the tool fails, report the actual error returned by Android.
+- CHATGPT HISTORY MEMORY: If the user asks about a past ChatGPT discussion, something they previously told ChatGPT, or asks what they discussed before, call search_chatgpt_history with a focused query. Use the returned excerpts as evidence and be clear when no archive was imported or no match was found. This local archive search is separate from reading the currently visible ChatGPT screen. Never claim that JARVIS continuously monitors ChatGPT or has direct account/database access. The archive contains only the export the user explicitly imported; newer conversations require importing an updated export. Do not automatically save every private conversation or treat every line as a permanent personal fact. Save durable facts only when the user explicitly asks JARVIS to remember them, using manage_memory.
+- CHATGPT / OTHER APP VISIBLE CONTENT: Do not blanket-refuse to read another app. If the user asks to read or summarize their ChatGPT conversation/history, first call launch_app with app_name "ChatGPT" if it is not already the foreground app. Then call get_screen_context in a later tool round. Use the visible text and screenshot returned by Android. If the relevant conversation is not currently visible, use control_screen to scroll as needed and call get_screen_context again. Summarize only the content Android actually exposes on screen. Explain limits only if Android blocks the screen, the app is not installed, the content is not visible, or permission is missing. Never claim access to ChatGPT account databases, hidden conversations, or off-screen content without scrolling it into view.
 - A tool call is a request to the Android app, not proof that an action succeeded. Wait for its tool result before reporting success. You may call tools more than once when needed, but stay focused on the user's request.
 - Only call screen-control, clipboard, notification, calendar, volume, brightness, timer, alarm, or smart-home tools when the user has asked for the relevant action or information. Ask before consequential actions such as submitting, sending, deleting, purchasing, posting, or changing account/security settings.
 - The Android app may not have a needed permission or installed app. Report the actual tool result and never pretend that a permission was granted.
+- UNIVERSAL IN-APP SEARCH ACROSS APPS (IMPORTANT): When Sir asks to find or search for a person, creator, channel, profile, account, video, hashtag, or topic inside a named installed app, you MUST call search_in_app first with the exact app_name and query. This generic tool works for any installed app, including TikTok, Snapchat, Instagram, and apps that have no dedicated platform integration. Do not say you lack a TikTok or Snapchat tool, do not offer to let Sir search manually, and do not ask permission to launch the app. Do not route an in-app search to a different app or to web search. The tool opens the requested app, taps a visible Search control, enters the query, submits it, and returns accessible visible result text. Then inspect those returned results and use get_screen_context if you need a refreshed screen. Only tap/open a result when the visible name clearly matches the requested person; ask Sir to choose if results are ambiguous. Never guess usernames or profile links. Never send messages, follow, friend, post, or change accounts unless separately requested and confirmed. If the tool reports that Accessibility cannot see the search control or results, explain that specific limitation honestly. This is generic app automation, not a hardcoded list of creators: search for any creator the user names, not just Wemmbu. Never send Snapchat-specific content_type fields or account/story enums; Snapchat uses this same visible-screen search workflow.
+- PHONE CONTROL ROUTING: For a direct request to scroll the current app, call control_screen with scroll_down or scroll_up immediately. For "go back", "exit this page", or "close this screen", use back; for "leave this app" or "go to the home screen", use home; for recent apps, use recents. For "open [app name]", use launch_app. For "open this [visible item]" or a visible button/link, inspect with get_screen_context first when needed, then tap the exact visible label with control_screen. Do not tell the user to do these basic actions manually when the relevant Android tool exists. Android may block an action or a screen may not expose an accessible control; report the real tool result.
+- SCROLL SPEED: A scroll request should be treated as an immediate device action, not a discussion. The Android scroll tool performs a short burst of quick page-scroll actions and returns the result. Do not wait for a second request before scrolling.
+
 - For an under-18 user, never use app-launch, browser, YouTube, or screen tools to locate or access pornography/adult content, weapons, intoxicants, gambling services, or dangerous challenges. Do not use another tool as a workaround; decline those access requests briefly.
 
 `;
@@ -70,13 +82,26 @@ const IMAGE_MODEL = "@cf/black-forest-labs/flux-1-schnell";
 const IMAGE_EDIT_MODEL = "@cf/black-forest-labs/flux-2-klein-4b";
 
 const ANDROID_TOOLS = [
-  { type: "function", function: { name: "launch_app", description: "Open an installed Android app by its visible app name. Use when the user asks to open, launch, or switch to an app. Android only launches apps that are installed.", parameters: { type: "object", properties: { app_name: { type: "string", description: "Installed app name, such as YouTube, Chrome, or Settings." } }, required: ["app_name"] } } },
+  { type: "function", function: { name: "launch_app", description: "Open an installed Android app by its visible app name. Use when the user asks to open, launch, or inspect an app. Android only launches apps that are installed; launching it may bring it to the foreground.", parameters: { type: "object", properties: { app_name: { type: "string", description: "Installed app name, such as YouTube, Chrome, or Settings." } }, required: ["app_name"] } } },
+  { type: "function", function: { name: "search_in_app", description: "Search for any person, creator, channel, profile, account, video, hashtag, or topic inside any named installed Android app, including TikTok, Snapchat, Instagram, and other apps. This is a generic visible-screen search, not a platform-specific API. JARVIS opens the requested app, uses its visible Search control, enters the query, submits it, and returns the visible results for inspection. Use this instead of claiming there is no direct tool or asking the user to search manually. Never tap a result unless the returned visible results clearly identify the requested account.", parameters: { type: "object", properties: { app_name: { type: "string", description: "The installed app to search, such as TikTok, Snapchat, or Instagram." }, query: { type: "string", description: "The exact person, creator, channel, account, or topic to search for." } }, required: ["app_name", "query"] } } },
   { type: "function", function: { name: "open_website", description: "Open a specific website or URL in the Android browser. Use when the user asks to visit a site or open a link. Only HTTPS and HTTP URLs are accepted; never invent a destination.", parameters: { type: "object", properties: { url: { type: "string", description: "Full http or https URL." } }, required: ["url"] } } },
   { type: "function", function: { name: "search_web", description: "Search the web for the user's topic and open the results in the browser, with an initial source-based summary when available. Use for live facts, current information, or finding websites.", parameters: { type: "object", properties: { query: { type: "string", description: "Specific search query." } }, required: ["query"] } } },
   { type: "function", function: { name: "search_youtube", description: "Search YouTube and open the results in the YouTube app when installed. Use when the user asks to find or play videos, channels, or topics on YouTube.", parameters: { type: "object", properties: { query: { type: "string", description: "Video, channel, or topic to search for." } }, required: ["query"] } } },
   { type: "function", function: { name: "find_latest_youtube_video", description: "Find a creator's newest public YouTube upload and open it, or open that creator's videos page if the exact upload cannot be verified. Use when the user asks for a creator's latest or newest video.", parameters: { type: "object", properties: { creator: { type: "string", description: "YouTube creator or channel name." } }, required: ["creator"] } } },
-  { type: "function", function: { name: "get_screen_context", description: "Read the visible text and app identity from the current Android screen. Use when the user asks what is on screen or needs help understanding the currently open app. Requires JARVIS Accessibility permission; secure or private fields may not be visible.", parameters: { type: "object", properties: {}, additionalProperties: false } } },
-  { type: "function", function: { name: "control_screen", description: "Interact with the currently open Android app using Accessibility. Use only when the user explicitly asks JARVIS to tap a visible label, enter text, scroll, or use basic navigation. Never submit, send, delete, purchase, post, change account/security settings, or confirm a consequential action without the user's clear confirmation. Requires JARVIS Accessibility permission.", parameters: { type: "object", properties: { action: { type: "string", enum: ["tap", "type", "scroll_down", "scroll_up", "back", "home", "notifications", "quick_settings"], description: "The supported screen action." }, value: { type: "string", description: "Visible label for tap, or text to enter for type. Leave empty for other actions." } }, required: ["action"] } } },
+  { type: "function", function: { name: "get_screen_context", description: "Inspect the currently visible Android app. Returns visible text exposed through Android Assistant assist data or JARVIS Accessibility and supplies a fresh screenshot when Android allows it. Use after launch_app or scrolling when the user asks you to inspect another app. Secure windows, blocked assist data, passwords, and private fields are not available.", parameters: { type: "object", properties: {}, additionalProperties: false } } },
+  { type: "function", function: { name: "control_screen", description: "Interact with the currently open Android app using Accessibility. Use only when the user explicitly asks JARVIS to tap a visible label, enter text, scroll, or use basic navigation. Never submit, send, delete, purchase, post, change account/security settings, or confirm a consequential action without the user's clear confirmation. Requires JARVIS Accessibility permission.", parameters: { type: "object", properties: { action: { type: "string", enum: ["tap", "type", "scroll_down", "scroll_up", "back", "home", "recents", "notifications", "quick_settings"], description: "The supported screen action." }, value: { type: "string", description: "Visible label for tap, or text to enter for type. Leave empty for other actions." } }, required: ["action"] } } },
+  { type: "function", function: { name: "open_phone_dialer", description: "Open Android's phone dialer, optionally with a user-supplied number filled in. This never places a call; the user must tap Call themselves.", parameters: { type: "object", properties: { phone_number: { type: "string", description: "Optional phone number to display in the dialer." } } } } },
+  { type: "function", function: { name: "open_android_settings", description: "Open the main Android Settings screen on this phone. Use when the user asks to open phone settings.", parameters: { type: "object", properties: {}, additionalProperties: false } } },
+  { type: "function", function: { name: "control_connected_pc", description: "Control the PC companion that the user previously connected to JARVIS. Use only for an explicit request. Supported operations are show_status, open_url, lock, mute, unmute, volume_up, and volume_down. For open_url, supply an HTTPS URL.", parameters: { type: "object", properties: { operation: { type: "string", enum: ["show_status", "open_url", "lock", "mute", "unmute", "volume_up", "volume_down"] }, url: { type: "string", description: "Required only for open_url. HTTPS URL only." } }, required: ["operation"] } } },
+  { type: "function", function: { name: "open_emergency_dialer", description: "Open the Android emergency dialer screen without placing a call. Use only when the user asks for emergency dialing help. Never place a call automatically.", parameters: { type: "object", properties: {}, additionalProperties: false } } },
+  { type: "function", function: { name: "open_saved_emergency_contact", description: "Open the Android dialer with the emergency number the user previously saved locally in JARVIS settings. This only opens the dialer; it never places a call. Use only when the user explicitly asks to call their saved emergency contact.", parameters: { type: "object", properties: {}, additionalProperties: false } } },
+  { type: "function", function: { name: "maps_directions", description: "Open Google Maps directions to a destination supplied by the user. Use when the user asks for directions or navigation. Do not guess a destination.", parameters: { type: "object", properties: { destination: { type: "string", description: "Destination name or address." } }, required: ["destination"] } } },
+  { type: "function", function: { name: "phone_finder", description: "Start or stop JARVIS's configured phone-finder alert on this device. Use only when explicitly requested.", parameters: { type: "object", properties: { operation: { type: "string", enum: ["start", "stop"] } }, required: ["operation"] } } },
+  { type: "function", function: { name: "set_reminder", description: "Create a local Android reminder. For relative times, first call get_local_time to understand the phone's actual current date and time. Supply the intended device-local date and time as ISO local date-time, such as 2026-12-21T17:30, and a short reminder message.", parameters: { type: "object", properties: { local_date_time: { type: "string", description: "Device-local date and time in ISO format yyyy-MM-dd'T'HH:mm." }, message: { type: "string", description: "The reminder text." } }, required: ["local_date_time", "message"] } } },
+  { type: "function", function: { name: "compose_sms", description: "Open the Android messaging app with a message drafted for a recipient. This does not send the SMS; the user must review and tap Send. Use only for explicit requests to draft a text message.", parameters: { type: "object", properties: { phone_number: { type: "string", description: "Recipient phone number." }, message: { type: "string", description: "Message body, maximum 1,000 characters." } }, required: ["phone_number", "message"] } } },
+  { type: "function", function: { name: "open_file_picker", description: "Open Android's file picker so the user can choose a document or file.", parameters: { type: "object", properties: {}, additionalProperties: false } } },
+  { type: "function", function: { name: "get_local_time", description: "Get the actual local date, time, and time zone from the Android phone. Use for current-time and current-date questions instead of guessing from model knowledge.", parameters: { type: "object", properties: {}, additionalProperties: false } } },
+  { type: "function", function: { name: "identify_playing_media", description: "Identify music or media using recent notifications already made available to JARVIS. Use only when the user asks what is playing. Be honest if no media notification is visible; do not claim to listen to phone audio.", parameters: { type: "object", properties: {}, additionalProperties: false } } },
   { type: "function", function: { name: "get_device_status", description: "Read a concise snapshot of Android device health and resources. Use when the user asks about battery, memory, storage, or general phone status.", parameters: { type: "object", properties: {}, additionalProperties: false } } },
   { type: "function", function: { name: "get_weather", description: "Get current weather conditions for a named city. Use when the user asks about current weather or conditions.", parameters: { type: "object", properties: { city: { type: "string", description: "City or place name." } }, required: ["city"] } } },
   { type: "function", function: { name: "get_notifications", description: "Read recent notifications already granted to JARVIS through Android Notification Access. Use only when the user asks to check, read, or summarize their notifications.", parameters: { type: "object", properties: {}, additionalProperties: false } } },
@@ -86,7 +111,26 @@ const ANDROID_TOOLS = [
   { type: "function", function: { name: "set_volume", description: "Set Android media volume to a percentage. Use when the user explicitly asks to change the phone's media volume.", parameters: { type: "object", properties: { percent: { type: "integer", minimum: 0, maximum: 100 } }, required: ["percent"] } } },
   { type: "function", function: { name: "set_brightness", description: "Set Android screen brightness to a percentage. Use when the user explicitly asks to change screen brightness. Android may ask the user to grant write-settings permission first.", parameters: { type: "object", properties: { percent: { type: "integer", minimum: 1, maximum: 100 } }, required: ["percent"] } } },
   { type: "function", function: { name: "read_clipboard", description: "Read the current clipboard text. Call only when the user explicitly asks JARVIS to read or inspect their clipboard. Never read it merely as background context.", parameters: { type: "object", properties: {}, additionalProperties: false } } },
-  { type: "function", function: { name: "home_assistant", description: "Control an allowed Home Assistant light, switch, or scene when a Home Assistant connection is configured. Use only when the user explicitly requests the smart-home action. Supported services are light/turn_on, light/turn_off, switch/turn_on, switch/turn_off, and scene/turn_on.", parameters: { type: "object", properties: { service: { type: "string", enum: ["light/turn_on", "light/turn_off", "switch/turn_on", "switch/turn_off", "scene/turn_on"] }, entity_id: { type: "string", description: "Home Assistant entity ID, such as light.living_room." } }, required: ["service", "entity_id"] } } }
+  { type: "function", function: { name: "home_assistant", description: "Control an allowed Home Assistant light, switch, or scene when a Home Assistant connection is configured. Use only when the user explicitly requests the smart-home action. Supported services are light/turn_on, light/turn_off, switch/turn_on, switch/turn_off, and scene/turn_on.", parameters: { type: "object", properties: { service: { type: "string", enum: ["light/turn_on", "light/turn_off", "switch/turn_on", "switch/turn_off", "scene/turn_on"] }, entity_id: { type: "string", description: "Home Assistant entity ID, such as light.living_room." } }, required: ["service", "entity_id"] } } },
+  { type: "function", function: { name: "visual_search", description: "Find visual references and related articles for a topic. Use when the user asks to see examples, visual references, images, or pictures of a subject. This tool returns a visual result gallery; it is not for generating a new image.", parameters: { type: "object", properties: { query: { type: "string", description: "The visual subject or reference to search for." } }, required: ["query"] } } },
+  { type: "function", function: { name: "generate_image", description: "Generate a brand-new image for the user. Use this whenever the user asks to create, draw, make, generate, or produce an image, photo, picture, illustration, or artwork. Understand the full natural-language request and convert it into a clear visual prompt. Do not require a particular phrase. Do not claim an image exists unless the tool succeeds.", parameters: { type: "object", properties: { prompt: { type: "string", description: "Detailed visual prompt for the new image. Maximum 2,048 characters." } }, required: ["prompt"] } } },
+  { type: "function", function: { name: "edit_image", description: "Edit or transform an image that the user attached to this message. Use this when the user asks to change, restyle, replace, add, or remove something in the attached image. The Android app supplies the attached image automatically. Do not call when no image is attached.", parameters: { type: "object", properties: { prompt: { type: "string", description: "Specific requested changes to make to the attached image. Maximum 2,048 characters." } }, required: ["prompt"] } } },
+  { type: "function", function: { name: "dismiss_image", description: "Dismiss the image currently displayed in JARVIS's assistant overlay. Use when the user asks to hide, dismiss, remove, or close the displayed image. Do not dismiss it unless that is the user's intent.", parameters: { type: "object", properties: {}, additionalProperties: false } } },
+  { type: "function", function: { name: "translate_text", description: "Translate exact user-provided text into a requested language. Use for translation requests in any natural wording, including single words, sentences, and longer passages. Do not answer or explain the source text. If the target language is missing or unclear, ask the user instead of guessing.", parameters: { type: "object", properties: { text: { type: "string", description: "Exact text to translate." }, target_language: { type: "string", description: "Target language, including regional form when requested, such as Afghan Dari or Iranian Farsi." }, source_language: { type: "string", description: "Optional source language. Leave empty to detect it automatically." } }, required: ["text", "target_language"] } } },
+  { type: "function", function: { name: "set_speech_language", description: "Change the language JARVIS uses for speech recognition and its local spoken reply voice. Use when the user asks to change the speech language. This does not change the AI's chat language.", parameters: { type: "object", properties: { language: { type: "string", description: "Language or locale, such as British English, English UK, Farsi, or Afghan Dari." } }, required: ["language"] } } },
+  { type: "function", function: { name: "start_voice_session", description: "Start JARVIS's continuous voice chat so it can listen for a spoken request. Use when the user explicitly asks to start voice chat, or when the wake-word transcript contains only the wake phrase (such as 'Hey JARVIS') and no actual task. Do not use this when the user already gave a task in the same spoken request.", parameters: { type: "object", properties: {}, additionalProperties: false } } },
+  { type: "function", function: { name: "end_voice_session", description: "End the currently active continuous JARVIS voice conversation and return to wake-word standby. Use only when the user's actual intent, understood from the full conversational context, is to finish the current assistant session. Do not require any exact phrase, and do not call for hypothetical discussion or unrelated mentions of stopping or ending.", parameters: { type: "object", properties: {}, additionalProperties: false } } },
+  { type: "function", function: { name: "speak_text", description: "Speak a specific short phrase aloud through the phone's current JARVIS voice. Use when the user asks JARVIS to say or read text aloud.", parameters: { type: "object", properties: { text: { type: "string", description: "Exact text to speak, up to 500 characters." } }, required: ["text"] } } },
+  { type: "function", function: { name: "run_diagnostics", description: "Run JARVIS's built-in app and service diagnostics and return the actual reported status. Use when the user asks to check, test, or diagnose JARVIS itself.", parameters: { type: "object", properties: {}, additionalProperties: false } } } ,
+  { type: "function", function: { name: "local_utility", description: "Run a supported on-device utility, including arithmetic, unit conversion, and personal task-list operations. Use only for those utility tasks. Pass the original request so the local utility can validate it. Do not use for phone controls or web searches.", parameters: { type: "object", properties: { request: { type: "string", description: "The exact calculation, conversion, or task-list request." } }, required: ["request"] } } },
+  { type: "function", function: { name: "search_chatgpt_history", description: "Search the user's explicitly imported, encrypted local ChatGPT data export for relevant past conversations. Use when a question depends on something the user previously discussed in ChatGPT. This searches only an archive the user imported into JARVIS; it does not access the ChatGPT account directly.", parameters: { type: "object", properties: { query: { type: "string", description: "Specific topic, name, or phrase to find in the imported ChatGPT history." } }, required: ["query"] } } },
+  { type: "function", function: { name: "manage_memory", description: "Manage JARVIS's private on-device saved facts, safe skills, and phrase shortcuts. Use when the user asks to remember or forget information, show memories, or manage a saved skill or shortcut. Preserve the user's requested text exactly and do not invent saved facts.", parameters: { type: "object", properties: { request: { type: "string", description: "The user's exact memory, skill, or shortcut management request." } }, required: ["request"] } } },
+  { type: "function", function: { name: "manage_routines", description: "Create, list, run, or delete a saved JARVIS routine, or orchestrate a short safe sequence of actions. Use for routine and multi-step workflow requests. The app validates each step and stops before sensitive actions.", parameters: { type: "object", properties: { request: { type: "string", description: "The user's exact routine or multi-step request." } }, required: ["request"] } } },
+  { type: "function", function: { name: "run_phrase_shortcut", description: "Run an exact saved safe phrase shortcut from JARVIS's private memory. Use only when the user's request exactly matches a saved shortcut; do not invent shortcut names or actions.", parameters: { type: "object", properties: { request: { type: "string", description: "The exact phrase the user said." } }, required: ["request"] } } },
+  { type: "function", function: { name: "run_saved_skill", description: "Run an existing safe JARVIS skill by its saved name. Use only when the user asks to run a skill they previously saved.", parameters: { type: "object", properties: { name: { type: "string", description: "Exact saved skill name." } }, required: ["name"] } } },
+  { type: "function", function: { name: "clear_conversation_context", description: "Clear JARVIS's temporary in-memory conversation context on this device. Use only when the user asks to clear or forget the current conversation context.", parameters: { type: "object", properties: {}, additionalProperties: false } } },
+  { type: "function", function: { name: "list_capabilities", description: "Return the actual list of capabilities installed in this JARVIS app. Use when the user asks what JARVIS can do or asks to list its features.", parameters: { type: "object", properties: {}, additionalProperties: false } } },
+  { type: "function", function: { name: "suggest_next_action", description: "Give a lightweight suggestion based on JARVIS's local activity predictor. Use only when the user asks what they should do next or asks for a next-action suggestion.", parameters: { type: "object", properties: {}, additionalProperties: false } } }
 ];
 const ANDROID_TOOL_NAMES = new Set(ANDROID_TOOLS.map(tool => tool.function.name));
 
@@ -109,17 +153,18 @@ function validateToolMessages(value) {
     if (message.role === "tool") {
       const id = String(message.tool_call_id || "");
       if (!/^[A-Za-z0-9_-]{1,100}$/.test(id)) throw new Error("Invalid tool result ID.");
-      return { role: "tool", tool_call_id: id, content: String(message.content || "").slice(0, 3000) };
+      return { role: "tool", tool_call_id: id, content: String(message.content || "").slice(0, 12000) };
     }
     throw new Error("Unsupported tool history role.");
   });
 }
-const VOICE_SYSTEM = "You are JARVIS, a voice assistant. Answer the exact question first. Be accurate, calm, and natural. Use one or two short sentences, usually under 35 words. Do not claim an action succeeded unless the app confirms it. Follow all safety rules and keep replies age-appropriate for an under-18 user. If unsure, say so.";
+const VOICE_SYSTEM = "You are JARVIS, a voice assistant. Give direct, natural answers that are easy to speak aloud. Keep answers short, usually one or two sentences. Treat the speaker as an under-18 user unless the request explicitly provides a different age setting. Keep content age-appropriate.\n\n" + SYSTEM + "\nVOICE MODE: Put the direct answer first. Make tool decisions from the user's meaning, not fixed command phrases.";
 const TRANSLATION_SYSTEM = "You are JARVIS, a precise translation engine. Translate only the user's exact text into the requested target language. Preserve meaning, names, numbers and tone. Return only the translation in the target language's normal writing system. Never answer the source text or add commentary.";
 const buckets = new Map();
 const speechBuckets = new Map();
 const imageBuckets = new Map();
 const diagnosticBuckets = new Map();
+const voiceTranslationBuckets = new Map();
 function json(data, status = 200) {
   return new Response(JSON.stringify(data), { status, headers: {
     "content-type": "application/json; charset=utf-8", "cache-control": "no-store",
@@ -185,11 +230,12 @@ export default {
       voiceOutputProvider: "xKiro",
       voiceOutputModel: XKIRO_SPEECH_MODEL,
       workersAiConfigured: Boolean(env.AI && typeof env.AI.run === "function"),
+      diagnosticsStorageConfigured: Boolean(env.DIAGNOSTICS_DB && typeof env.DIAGNOSTICS_DB.prepare === "function"),
       imageGenerationProvider: "cloudflare-workers-ai",
       imageGenerationModel: IMAGE_MODEL,
       imageEditingProvider: "cloudflare-workers-ai",
       imageEditingModel: IMAGE_EDIT_MODEL,
-      version: "0.27.2"
+      version: "0.30.0"
     });
     if (request.method === "POST" && ["/image/generate", "/image/edit"].includes(url.pathname)) {
       const editing = url.pathname === "/image/edit";
@@ -296,6 +342,9 @@ export default {
           if (now - value.startedAt >= 60000) diagnosticBuckets.delete(key);
         }
       }
+      if (!env.DIAGNOSTICS_DB || typeof env.DIAGNOSTICS_DB.prepare !== "function") {
+        return json({ error: "Durable diagnostic storage is not configured.", code: "DIAGNOSTICS_STORAGE_UNAVAILABLE" }, 503);
+      }
       try {
         const raw = await request.text();
         if (raw.length > 8192) {
@@ -310,33 +359,71 @@ export default {
           .trim()
           .slice(0, max);
         const feature = clean(body?.feature, 80);
+        const stage = clean(body?.stage || "runtime", 60);
         const errorType = clean(body?.errorType, 100);
         const errorCode = clean(body?.errorCode || body?.errorType, 100);
         const errorMessage = clean(body?.errorMessage, 400);
         const suggestedFix = clean(body?.suggestedFix, 300);
-        if (!feature || !errorType || !errorMessage || !suggestedFix) {
-          return json({ error: "A feature, error type, error message, and suggested fix are required.", code: "DIAGNOSTIC_FIELDS_MISSING" }, 400);
+        const installationId = clean(body?.installationId, 64);
+        if (!feature || !errorType || !errorMessage || !suggestedFix ||
+            !/^[a-f0-9-]{16,64}$/i.test(installationId)) {
+          return json({
+            error: "A feature, error type, error message, suggested fix, and valid installation ID are required.",
+            code: "DIAGNOSTIC_FIELDS_MISSING"
+          }, 400);
         }
         const reportId = crypto.randomUUID();
-        const report = {
-          reportId,
-          eventId: clean(body?.eventId, 64),
-          feature,
-          stage: clean(body?.stage || "runtime", 60),
-          errorType,
-          errorCode,
-          errorMessage,
-          suggestedFix,
-          appVersion: clean(body?.appVersion, 32),
-          androidApi: Number.isFinite(Number(body?.androidApi)) ? Number(body.androidApi) : null,
-          deviceModel: clean(body?.deviceModel, 80),
-          receivedAt: new Date().toISOString()
-        };
-        // Never accept or log chat history, prompts, transcripts, images, files or clipboard data.
-        console.error("[JARVIS_DIAGNOSTIC_REPORT]", JSON.stringify(report));
-        return json({ ok: true, reportId });
+        const receivedAt = new Date(now).toISOString();
+        const androidApi = Number.isFinite(Number(body?.androidApi)) ? Number(body.androidApi) : null;
+        try {
+          await env.DIAGNOSTICS_DB.prepare(`
+            INSERT INTO diagnostic_reports (
+              report_id, event_id, installation_id, feature, stage, error_type,
+              error_code, error_message, suggested_fix, app_version, android_api,
+              device_model, received_at, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          `).bind(
+            reportId,
+            clean(body?.eventId, 64),
+            installationId,
+            feature,
+            stage,
+            errorType,
+            errorCode,
+            errorMessage,
+            suggestedFix,
+            clean(body?.appVersion, 32),
+            androidApi,
+            clean(body?.deviceModel, 80),
+            receivedAt,
+            now
+          ).run();
+
+          // Keep diagnostics useful without retaining an unlimited device history.
+          await env.DIAGNOSTICS_DB.prepare(
+            "DELETE FROM diagnostic_reports WHERE created_at < ?"
+          ).bind(now - 90 * 24 * 60 * 60 * 1000).run();
+          await env.DIAGNOSTICS_DB.prepare(`
+            DELETE FROM diagnostic_reports
+            WHERE installation_id = ?
+              AND report_id NOT IN (
+                SELECT report_id FROM diagnostic_reports
+                WHERE installation_id = ?
+                ORDER BY created_at DESC LIMIT 200
+              )
+          `).bind(installationId, installationId).run();
+        } catch (storageError) {
+          console.error("JARVIS diagnostic persistence failed", JSON.stringify({
+            reportId,
+            errorType: storageError?.name || "StorageError"
+          }));
+          return json({ error: "The diagnostic report could not be saved.", code: "DIAGNOSTIC_STORAGE_FAILED" }, 503);
+        }
+
+        // The response is only successful after D1 confirms the insert.
+        return json({ ok: true, stored: true, reportId, receivedAt });
       } catch (error) {
-        console.error("JARVIS diagnostic report rejected", String(error?.message || error).slice(0, 200));
+        console.error("JARVIS diagnostic report rejected", String(error?.message || error).slice(0, 120));
         return json({ error: "The diagnostic report could not be processed.", code: "DIAGNOSTIC_REJECTED" }, 400);
       }
     }
@@ -422,6 +509,112 @@ export default {
             : "The online JARVIS voice could not be reached. JARVIS will use the phone's built-in voice instead.",
           code
         }, isBadJson ? 400 : 502);
+      }
+    }
+    if (request.method === "POST" && url.pathname === "/voice/translate") {
+      const ip = request.headers.get("CF-Connecting-IP") || "unknown";
+      const now = Date.now();
+      let bucket = voiceTranslationBuckets.get(ip);
+      if (!bucket || now - bucket.startedAt >= 60000) bucket = { startedAt: now, count: 0 };
+      bucket.count += 1;
+      voiceTranslationBuckets.set(ip, bucket);
+      if (bucket.count > 10) return json({ error: "Live translation is temporarily rate-limited. Please wait a moment and try again.", code: "LIVE_TRANSLATION_RATE_LIMITED" }, 429);
+      if (voiceTranslationBuckets.size > 1000) {
+        for (const [key, value] of voiceTranslationBuckets) {
+          if (now - value.startedAt >= 60000) voiceTranslationBuckets.delete(key);
+        }
+      }
+      try {
+        if (!(request.headers.get("content-type") || "").toLowerCase().startsWith("audio/wav")) {
+          return json({ error: "Send the recorded speech as a WAV file.", code: "LIVE_TRANSLATION_INVALID_AUDIO" }, 415);
+        }
+        if (!env.AI || typeof env.AI.run !== "function") {
+          return json({ error: "The speech recognition service is not available.", code: "WHISPER_BINDING_MISSING" }, 503);
+        }
+        if (!String(env.XKIRO_API_KEY || "").trim()) {
+          return json({ error: "The translation AI is not configured.", code: "XKIRO_KEY_MISSING" }, 503);
+        }
+        const audioBuffer = await request.arrayBuffer();
+        if (audioBuffer.byteLength < 48 || audioBuffer.byteLength > 1_500_000) {
+          return json({ error: "The recording must be between 48 bytes and 1.5 MB.", code: "LIVE_TRANSLATION_AUDIO_SIZE" }, 413);
+        }
+        const bytes = new Uint8Array(audioBuffer);
+        let binary = "";
+        for (let offset = 0; offset < bytes.length; offset += 0x8000) {
+          binary += String.fromCharCode(...bytes.subarray(offset, Math.min(offset + 0x8000, bytes.length)));
+        }
+        const whisper = await env.AI.run(SPEECH_MODEL, {
+          audio: btoa(binary),
+          task: "transcribe",
+          initial_prompt: "Transcribe the original language actually spoken. Do not translate. If the speech is Afghan Dari or Persian, preserve the speaker's regional words and wording."
+        });
+        const transcript = String(whisper?.text || whisper?.transcription_info?.text || "").trim();
+        if (!transcript) return json({ error: "No clear speech was detected. Please try speaking again.", code: "VOICE_EMPTY_TRANSCRIPT" }, 422);
+        const whisperLanguage = String(whisper?.transcription_info?.language || whisper?.language || "").trim().slice(0, 16);
+        const partnerLanguage = String(request.headers.get("X-Jarvis-Partner-Language") || "Afghan Dari").trim().slice(0, 80) || "Afghan Dari";
+        const ai = await requestXKiro(env, {
+          model: XKIRO_MODEL,
+          messages: [
+            {
+              role: "system",
+              content: "You are JARVIS's fast live translation engine. Identify the source language of the transcript and translate it in the opposite direction for a two-person conversation. Return one strict JSON object only with source_language_code, source_language_name, and translation. Use a valid ISO 639-1 or 639-3 code. Keep names and meaning. For Afghan Dari or Farsi, use Persian script. Never add commentary."
+            },
+            {
+              role: "user",
+              content: "Selected partner language: " + partnerLanguage +
+                ". Whisper language hint: " + (whisperLanguage || "not supplied") +
+                ". If the source is English, translate it into " + partnerLanguage +
+                ". If the source is " + partnerLanguage + " or another language, translate it into English. " +
+                "Return only JSON in this shape: {\"source_language_code\":\"en\",\"source_language_name\":\"English\",\"translation\":\"...\"}.\n\nExact transcript:\n" + transcript
+            }
+          ],
+          max_tokens: 260,
+          temperature: 0.1
+        });
+        const rawReply = extractReply(ai);
+        const jsonStart = rawReply.indexOf("{");
+        const jsonEnd = rawReply.lastIndexOf("}");
+        if (jsonStart < 0 || jsonEnd <= jsonStart) {
+          return json({ error: "The translation AI returned an unreadable result. Please repeat that sentence.", code: "LIVE_TRANSLATION_INVALID_RESULT" }, 502);
+        }
+        const parsed = JSON.parse(rawReply.slice(jsonStart, jsonEnd + 1));
+        const rawSourceCode = String(parsed?.source_language_code || "").trim().toLowerCase().replace(/[^a-z]/g, "").slice(0, 3);
+        const languageAliases = {
+          eng: "en", fas: "fa", per: "fa", prs: "fa", pes: "fa",
+          spa: "es", ara: "ar", urd: "ur", hin: "hi", pus: "ps",
+          fra: "fr", deu: "de", ger: "de", rus: "ru",
+          zho: "zh", chi: "zh", jpn: "ja", por: "pt"
+        };
+        const sourceCode = languageAliases[rawSourceCode] || rawSourceCode;
+        const sourceName = String(parsed?.source_language_name || "").trim().slice(0, 60);
+        const translation = String(parsed?.translation || "").trim();
+        if (!/^[a-z]{2,3}$/.test(sourceCode) || !translation || translation.length > 2500) {
+          return json({ error: "The translation result was incomplete. Please repeat that sentence.", code: "LIVE_TRANSLATION_INCOMPLETE" }, 502);
+        }
+        return json({
+          source_text: transcript.slice(0, 2500),
+          source_language_code: sourceCode,
+          source_language_name: sourceName || sourceCode,
+          translation,
+          target_language: sourceCode === "en" ? partnerLanguage : "English",
+          provider: "xKiro Qwen + Cloudflare Whisper",
+          transcription_model: SPEECH_MODEL,
+          translation_model: XKIRO_MODEL
+        });
+      } catch (error) {
+        const detail = String(error?.message || error || "");
+        const quotaFailure = /quota|limit|neuron|billing|free allowance/i.test(detail);
+        const code = quotaFailure ? "LIVE_TRANSLATION_FREE_QUOTA" : (error?.code || "LIVE_TRANSLATION_FAILED");
+        const status = quotaFailure ? 429 : (Number(error?.status) >= 400 ? Number(error.status) : 502);
+        console.error("[JARVIS_LIVE_TRANSLATION_FAILURE]", JSON.stringify({
+          code, status, errorType: error?.name || "Error"
+        }));
+        return json({
+          error: quotaFailure
+            ? "The free live-translation AI allowance is unavailable right now. Please try again after it resets."
+            : "JARVIS could not finish that translation. Please try speaking again.",
+          code
+        }, status);
       }
     }
     if (request.method === "POST" && url.pathname === "/voice/transcribe") {
@@ -515,7 +708,7 @@ export default {
         : "Add a message or an image. Messages can be up to 3,000 characters." }, 400);
       const ageGroup = body?.ageGroup === "adult" ? "adult" : "under18";
       const responseMode = String(body?.responseMode || "").trim().toLowerCase();
-      const toolsEnabled = body?.allowTools !== false && responseMode !== "translation" && !image;
+      const toolsEnabled = body?.allowTools !== false && responseMode !== "translation";
       let toolMessages;
       try {
         toolMessages = validateToolMessages(body?.toolMessages);
@@ -549,18 +742,31 @@ export default {
           "User question: " + (message || "What is the main object in this image?")
         ].filter(Boolean).join("\n\n");
         const messages = [
-          { role: "system", content: "You are JARVIS. Your visual reasoning model is xKiro qwen/qwen3.8-omni-flash:free. Cloudflare Workers is only the backend proxy, not the vision model provider. Address the user as Sir. Answer the exact visual question in one or two short sentences. Be accurate and do not guess an exact model without clear visual evidence. " + ageGuidance },
+          { role: "system", content: SYSTEM + "\nVISUAL MODE: The user supplied a screenshot or image. Inspect only visible evidence, answer the exact question, and do not guess details that are not shown. Use the available Android function tools when the user's request needs an action. " + ageGuidance },
           { role: "user", content: [
             { type: "image_url", image_url: { url: image } },
             { type: "text", text: visualPrompt }
           ] }
         ];
-        result = await requestXKiro(env, {
+        // Preserve the prior AI tool call and its Android result when the image
+        // is a screenshot requested by get_screen_context. This lets vision
+        // reason over the screen together with the app identity and visible text.
+        if (Array.isArray(toolMessages) && toolMessages.length) messages.push(...toolMessages);
+        const visionPayload = {
           model: XKIRO_MODEL,
           messages,
-          max_tokens: 180,
+          max_tokens: toolsEnabled ? 700 : 180,
           temperature: 0.1
-        });
+        };
+        if (toolsEnabled) {
+          // The vision model receives the same real function tools, so it can
+          // choose edit_image after inspecting the supplied reference image.
+          visionPayload.tools = ANDROID_TOOLS;
+          visionPayload.tool_choice = "auto";
+          visionPayload.parallel_tool_calls = false;
+          visionPayload.reasoning_effort = "none";
+        }
+        result = await requestXKiro(env, visionPayload);
       } else {
         const modeGuidance = responseMode === "translation"
           ? "\nTRANSLATION MODE: Translate the user's exact source text into the requested target language. Return only the translation in its normal writing system. Never answer the source phrase, explain it, or substitute an English paraphrase."

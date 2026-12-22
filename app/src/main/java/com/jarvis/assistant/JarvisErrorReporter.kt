@@ -27,6 +27,12 @@ internal object JarvisErrorReporter {
     ) {
         val app = context.applicationContext
         val prefs = app.getSharedPreferences("jarvis_error_reports", Context.MODE_PRIVATE)
+        val installationId = synchronized(prefs) {
+            prefs.getString("installation_id", null) ?: UUID.randomUUID().toString().also { id ->
+                prefs.edit().putString("installation_id", id).apply()
+            }
+        }
+        val eventId = UUID.randomUUID().toString()
         val safeFeature = feature.lowercase().replace(Regex("[^a-z0-9]+"), "_").take(60)
         val safeStage = stage.lowercase().replace(Regex("[^a-z0-9_]+"), "_").take(60)
         val key = "$safeFeature:$safeStage"
@@ -35,20 +41,28 @@ internal object JarvisErrorReporter {
         val safeMessage = sanitize(error.message ?: "No error message supplied")
         val safeFix = sanitize(diagnose(error, suggestedFix)).take(500)
         val localRecord = JSONObject()
+            .put("eventId", eventId)
+            .put("installationId", installationId)
             .put("feature", feature.take(80))
             .put("stage", safeStage)
             .put("errorType", errorType)
             .put("errorCode", errorType)
             .put("errorMessage", safeMessage)
             .put("suggestedFix", safeFix)
+            .put("uploadStatus", "queued")
             .put("time", java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss z", java.util.Locale.US).format(java.util.Date(now)))
         prefs.edit().putString("latest_report", localRecord.toString()).apply()
         synchronized(prefs) {
-            if (now - prefs.getLong(key, 0L) < 5 * 60 * 1000L) return
+            if (now - prefs.getLong(key, 0L) < 5 * 60 * 1000L) {
+                localRecord.put("uploadStatus", "not uploaded: duplicate error suppressed for 5 minutes")
+                prefs.edit().putString("latest_report", localRecord.toString()).apply()
+                return
+            }
             prefs.edit().putLong(key, now).apply()
         }
         val payload = JSONObject()
-            .put("eventId", UUID.randomUUID().toString())
+            .put("eventId", eventId)
+            .put("installationId", installationId)
             .put("feature", feature.take(80))
             .put("stage", safeStage)
             .put("errorType", errorType)
@@ -60,6 +74,19 @@ internal object JarvisErrorReporter {
             }.getOrDefault("unknown"))
             .put("androidApi", Build.VERSION.SDK_INT)
             .put("deviceModel", Build.MODEL.orEmpty().take(80))
+
+        fun updateUploadStatus(statusText: String) {
+            synchronized(prefs) {
+                val current = prefs.getString("latest_report", null) ?: return
+                runCatching {
+                    val item = JSONObject(current)
+                    if (item.optString("eventId") == eventId) {
+                        item.put("uploadStatus", statusText)
+                        prefs.edit().putString("latest_report", item.toString()).apply()
+                    }
+                }
+            }
+        }
 
         runCatching {
             uploader.execute {
@@ -77,18 +104,29 @@ internal object JarvisErrorReporter {
                     val status = connection.responseCode
                     if (status in 200..299) {
                         val body = connection.inputStream.bufferedReader().use { it.readText() }
-                        android.util.Log.i("JARVIS_DIAGNOSTICS", "Report accepted: $body")
+                        val response = JSONObject(body)
+                        if (response.optBoolean("ok") && response.optBoolean("stored")) {
+                            val reportId = response.optString("reportId").take(64)
+                            updateUploadStatus("stored remotely (report $reportId)")
+                            android.util.Log.i("JARVIS_DIAGNOSTICS", "Diagnostic report stored remotely: $reportId")
+                        } else {
+                            updateUploadStatus("rejected: server did not confirm durable storage")
+                            android.util.Log.e("JARVIS_DIAGNOSTICS", "Report endpoint did not confirm durable storage.")
+                        }
                     } else {
-                        android.util.Log.w("JARVIS_DIAGNOSTICS", "Report endpoint returned HTTP $status")
+                        updateUploadStatus("upload failed (HTTP $status)")
+                        android.util.Log.e("JARVIS_DIAGNOSTICS", "Report endpoint returned HTTP $status")
                     }
                 } catch (reportError: Exception) {
-                    android.util.Log.w("JARVIS_DIAGNOSTICS", "Could not send diagnostic report", reportError)
+                    updateUploadStatus("upload failed (" + reportError.javaClass.simpleName + ")")
+                    android.util.Log.e("JARVIS_DIAGNOSTICS", "Could not store diagnostic report remotely", reportError)
                 } finally {
                     connection?.disconnect()
                 }
             }
         }.onFailure {
-            android.util.Log.w("JARVIS_DIAGNOSTICS", "Diagnostic upload queue rejected a report", it)
+            updateUploadStatus("upload queue failed (" + it.javaClass.simpleName + ")")
+            android.util.Log.e("JARVIS_DIAGNOSTICS", "Diagnostic upload queue rejected a report", it)
         }
     }
 
@@ -134,6 +172,7 @@ internal object JarvisErrorReporter {
                 appendLine("Error type/code: ${item.optString("errorType", "Unknown")} / ${item.optString("errorCode", "Unknown")}")
                 appendLine("Exact message: ${item.optString("errorMessage", "No message")}")
                 appendLine("Suggested solution: ${item.optString("suggestedFix", "No fix was recorded")}")
+                appendLine("Upload status: ${item.optString("uploadStatus", "unknown")}")
                 append("When: ${item.optString("time", "Unknown")}")
             }.trim()
         }.getOrNull()

@@ -7,9 +7,20 @@ import android.speech.tts.UtteranceProgressListener
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.Canvas
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -50,6 +61,7 @@ private data class InterpreterLanguage(
 private data class AutoTranslation(
     val source: InterpreterLanguage,
     val target: InterpreterLanguage,
+    val sourceText: String,
     val text: String
 )
 
@@ -64,7 +76,7 @@ private typealias InterpreterTurnCallback = (String, String, String, String) -> 
 private typealias InterpreterStatusCallback = (String) -> Unit
 private typealias InterpreterErrorCallback = (String) -> Unit
 
-private val englishLanguage = InterpreterLanguage("English", "en-US", "en")
+private val englishLanguage = InterpreterLanguage("English", "en-GB", "en")
 private val defaultPartnerLanguage = InterpreterLanguage("Afghan Dari", "fa-AF", "fa")
 
 private fun normalizeInterpreterLanguageCode(value: String): String {
@@ -89,6 +101,31 @@ private fun normalizeInterpreterLanguageCode(value: String): String {
     }
 }
 
+private fun interpreterLanguageForName(value: String): InterpreterLanguage {
+    return when (value.trim().lowercase(Locale.ROOT)) {
+        "afghan dari", "dari" -> defaultPartnerLanguage
+        "farsi", "persian", "iranian farsi" -> InterpreterLanguage("Farsi", "fa-IR", "fa")
+        "arabic" -> InterpreterLanguage("Arabic", "ar-SA", "ar")
+        "spanish" -> InterpreterLanguage("Spanish", "es-ES", "es")
+        "french" -> InterpreterLanguage("French", "fr-FR", "fr")
+        "urdu" -> InterpreterLanguage("Urdu", "ur-PK", "ur")
+        "hindi" -> InterpreterLanguage("Hindi", "hi-IN", "hi")
+        "pashto" -> InterpreterLanguage("Pashto", "ps-AF", "ps")
+        "german" -> InterpreterLanguage("German", "de-DE", "de")
+        "chinese" -> InterpreterLanguage("Chinese", "zh-CN", "zh")
+        "japanese" -> InterpreterLanguage("Japanese", "ja-JP", "ja")
+        "russian" -> InterpreterLanguage("Russian", "ru-RU", "ru")
+        "turkish" -> InterpreterLanguage("Turkish", "tr-TR", "tr")
+        "portuguese" -> InterpreterLanguage("Portuguese", "pt-PT", "pt")
+        else -> {
+            val code = normalizeInterpreterLanguageCode(value)
+            require(Regex("^[a-z]{2,3}$").matches(code) && Locale.getISOLanguages().contains(code)) {
+                "Choose a supported language name, such as Afghan Dari, Farsi, Arabic, Spanish, or French."
+            }
+            interpreterLanguageForCode(code)
+        }
+    }
+}
 private fun interpreterLanguageForCode(codeValue: String, detectedName: String = ""): InterpreterLanguage {
     val code = normalizeInterpreterLanguageCode(codeValue)
     if (code == "en") return englishLanguage
@@ -109,29 +146,15 @@ private fun parseInterpreterJson(raw: String): JSONObject {
     return JSONObject(raw.substring(start, end + 1))
 }
 
-private fun detectCommonTranslationSourceCode(text: String): String? {
-    val hasArabicScript = text.any { it.code in 0x0600..0x06FF }
-    val hasLatinScript = text.any {
-        it.code in 0x0041..0x005A || it.code in 0x0061..0x007A
-    }
-    val hasPersianSpecificLetter = text.any {
-        it.code in setOf(0x067E, 0x0686, 0x0698, 0x06AF, 0x06A9, 0x06CC)
-    }
-    return when {
-        hasPersianSpecificLetter -> "fa"
-        hasArabicScript -> null
-        hasLatinScript -> "en"
-        else -> null
-    }
-}
-
 private fun containsPersianScript(text: String): Boolean =
     text.any { it.code in 0x0600..0x06FF }
 
 class InterpreterActivity : ComponentActivity() {
     private val activityScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var captureJob: Job? = null
-    private val cloudSpeechPlayer by lazy(LazyThreadSafetyMode.NONE) { JarvisCloudSpeechPlayer(this) }
+    private var dictationJob: Job? = null
+    private var pendingDictation: (() -> Unit)? = null
+    private var pendingDictationFailure: ((String) -> Unit)? = null
     private var tts: TextToSpeech? = null
     private var ttsReady = false
     private var interpreterGeneration = 0
@@ -153,17 +176,33 @@ class InterpreterActivity : ComponentActivity() {
                 background = InterpreterDark,
                 surface = InterpreterPanel
             )) {
-                InterpreterScreen(
-                    onStart = { onTurn, status, error ->
-                        startAutomaticConversation(onTurn, status, error)
+                SelectionContainer {
+                    InterpreterScreen(
+                    onStart = { partnerLanguageName, speakTranslations, onTurn, status, error ->
+                        startAutomaticConversation(partnerLanguageName, speakTranslations, onTurn, status, error)
+                    },
+                    onDictate = { success, failure -> beginQuickDictation(success, failure) },
+                    onTranslateText = { text, targetLanguage, onSuccess, onFailure ->
+                        activityScope.launch {
+                            try {
+                                onSuccess(CloudAiClient.translateText(text, targetLanguage))
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (failure: Exception) {
+                                onFailure(failure.message ?: "JARVIS could not translate that text.")
+                            }
+                        }
                     },
                     onStop = { stopAudio() }
-                )
+                    )
+                }
             }
         }
     }
 
     private fun startAutomaticConversation(
+        partnerLanguageName: String,
+        speakTranslations: Boolean,
         onTurn: InterpreterTurnCallback,
         status: InterpreterStatusCallback,
         error: InterpreterErrorCallback
@@ -173,7 +212,7 @@ class InterpreterActivity : ComponentActivity() {
 
         if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             pendingConversationStart = {
-                startAutomaticConversation(onTurn, status, error)
+                startAutomaticConversation(partnerLanguageName, speakTranslations, onTurn, status, error)
             }
             status("Allow microphone access to start the live translator.")
             requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), 7301)
@@ -185,8 +224,11 @@ class InterpreterActivity : ComponentActivity() {
         onError = error
         pendingConversationStart = null
         sessionHistory.clear()
-        partnerLanguage = defaultPartnerLanguage
+        partnerLanguage = interpreterLanguageForName(partnerLanguageName)
         val generation = interpreterGeneration
+        // If the selected partner language has no installed TTS voice, keep translating
+        // as text and automatically stop retrying speech on every turn.
+        var canSpeakTranslations = speakTranslations
 
         captureJob = activityScope.launch {
             try {
@@ -195,28 +237,36 @@ class InterpreterActivity : ComponentActivity() {
                         status("Listening • speak naturally in either language")
                         val wav = JarvisAudioCapture.captureTurn(this@InterpreterActivity) ?: continue
 
-                        status("Recognizing speech and detecting its language…")
-                        val phrase = CloudAiClient.transcribeWav(wav, languageCode = null)
-                        if (phrase.isBlank()) continue
+                        status("Translating speech…")
+                        val result = detectAndTranslate(wav)
+                        if (result.sourceText.isBlank()) continue
+                        onTurn(result.source.name, result.sourceText, result.target.name, result.text)
 
-                        status("Translating automatically…")
-                        val result = detectAndTranslate(phrase)
-                        onTurn(result.source.name, phrase, result.target.name, result.text)
-
-                        status("Speaking " + result.target.name + "…")
-                        try {
-                            speakAndWait(result.text, result.target)
-                            delay(300)
-                        } catch (cancelled: CancellationException) {
-                            throw cancelled
-                        } catch (voiceFailure: Exception) {
-                            error("The translation is shown, but this phone could not speak " +
-                                result.target.name + ": " + (voiceFailure.message ?: "no compatible voice is installed") + ".")
-                            delay(500)
+                        if (canSpeakTranslations) {
+                            status("Translation ready • speaking " + result.target.name)
+                            try {
+                                speakWithAndroidVoiceAndWait(result.text, result.target)
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (voiceFailure: Exception) {
+                                canSpeakTranslations = false
+                                android.util.Log.w("JARVIS_TRANSLATOR", "Local speech is unavailable for " + result.target.name + "; continuing with text only", voiceFailure)
+                                status("Translation ready • text only (no installed " + result.target.name + " voice)")
+                            }
+                        } else {
+                            status("Translation ready • read the text below")
                         }
+                        delay(300)
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (failure: Exception) {
+                        JarvisErrorReporter.report(
+                            this@InterpreterActivity,
+                            "Live translator",
+                            failure,
+                            "Check the live-translation Worker, Whisper, xKiro model access, and network connection.",
+                            stage = "translation_turn"
+                        )
                         error(failure.message ?: "JARVIS could not translate that turn. Please try speaking again.")
                         status("Listening again • no button needed")
                         delay(700)
@@ -233,118 +283,37 @@ class InterpreterActivity : ComponentActivity() {
         }
     }
 
-    private suspend fun detectAndTranslate(phrase: String): AutoTranslation {
+    private suspend fun detectAndTranslate(audioWav: ByteArray): AutoTranslation {
         val currentPartner = partnerLanguage
-        val fastSourceCode = detectCommonTranslationSourceCode(phrase)
-        if (fastSourceCode != null) {
-            val source = if (fastSourceCode == "fa") defaultPartnerLanguage else englishLanguage
-            val target = if (fastSourceCode == "fa") englishLanguage else currentPartner
-            val targetStyle = if (target.whisperCode == "fa") {
-                "Use natural Afghan Dari wording and Persian script, not Latin transliteration."
-            } else {
-                "Use natural, everyday English."
-            }
-            val instruction = """
-                You are JARVIS's fast, accurate translation engine.
-                Translate the transcript from ${source.name} into ${target.name}.
-                Preserve the exact meaning, names, numbers, questions, politeness, and tone.
-                Do not answer the speaker or add explanations, labels, or quotation marks.
-                $targetStyle
-                Return only the translated text.
-                Transcript:
-                $phrase
-            """.trimIndent()
-            val translation = CloudAiClient.reply(
-                instruction, emptyList(), "under18", responseMode = "translation"
-            ).trim()
-            if (translation.isBlank() || translation.length > 2_500) {
-                throw IllegalStateException("The translation was empty or too long. Please try again.")
-            }
-            if (target.whisperCode == "fa" && !containsPersianScript(translation)) {
-                throw IllegalStateException("JARVIS received the translation but not in Persian script. Please retry.")
-            }
-            if (fastSourceCode != "en") {
-                partnerLanguage = interpreterLanguageForCode(fastSourceCode, source.name)
-            }
-            sessionHistory.add(("[" + source.name + "] " + phrase) to ("[" + target.name + "] " + translation))
-            while (sessionHistory.size > 12) sessionHistory.removeAt(0)
-            return AutoTranslation(source, target, translation)
-        }
-        val history = sessionHistory.takeLast(5).joinToString("\n") { pair ->
-            "Earlier source: " + pair.first + "\nEarlier translation: " + pair.second
-        }
-        val instructionTemplate = """
-            You are the language detector and two-way interpreter inside JARVIS.
-            The input is a speech transcript. Detect the language from the transcript itself, not from the user's identity or assumptions.
-            Identify the main language actually spoken. Use its ISO 639-1 two-letter code when possible.
-            Current conversation partner language: __PARTNER_NAME__ (__PARTNER_CODE__).
-            Translation direction:
-            - If the source language is English (en), translate into the current conversation partner language.
-            - If the source language is not English, translate into English. Treat that detected non-English language as the partner language for the next English turn.
-            - For Persian or Dari (fa), use natural Afghan Dari wording when fa is the target. Preserve the speaker's regional wording when fa is the source.
-            Preserve meaning, names, numbers, questions, politeness, and tone. Do not answer the speaker, summarize, or add commentary.
-            If the transcript is too short or ambiguous to identify reliably, return {"error":"uncertain_language"}.
-            Recent conversation context:
-            __HISTORY__
-            Transcript:
-            __PHRASE__
-
-            Return exactly one JSON object and nothing else:
-            {"source_language_code":"fa","source_language_name":"Persian or Dari","target_language_code":"en","translation":"translated sentence"}
-            Use the actual detected language and correct target code. Do not wrap the JSON in Markdown.
-        """.trimIndent()
-        val instruction = instructionTemplate
-            .replace("__PARTNER_NAME__", currentPartner.name)
-            .replace("__PARTNER_CODE__", currentPartner.whisperCode)
-            .replace("__HISTORY__", history.ifBlank { "No earlier turns." })
-            .replace("__PHRASE__", phrase)
-
-        val raw = CloudAiClient.reply(instruction, emptyList(), "under18")
-        val data = parseInterpreterJson(raw)
-        if (data.optString("error").isNotBlank()) {
-            throw IllegalStateException("JARVIS could not identify that language clearly. Please say a longer sentence.")
-        }
-
-        val sourceCode = normalizeInterpreterLanguageCode(data.optString("source_language_code"))
-        if (!Regex("^[a-z]{2,3}$").matches(sourceCode)) {
+        val translated = CloudAiClient.translateVoiceTurn(audioWav, currentPartner.name)
+        val sourceCode = normalizeInterpreterLanguageCode(translated.sourceLanguageCode)
+        if (!Regex("^[a-z]{2,3}$").matches(sourceCode) ||
+            !Locale.getISOLanguages().contains(sourceCode)
+        ) {
             throw IllegalStateException("JARVIS could not identify the spoken language. Please try a longer sentence.")
         }
 
-        val sourceName = data.optString("source_language_name").trim()
         val source = if (sourceCode == "fa") {
-            InterpreterLanguage("Persian / Dari", "fa-AF", "fa")
+            currentPartner.takeIf { it.whisperCode == "fa" }
+                ?: InterpreterLanguage("Persian / Dari", "fa-AF", "fa")
         } else {
-            interpreterLanguageForCode(sourceCode, sourceName)
+            interpreterLanguageForCode(sourceCode, translated.sourceLanguageName)
         }
         val target = if (sourceCode == "en") currentPartner else englishLanguage
-        val returnedTargetCode = normalizeInterpreterLanguageCode(data.optString("target_language_code"))
-        if (returnedTargetCode != target.whisperCode) {
-            throw IllegalStateException("JARVIS detected the language but could not confirm the translation direction. Please try again.")
-        }
-
-        val translation = data.optString("translation").trim()
+        val translation = translated.translation.trim()
         if (translation.isBlank() || translation.length > 2_500) {
             throw IllegalStateException("The translation was empty or too long. Please try again.")
         }
-
-        if (sourceCode != "en") {
-            partnerLanguage = interpreterLanguageForCode(sourceCode, sourceName)
+        if (target.whisperCode == "fa" && !containsPersianScript(translation)) {
+            throw IllegalStateException("The translation was not returned in Persian script. Please retry.")
         }
-        sessionHistory.add(("[" + source.name + "] " + phrase) to ("[" + target.name + "] " + translation))
+
+        sessionHistory.add(
+            ("[" + source.name + "] " + translated.sourceText) to
+                ("[" + target.name + "] " + translation)
+        )
         while (sessionHistory.size > 12) sessionHistory.removeAt(0)
-        return AutoTranslation(source, target, translation)
-    }
-
-    private suspend fun speakAndWait(text: String, language: InterpreterLanguage) {
-        try {
-            val audio = CloudAiClient.synthesizeSpeech(text)
-            if (cloudSpeechPlayer.play(audio, speed = 1.15f)) return
-            android.util.Log.w("JARVIS_TRANSLATOR", "Cloud voice playback failed; trying Android TTS.")
-        } catch (cloudFailure: Exception) {
-            if (cloudFailure is CancellationException) throw cloudFailure
-            android.util.Log.w("JARVIS_TRANSLATOR", "Cloud voice generation failed; trying Android TTS.", cloudFailure)
-        }
-        speakWithAndroidVoiceAndWait(text, language)
+        return AutoTranslation(source, target, translated.sourceText, translation)
     }
 
     private suspend fun speakWithAndroidVoiceAndWait(text: String, language: InterpreterLanguage) {
@@ -356,11 +325,18 @@ class InterpreterActivity : ComponentActivity() {
         }
         if (!ttsReady) throw IllegalStateException("The Android speech service is still loading.")
 
-        val locale = Locale.forLanguageTag(language.tag)
-        if (engine.isLanguageAvailable(locale) < TextToSpeech.LANG_AVAILABLE ||
-            engine.setLanguage(locale) < TextToSpeech.LANG_AVAILABLE) {
-            throw IllegalStateException("No installed " + language.name + " voice is available on this phone.")
+        val locale = listOf(
+            Locale.forLanguageTag(language.tag),
+            Locale.forLanguageTag(language.whisperCode)
+        ).distinct().firstOrNull { candidate ->
+            candidate.language.isNotBlank() &&
+                engine.isLanguageAvailable(candidate) >= TextToSpeech.LANG_AVAILABLE
+        } ?: throw IllegalStateException("No installed " + language.name + " voice is available on this phone.")
+        if (engine.setLanguage(locale) < TextToSpeech.LANG_AVAILABLE) {
+            throw IllegalStateException("The installed " + language.name + " voice could not be selected.")
         }
+        engine.setSpeechRate(0.95f)
+        engine.setPitch(1.0f)
 
         val utteranceId = "jarvis-interpreter-" + System.nanoTime()
         suspendCancellableCoroutine<Unit> { continuation ->
@@ -398,12 +374,41 @@ class InterpreterActivity : ComponentActivity() {
         }
     }
 
+    private fun beginQuickDictation(onSuccess: (String) -> Unit, onFailure: (String) -> Unit) {
+        if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            pendingDictationFailure = onFailure
+            pendingDictation = { beginQuickDictation(onSuccess, onFailure) }
+            requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), 7301)
+            return
+        }
+
+        dictationJob?.cancel()
+        dictationJob = activityScope.launch {
+            try {
+                val wav = JarvisAudioCapture.captureTurn(this@InterpreterActivity)
+                    ?: throw IllegalStateException("I didn't hear speech. Tap Speak to type and try again.")
+                // No language is forced here. Whisper detects spoken English, Farsi/Dari,
+                // and other supported languages automatically, including varied accents.
+                val transcript = CloudAiClient.transcribeWav(wav, languageCode = null).trim()
+                if (transcript.isBlank()) throw IllegalStateException("No words were recognized. Please speak a full sentence.")
+                onSuccess(transcript)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                onFailure(failure.message ?: "Voice typing failed. Please try again.")
+            } finally {
+                dictationJob = null
+            }
+        }
+    }
+
     private fun stopAudio(notify: Boolean = true) {
         interpreterGeneration++
         pendingConversationStart = null
         captureJob?.cancel()
         captureJob = null
-        cloudSpeechPlayer.stop()
+        dictationJob?.cancel()
+        dictationJob = null
         tts?.stop()
         if (notify) onStatus?.invoke("Stopped")
     }
@@ -416,19 +421,31 @@ class InterpreterActivity : ComponentActivity() {
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode != 7301) return
+        val pendingDictationAction = pendingDictation
+        val pendingDictationError = pendingDictationFailure
+        pendingDictation = null
+        pendingDictationFailure = null
         val pending = pendingConversationStart
         pendingConversationStart = null
         if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
-            pending?.invoke()
+            when {
+                pendingDictationAction != null -> pendingDictationAction.invoke()
+                else -> pending?.invoke()
+            }
         } else {
-            onError?.invoke("Microphone permission is required for live translation.")
-            onStatus?.invoke("Ready")
+            pendingDictationError?.invoke("Microphone permission is required for voice typing.")
+            if (pendingDictationAction == null) {
+                onError?.invoke("Microphone permission is required for live translation.")
+                onStatus?.invoke("Ready")
+            }
         }
     }
 
     override fun onDestroy() {
         stopAudio()
-        cloudSpeechPlayer.stop()
+        dictationJob?.cancel()
+        pendingDictation = null
+        pendingDictationFailure = null
         tts?.shutdown()
         tts = null
         activityScope.cancel()
@@ -437,8 +454,120 @@ class InterpreterActivity : ComponentActivity() {
 }
 
 @Composable
+private fun JarvisTranslatorCore(active: Boolean, processing: Boolean, status: String) {
+    val transition = rememberInfiniteTransition(label = "jarvis-translator-core")
+    val rotation by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(tween(8_000, easing = LinearEasing)),
+        label = "rotation"
+    )
+    val counterRotation by transition.animateFloat(
+        initialValue = 360f,
+        targetValue = 0f,
+        animationSpec = infiniteRepeatable(tween(13_000, easing = LinearEasing)),
+        label = "counter-rotation"
+    )
+    val pulse by transition.animateFloat(
+        initialValue = 0.80f,
+        targetValue = 1.12f,
+        animationSpec = infiniteRepeatable(
+            tween(if (processing) 520 else 1_450, easing = LinearEasing),
+            RepeatMode.Reverse
+        ),
+        label = "pulse"
+    )
+    val glow = if (active) InterpreterCyan else Color(0xFF3A6861)
+    Column(
+        Modifier.fillMaxWidth()
+            .background(
+                androidx.compose.ui.graphics.Brush.radialGradient(
+                    colors = listOf(Color(0xFF15352D), Color(0xFF091C18), Color(0xFF071512))
+                ),
+                RoundedCornerShape(26.dp)
+            )
+            .border(1.dp, Color(0x553DD9A4), RoundedCornerShape(26.dp))
+            .padding(vertical = 17.dp, horizontal = 14.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(7.dp)
+    ) {
+        Canvas(Modifier.size(184.dp)) {
+            val center = Offset(size.width / 2f, size.height / 2f)
+            val base = size.minDimension * 0.29f
+            drawCircle(glow.copy(alpha = if (active) 0.10f else 0.035f), radius = base * 1.82f * pulse, center = center)
+            drawCircle(glow.copy(alpha = 0.12f), radius = base * 1.58f, center = center)
+            drawCircle(glow.copy(alpha = 0.38f), radius = base * 1.44f, center = center, style = Stroke(width = 1.2.dp.toPx()))
+            drawCircle(glow.copy(alpha = 0.23f), radius = base * 1.16f, center = center, style = Stroke(width = 1.dp.toPx()))
+
+            for (index in 0 until 36) {
+                val angle = Math.toRadians((index * 10.0 + rotation).toDouble())
+                val inner = base * if (index % 3 == 0) 1.28f else 1.35f
+                val outer = base * if (index % 3 == 0) 1.54f else 1.45f
+                val start = Offset(
+                    center.x + kotlin.math.cos(angle).toFloat() * inner,
+                    center.y + kotlin.math.sin(angle).toFloat() * inner
+                )
+                val finish = Offset(
+                    center.x + kotlin.math.cos(angle).toFloat() * outer,
+                    center.y + kotlin.math.sin(angle).toFloat() * outer
+                )
+                drawLine(glow.copy(alpha = if (index % 3 == 0) 0.46f else 0.16f), start, finish, strokeWidth = 1.dp.toPx())
+                val radius = base * if (index % 4 == 0) 1.62f else 1.52f
+                val dot = Offset(
+                    center.x + kotlin.math.cos(angle).toFloat() * radius,
+                    center.y + kotlin.math.sin(angle).toFloat() * radius
+                )
+                drawCircle(glow.copy(alpha = if (index % 4 == 0) 0.95f else 0.34f), (if (index % 4 == 0) 2.1f else 1.1f).dp.toPx(), dot)
+            }
+
+            for (index in 0 until 3) {
+                val radius = base * (0.88f + index * 0.22f)
+                drawArc(
+                    color = glow.copy(alpha = 0.72f - index * 0.12f),
+                    startAngle = rotation * (if (index % 2 == 0) 1f else -0.72f) + index * 73f,
+                    sweepAngle = 92f + index * 18f,
+                    useCenter = false,
+                    topLeft = Offset(center.x - radius, center.y - radius),
+                    size = androidx.compose.ui.geometry.Size(radius * 2f, radius * 2f),
+                    style = Stroke(width = (2.2f - index * 0.45f).dp.toPx())
+                )
+            }
+
+            for (index in 0 until 12) {
+                val angle = Math.toRadians((index * 30.0 + counterRotation).toDouble())
+                val radius = base * 0.73f
+                val point = Offset(
+                    center.x + kotlin.math.cos(angle).toFloat() * radius,
+                    center.y + kotlin.math.sin(angle).toFloat() * radius
+                )
+                drawCircle(glow.copy(alpha = 0.52f), 1.3.dp.toPx(), point)
+            }
+            drawCircle(glow.copy(alpha = 0.16f), radius = base * pulse, center = center)
+            drawCircle(glow.copy(alpha = 0.82f), radius = base * 0.68f, center = center, style = Stroke(width = 2.dp.toPx()))
+            drawCircle(glow.copy(alpha = 0.24f), radius = base * 0.48f, center = center)
+            drawCircle(glow, radius = base * 0.15f * pulse, center = center)
+            drawCircle(Color.White.copy(alpha = if (active) 0.78f else 0.24f), radius = base * 0.045f, center = center)
+        }
+        Text(
+            if (!active) "TRANSLATION CORE STANDBY" else if (processing) "PROCESSING VOICE SIGNAL" else "LIVE TRANSLATION CHANNEL",
+            color = glow,
+            fontSize = 10.sp,
+            letterSpacing = 1.7.sp,
+            fontWeight = FontWeight.Bold
+        )
+        Text(
+            status,
+            color = Color(0xFFB4C9C3),
+            fontSize = 12.sp
+        )
+    }
+}
+
+@Composable
 private fun InterpreterScreen(
-    onStart: (InterpreterTurnCallback, InterpreterStatusCallback, InterpreterErrorCallback) -> Unit,
+    onStart: (String, Boolean, InterpreterTurnCallback, InterpreterStatusCallback, InterpreterErrorCallback) -> Unit,
+    onDictate: ((String) -> Unit, (String) -> Unit) -> Unit,
+    onTranslateText: (String, String, (String) -> Unit, (String) -> Unit) -> Unit,
     onStop: () -> Unit
 ) {
     var running by remember { mutableStateOf(false) }
@@ -449,6 +578,15 @@ private fun InterpreterScreen(
     var targetLanguage by remember { mutableStateOf("Translation") }
     var targetText by remember { mutableStateOf("") }
     var saveTranscript by remember { mutableStateOf(false) }
+    var selectedPartnerLanguage by remember { mutableStateOf("Afghan Dari") }
+    var showPartnerLanguageMenu by remember { mutableStateOf(false) }
+    var speakTranslations by remember { mutableStateOf(false) }
+    var quickDictating by remember { mutableStateOf(false) }
+    var quickSourceText by remember { mutableStateOf("") }
+    var quickTargetLanguage by remember { mutableStateOf("Afghan Dari") }
+    var quickTranslation by remember { mutableStateOf("") }
+    var quickTranslationError by remember { mutableStateOf("") }
+    var quickTranslationLoading by remember { mutableStateOf(false) }
     val transcript = remember { mutableStateListOf<Pair<String, String>>() }
     val recentTurns = remember { mutableStateListOf<InterpreterTurn>() }
     val saveTranscriptState = rememberUpdatedState(saveTranscript)
@@ -483,30 +621,76 @@ private fun InterpreterScreen(
             .padding(horizontal = 18.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Text("JARVIS", color = InterpreterCyan, fontSize = 12.sp, letterSpacing = 3.sp, fontWeight = FontWeight.Bold)
-        Text("LIVE TRANSLATOR", color = Color.White, fontSize = 25.sp, fontWeight = FontWeight.Bold)
+        Text("J A R V I S  /  L I V E SYSTEM", color = InterpreterCyan, fontSize = 11.sp, letterSpacing = 2.sp, fontWeight = FontWeight.Bold)
+        Text("UNIVERSAL TRANSLATOR", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
         Text(
-            "Hands-free, two-way translation. Speak normally and JARVIS will detect the language, translate, and speak it aloud.",
-            color = Color(0xFFB3C4D0),
-            fontSize = 13.sp
+            "REAL-TIME • TWO-WAY • AUTOMATIC LANGUAGE DETECTION",
+            color = Color(0xFF8FAFA8),
+            fontSize = 10.sp,
+            letterSpacing = 1.sp
+        )
+        JarvisTranslatorCore(
+            active = running,
+            processing = status.contains("translat", ignoreCase = true) ||
+                status.contains("recogniz", ignoreCase = true) ||
+                status.contains("identif", ignoreCase = true) ||
+                status.contains("speaking", ignoreCase = true),
+            status = status
         )
 
-        Card(colors = CardDefaults.cardColors(containerColor = InterpreterPanel), shape = RoundedCornerShape(18.dp)) {
+        Card(colors = CardDefaults.cardColors(containerColor = InterpreterPanel), shape = RoundedCornerShape(22.dp)) {
             Column(
                 Modifier.fillMaxWidth().padding(15.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text("AUTOMATIC MODE", color = InterpreterCyan, fontSize = 11.sp, letterSpacing = 1.5.sp, fontWeight = FontWeight.Bold)
                 Text(
-                    "Starts with English ↔ Afghan Dari. If another non-English language is detected, JARVIS switches the conversation pair automatically.",
+                    "English ↔ $selectedPartnerLanguage. JARVIS detects the spoken language and translates in the other direction automatically.",
                     color = Color(0xFFB3C4D0),
                     fontSize = 12.sp
                 )
+                Box(Modifier.fillMaxWidth()) {
+                    OutlinedButton(
+                        onClick = { showPartnerLanguageMenu = true },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Text("PARTNER LANGUAGE: $selectedPartnerLanguage")
+                    }
+                    DropdownMenu(
+                        expanded = showPartnerLanguageMenu,
+                        onDismissRequest = { showPartnerLanguageMenu = false }
+                    ) {
+                        listOf("Afghan Dari", "Farsi", "Arabic", "Spanish", "French", "Urdu", "Hindi", "Pashto", "German", "Chinese", "Japanese", "Russian", "Turkish", "Portuguese").forEach { language ->
+                            DropdownMenuItem(
+                                text = { Text(language) },
+                                onClick = {
+                                    selectedPartnerLanguage = language
+                                    quickTargetLanguage = language
+                                    showPartnerLanguageMenu = false
+                                }
+                            )
+                        }
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Speak translations aloud", color = Color.White, fontSize = 13.sp)
+                        Text("Off by default. Read every translation on screen.", color = Color(0xFF9CB3C3), fontSize = 10.sp)
+                    }
+                    Switch(checked = speakTranslations, onCheckedChange = { speakTranslations = it })
+                }
                 Button(
                     onClick = {
                         error = ""
                         running = true
                         onStart(
+                            selectedPartnerLanguage,
+                            speakTranslations,
                             { fromLanguage, heard, toLanguage, translated ->
                                 sourceLanguage = fromLanguage
                                 sourceText = heard
@@ -547,8 +731,90 @@ private fun InterpreterScreen(
                         Text("END CONVERSATION")
                     }
                 }
-                Text("Status: " + status, color = InterpreterCyan, fontSize = 12.sp)
-                if (error.isNotBlank()) Text(error, color = Color(0xFFFFB4AB), fontSize = 12.sp)
+                Text("SYSTEM STATUS  /  " + status.uppercase(), color = InterpreterCyan, fontSize = 11.sp, letterSpacing = 0.7.sp)
+                if (error.isNotBlank()) Text(
+                    error,
+                    color = Color(0xFFFFC2A8),
+                    fontSize = 11.sp
+                )
+            }
+        }
+
+        Card(colors = CardDefaults.cardColors(containerColor = InterpreterPanel), shape = RoundedCornerShape(18.dp)) {
+            Column(
+                Modifier.fillMaxWidth().padding(15.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text("QUICK TEXT TRANSLATION", color = InterpreterCyan, fontSize = 11.sp, letterSpacing = 1.5.sp, fontWeight = FontWeight.Bold)
+                Text("Type or speak the words you want translated. Voice typing detects the spoken language automatically.", color = Color(0xFFB3C4D0), fontSize = 12.sp)
+                OutlinedTextField(
+                    value = quickSourceText,
+                    onValueChange = { quickSourceText = it.take(2500) },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Text to translate") },
+                    minLines = 3,
+                    maxLines = 6
+                )
+                OutlinedButton(
+                    onClick = {
+                        quickDictating = true
+                        quickTranslationError = ""
+                        onDictate(
+                            { words ->
+                                quickSourceText = if (quickSourceText.isBlank()) words else quickSourceText.trimEnd() + " " + words
+                                quickDictating = false
+                            },
+                            { message ->
+                                quickTranslationError = message
+                                quickDictating = false
+                            }
+                        )
+                    },
+                    enabled = !quickDictating,
+                    modifier = Modifier.fillMaxWidth().height(46.dp),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Text(if (quickDictating) "LISTENING • SPEAK NOW" else "SPEAK TO TYPE")
+                }
+                OutlinedTextField(
+                    value = quickTargetLanguage,
+                    onValueChange = { quickTargetLanguage = it.take(100) },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Translate into") },
+                    singleLine = true
+                )
+                Button(
+                    onClick = {
+                        quickTranslation = ""
+                        quickTranslationError = ""
+                        quickTranslationLoading = true
+                        onTranslateText(
+                            quickSourceText,
+                            quickTargetLanguage,
+                            { result ->
+                                quickTranslation = result
+                                quickTranslationLoading = false
+                            },
+                            { message ->
+                                quickTranslationError = message
+                                quickTranslationLoading = false
+                            }
+                        )
+                    },
+                    enabled = quickSourceText.isNotBlank() && quickTargetLanguage.isNotBlank() && !quickTranslationLoading,
+                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Text(if (quickTranslationLoading) "TRANSLATING…" else "TRANSLATE TEXT", fontWeight = FontWeight.Bold)
+                }
+                if (quickTranslation.isNotBlank()) {
+                    HorizontalDivider(color = Color(0xFF2B4355))
+                    Text("TRANSLATION", color = InterpreterCyan, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    Text(quickTranslation, color = Color.White, fontSize = 16.sp)
+                }
+                if (quickTranslationError.isNotBlank()) {
+                    Text(quickTranslationError, color = Color(0xFFFFB4AB), fontSize = 12.sp)
+                }
             }
         }
 
@@ -562,7 +828,7 @@ private fun InterpreterScreen(
                 Text(sourceText.ifBlank { "JARVIS will show the recognized speech here." }, color = Color.White, fontSize = 15.sp)
                 HorizontalDivider(color = Color(0xFF2B4355))
                 Text("TRANSLATION • " + targetLanguage, color = InterpreterCyan, fontSize = 10.sp)
-                Text(targetText.ifBlank { "The translation will appear here and play aloud automatically." }, color = Color.White, fontSize = 17.sp)
+                Text(targetText.ifBlank { "The translation will appear here as readable text." }, color = Color.White, fontSize = 17.sp)
             }
         }
 
