@@ -150,7 +150,7 @@ jobs:
             }
           done
           python -m pip install --disable-pip-version-check --no-cache-dir sherpa-onnx click sentencepiece==0.2.0 pypinyin==0.55.0
-          printf 'HEY JARVIS\n' > /tmp/jarvis-keywords-raw.txt
+          printf 'HEY JARVIS :2.0 #0.2\n' > /tmp/jarvis-keywords-raw.txt
           sherpa-onnx-cli text2token \
             --tokens "$EXPECTED_KWS_DIR/tokens.txt" \
             --tokens-type bpe \
@@ -161,7 +161,103 @@ jobs:
             echo "Failed to generate the Hey JARVIS keyword tokens."
             exit 1
           }
-          echo "Generated Hey JARVIS keyword tokens:"
+          grep -Eq ' :2\.0 #0\.2
+          cat "$EXPECTED_KWS_DIR/jarvis-keywords.txt"
+
+          # Keep only files used by JarvisWakeWordService. The full-precision
+          # encoder, sample recordings, example keyword files, and BPE model
+          # are build-time or training assets, not runtime dependencies.
+          rm -f "$EXPECTED_KWS_DIR/encoder-epoch-12-avg-2-chunk-16-left-64.onnx" \
+            "$EXPECTED_KWS_DIR/keywords.txt" \
+            "$EXPECTED_KWS_DIR/keywords_raw.txt" \
+            "$EXPECTED_KWS_DIR/bpe.model"
+          rm -rf "$EXPECTED_KWS_DIR/test_wavs"
+
+          for KWS_FILE in \
+            encoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx \
+            decoder-epoch-12-avg-2-chunk-16-left-64.onnx \
+            joiner-epoch-12-avg-2-chunk-16-left-64.int8.onnx \
+            tokens.txt \
+            jarvis-keywords.txt; do
+            test -s "$EXPECTED_KWS_DIR/$KWS_FILE" || {
+              echo "Missing runtime wake-word asset after pruning: $EXPECTED_KWS_DIR/$KWS_FILE"
+              exit 1
+            }
+          done
+
+          echo "Bundled runtime wake-word model:"
+          du -sh "$EXPECTED_KWS_DIR"
+      - name: Rebuild release APK for supported physical-phone ABIs
+        run: gradle --no-daemon :app:assembleDebug
+      - name: Verify APK package, signature, alignment, and device compatibility
+        run: |
+          APK="app/build/outputs/apk/debug/app-debug.apk"
+          test -s "$APK"
+          unzip -t "$APK"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "$APK"
+          "$ANDROID_HOME/build-tools/35.0.0/zipalign" -c -v 4 "$APK"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" | tee /tmp/jarvis-badging.txt
+          grep -q "package: name='com.jarvis.assistant'" /tmp/jarvis-badging.txt
+          grep -q "sdkVersion:'30'" /tmp/jarvis-badging.txt
+          echo "APK size: $(stat -c%s "$APK") bytes"
+          echo "Native libraries packaged:"
+          unzip -Z1 "$APK" | grep '^lib/' || true
+      - name: Rename APK and create download checksum
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/Jarvis.apk
+          cd app/build/outputs/apk/debug
+          sha256sum Jarvis.apk > Jarvis.apk.sha256
+          echo "APK SHA-256:"
+          cat Jarvis.apk.sha256
+      - name: Upload APK build artifact (optional; release asset is the primary download)
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: Jarvis-v${{ env.VERSION_NAME }}-build-${{ github.run_number }}
+          path: |
+            app/build/outputs/apk/debug/Jarvis.apk
+            app/build/outputs/apk/debug/Jarvis.apk.sha256
+          if-no-files-found: error
+          retention-days: 30
+      - name: Publish APK as a GitHub release asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_NUMBER: ${{ github.run_number }}
+          EVENT_NAME: ${{ github.event_name }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            TAG="jarvis-v${VERSION_NAME}-test-build-${RUN_NUMBER}"
+            TITLE="JARVIS v${VERSION_NAME} TEST build ${RUN_NUMBER}"
+            NOTES="TEST-ONLY APK from pull request #${PR_NUMBER}. Built from commit ${PR_HEAD_SHA}. Worker unit tests, Android tool contract checks, APK signature, and package checks passed. Physical-device testing is performed separately. Debug-signed."
+            TARGET_SHA="$PR_HEAD_SHA"
+          else
+            TAG="jarvis-v${VERSION_NAME}-build-${RUN_NUMBER}"
+            TITLE="JARVIS v${VERSION_NAME} build ${RUN_NUMBER}"
+            NOTES="JARVIS ${VERSION_NAME} passed Worker unit tests, Android tool contract checks, APK signature, and package checks. Physical-device testing is performed separately. Debug-signed."
+            TARGET_SHA="$GITHUB_SHA"
+          fi
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" \
+              app/build/outputs/apk/debug/Jarvis.apk \
+              app/build/outputs/apk/debug/Jarvis.apk.sha256 \
+              --clobber
+          else
+            gh release create "$TAG" \
+              app/build/outputs/apk/debug/Jarvis.apk \
+              app/build/outputs/apk/debug/Jarvis.apk.sha256 \
+              --target "$TARGET_SHA" \
+              --title "$TITLE" \
+              --notes "$NOTES" \
+              --prerelease
+          fi
+ "$EXPECTED_KWS_DIR/jarvis-keywords.txt" || {
+            echo "Hey JARVIS keyword tokens are missing the required :2.0 boost and #0.2 trigger threshold."
+            cat "$EXPECTED_KWS_DIR/jarvis-keywords.txt"
+            exit 1
+          }
+          echo "Generated Hey JARVIS keyword tokens with boost=2.0 and threshold=0.2:"
           cat "$EXPECTED_KWS_DIR/jarvis-keywords.txt"
 
           # Keep only files used by JarvisWakeWordService. The full-precision
