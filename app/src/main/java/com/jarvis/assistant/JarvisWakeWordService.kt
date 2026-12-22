@@ -14,6 +14,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
 import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
@@ -47,12 +48,12 @@ class JarvisWakeWordService : Service() {
     @Volatile private var commandInProgress = false
     @Volatile private var initializing = false
     private var spotter: KeywordSpotter? = null
-    @Volatile private var verifierSpotter: KeywordSpotter? = null
     @Volatile private var stream: OnlineStream? = null
     @Volatile private var recorder: AudioRecord? = null
     @Volatile private var recordingThread: Thread? = null
     @Volatile private var destroyed = false
     @Volatile private var foregroundStarted = false
+    private var cpuWakeLock: PowerManager.WakeLock? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -71,7 +72,33 @@ class JarvisWakeWordService : Service() {
             stopSelf()
             return
         }
+        acquireCpuWakeLock()
         initializeKeywordSpotter()
+    }
+
+    private fun acquireCpuWakeLock() {
+        if (cpuWakeLock?.isHeld == true) return
+        runCatching {
+            cpuWakeLock = getSystemService(PowerManager::class.java)
+                .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "$packageName:HeyJARVIS").apply {
+                    setReferenceCounted(false)
+                    acquire()
+                }
+            android.util.Log.i("JARVIS_WAKE", "Partial CPU wake lock acquired for continuous on-device wake listening.")
+        }.onFailure {
+            android.util.Log.e("JARVIS_WAKE", "Could not acquire CPU wake lock; screen-off listening may be interrupted.", it)
+            updateWakeStatus("Warning: Android could not keep the wake listener CPU awake")
+        }
+    }
+
+    private fun releaseCpuWakeLock() {
+        val lock = cpuWakeLock ?: return
+        runCatching {
+            if (lock.isHeld) lock.release()
+        }.onFailure {
+            android.util.Log.w("JARVIS_WAKE", "Could not release CPU wake lock cleanly.", it)
+        }
+        cpuWakeLock = null
     }
 
     private fun initializeKeywordSpotter() {
@@ -84,15 +111,7 @@ class JarvisWakeWordService : Service() {
         thread(name = "jarvis-kws-init") {
             var loadFailure: Throwable? = null
             val created = runCatching {
-                val firstStage = createKeywordSpotter(0.15f)
-                try {
-                    // A second, stricter local pass verifies the same buffered wake audio.
-                    // It is only run after stage one fires, so it adds little standby work.
-                    firstStage to createKeywordSpotter(0.30f)
-                } catch (failure: Throwable) {
-                    firstStage.release()
-                    throw failure
-                }
+                createKeywordSpotter()
             }.onFailure { failure ->
                 loadFailure = failure
                 android.util.Log.e("JARVIS_WAKE", "Offline wake-word detector initialization failed", failure)
@@ -100,8 +119,7 @@ class JarvisWakeWordService : Service() {
             handler.post {
                 initializing = false
                 if (destroyed) {
-                    runCatching { created?.first?.release() }
-                    runCatching { created?.second?.release() }
+                    runCatching { created?.release() }
                     return@post
                 }
                 if (created == null) {
@@ -113,15 +131,18 @@ class JarvisWakeWordService : Service() {
                     )
                     return@post
                 }
-                spotter = created.first
-                verifierSpotter = created.second
-                updateWakeStatus("Two-stage on-device wake detector ready")
+                spotter = created
+                android.util.Log.i(
+                    "JARVIS_WAKE",
+                    "English Zipformer KWS ready: keyword boost=$KEYWORD_BOOST, trigger threshold=$KEYWORD_THRESHOLD, sample rate=$SAMPLE_RATE Hz."
+                )
+                updateWakeStatus("On-device Hey JARVIS detector ready")
                 startCaptureWhenReady()
             }
         }
     }
 
-    private fun createKeywordSpotter(threshold: Float): KeywordSpotter {
+    private fun createKeywordSpotter(): KeywordSpotter {
         val modelDir = "sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01"
         val modelConfig = getKwsModelConfig(type = 1)!!
         // The mobile archive uses quantized encoder and joiner files, while its decoder remains regular ONNX.
@@ -142,8 +163,8 @@ class JarvisWakeWordService : Service() {
                 featConfig = getFeatureConfig(sampleRate = SAMPLE_RATE, featureDim = 80),
                 modelConfig = modelConfig,
                 keywordsFile = keywordFile,
-                keywordsScore = 1.5f,
-                keywordsThreshold = threshold,
+                keywordsScore = KEYWORD_BOOST,
+                keywordsThreshold = KEYWORD_THRESHOLD,
                 maxActivePaths = 4,
                 numTrailingBlanks = 2
             )
@@ -285,37 +306,12 @@ class JarvisWakeWordService : Service() {
                         model.decode(keywordStream)
                         val result = model.getResult(keywordStream).keyword
                         if (result.isNotBlank()) {
-                            // Stage two replays the short, in-memory audio window through a
-                            // stricter local detector. No standby audio is saved or uploaded.
-                            val verifier = verifierSpotter
-                            val confirmed = if (verifier == null) {
-                                false
-                            } else {
-                                val verificationStream = runCatching { verifier.createStream() }.getOrNull()
-                                if (verificationStream == null) {
-                                    false
-                                } else {
-                                    try {
-                                        recentFrames.forEach { recentFrame ->
-                                            val replay = FloatArray(recentFrame.size) { index -> recentFrame[index] / 32768.0f }
-                                            verificationStream.acceptWaveform(replay, sampleRate = SAMPLE_RATE)
-                                            while (verifier.isReady(verificationStream)) verifier.decode(verificationStream)
-                                        }
-                                        verifier.getResult(verificationStream).keyword.isNotBlank()
-                                    } catch (verificationError: Exception) {
-                                        android.util.Log.w("JARVIS_WAKE", "Second-stage wake verification failed", verificationError)
-                                        false
-                                    } finally {
-                                        runCatching { verificationStream.release() }
-                                    }
-                                }
-                            }
-                            if (!confirmed) {
-                                android.util.Log.i("JARVIS_WAKE", "Stage one candidate rejected by stricter local verification.")
-                                break
-                            }
+                            // Sherpa-ONNX requires resetting a streaming KWS stream immediately
+                            // after a result. Without this, a rejected/old result can remain latched
+                            // and block fresh wake-word detections.
+                            model.reset(keywordStream)
                             commandInProgress = true
-                            android.util.Log.i("JARVIS_WAKE", "Both wake-word detection stages confirmed Hey JARVIS.")
+                            android.util.Log.i("JARVIS_WAKE", "On-device keyword model detected: $result")
                             // Preserve the rolling audio because the command may have
                             // started before the detector finished confirming "JARVIS".
                             wakeAudioPath = runCatching {
@@ -356,8 +352,6 @@ class JarvisWakeWordService : Service() {
                 if (destroyed) {
                     runCatching { spotter?.release() }
                     spotter = null
-                    runCatching { verifierSpotter?.release() }
-                    verifierSpotter = null
                 }
                 handler.post {
                     if (destroyed) return@post
@@ -651,9 +645,8 @@ class JarvisWakeWordService : Service() {
         if (recordingThread?.isAlive != true) {
             runCatching { spotter?.release() }
             spotter = null
-            runCatching { verifierSpotter?.release() }
-            verifierSpotter = null
         }
+        releaseCpuWakeLock()
         super.onDestroy()
     }
 
@@ -695,5 +688,7 @@ class JarvisWakeWordService : Service() {
         private const val WAKE_HANDOFF_TIMEOUT_MS = 60_000L
         private const val SAMPLE_RATE = 16_000
         private const val FRAME_SAMPLES = 1_600
+        private const val KEYWORD_BOOST = 2.0f
+        private const val KEYWORD_THRESHOLD = 0.20f
     }
 }
